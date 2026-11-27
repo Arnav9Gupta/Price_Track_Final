@@ -1,0 +1,149 @@
+"""Immutable snapshot preparation and guarded provisional capture."""
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from types import MappingProxyType
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
+
+from price_track.calculations.saved_additional_costs import aggregate_saved_costs
+from price_track.repositories.scenarios import ScenarioRepository
+from price_track.services.scenarios import (ASSUMPTIONS, RESOURCE_KEYS, current_revision,
+                                            saved_rows, provisional)
+from price_track.services.resources import ResourceService
+from price_track.db.transactions import price_transaction
+from price_track.repositories.versions import VersionRepository
+
+
+def freeze(value):
+    """Copy values into immutable containers; never retain references to a draft."""
+    if isinstance(value, dict):
+        return MappingProxyType({k: freeze(v) for k, v in value.items()})
+    if isinstance(value, (tuple, list)):
+        return tuple(freeze(v) for v in value)
+    if isinstance(value, (str, int, bool, Decimal, UUID, datetime, type(None))):
+        return value
+    raise ValueError('Unsupported snapshot input type')
+
+
+@dataclass(frozen=True)
+class SnapshotCandidate:
+    case_id: str
+    source_draft_id: str
+    source_revision: str
+    version_number: int | None
+    captured_at: datetime
+    captured_by: str
+    assumptions: object
+    resources: tuple
+    committed_costs: tuple
+    financial_preview: object
+    blockers: tuple[str, ...]
+    persistable: bool = False
+
+
+def prepare_candidate(state, case_id, actor, *, expected_revision, version_number=None,
+                      captured_at=None):
+    """Prepare a historical value copy, with no assertion of final quote readiness."""
+    draft = state['draft']
+    if str(draft['case_id']).lower() != str(case_id).lower():
+        raise HTTPException(404, 'Working Draft not found in Pricing Case')
+    if draft['draft_status'] != 'Editable':
+        raise HTTPException(409, 'Working Draft is not eligible for snapshot preparation')
+    revision = current_revision(state)
+    if expected_revision != revision:
+        raise HTTPException(409, 'Working Draft changed before snapshot preparation')
+    if not draft.get('saved_at') or not draft.get('saved_by') or not draft.get('saved_revision'):
+        raise HTTPException(409, 'Working Draft requires explicit Save Draft before capture')
+    if draft['saved_revision'] != revision:
+        raise HTTPException(409, 'Working Draft changed since explicit Save Draft')
+    if version_number is not None and (type(version_number) is not int or version_number < 1):
+        raise HTTPException(422, 'Invalid candidate version number')
+    assumptions = {k: draft.get(k) for k in ASSUMPTIONS}
+    resources = [{k: row.get(k) for k in RESOURCE_KEYS if k != 'source_draft_resource_id'}
+                 for row in state['resources']]
+    for row, source in zip(resources, state['resources']):
+        row['draft_resource_id'] = source['draft_resource_id']
+    committed = saved_rows(state)
+    try:
+        aggregate_saved_costs(committed)
+    except ValueError:
+        raise HTTPException(409, 'Committed Additional Costs are inconsistent') from None
+    catalog = {str(item['cost_type_id']): item for item in state['catalog']}
+    costs = []
+    for row in committed:
+        if row['saved_at'] is None:
+            continue
+        amounts = (row['quantity'], row['unit_cost'], row['months'])
+        if not all(isinstance(v, Decimal) and v.is_finite() for v in amounts):
+            raise HTTPException(409, 'Saved Additional Cost components are incomplete')
+        if row['quantity'] * row['unit_cost'] * row['months'] != row['committed_total_cost']:
+            raise HTTPException(409, 'Saved Additional Cost total is inconsistent')
+        item = catalog[str(row['cost_type_id'])]
+        costs.append({**{k: row[k] for k in ('cost_type_id', 'quantity', 'unit_cost',
+                                           'months', 'committed_total_cost', 'saved_by', 'saved_at')},
+                      'cost_item_name_snapshot': item['cost_item_name'],
+                      'fixed_notes_snapshot': item['fixed_notes']})
+    preview, financial_blockers = provisional(case_id, assumptions, resources,
+        [dict(cost_type_id=c['cost_type_id'], quantity=c['quantity'],
+              unit_cost=c['unit_cost'], months=c['months']) for c in costs])
+    # The existing financial result is a provisional preview, never a version result.
+    financial = None if preview is None else freeze(preview.model_dump())
+    resource_blockers = [
+        'Resource ' + str(row['draft_resource_id']) + ' has missing original/effective rate provenance'
+        for row in resources if any(row.get(k) is None for k in
+            ('original_cost_rate','original_price_rate','effective_cost_rate',
+             'effective_price_rate','rate_source_ref','rate_currency'))]
+    blockers = tuple(dict.fromkeys([
+        'Final approved GM/quote methodology unavailable',
+        *resource_blockers,
+        *financial_blockers,
+    ]))
+    return SnapshotCandidate(str(case_id), str(draft['draft_id']), revision,
+        version_number, captured_at or datetime.now(timezone.utc), str(actor),
+        freeze(assumptions), freeze(resources), freeze(costs), financial, blockers)
+
+
+class SnapshotPreparationService:
+    def __init__(self, session, principal, repository=None, scope_service=None, version_repository=None):
+        self.session = session
+        self.principal = principal
+        self.repository = repository or ScenarioRepository(session)
+        self.scope_service = scope_service or ResourceService(session, principal)
+        self.versions = version_repository or VersionRepository(session)
+
+    def prepare(self, case_id, expected_revision):
+        """Lock and inspect one consistent Price Track input graph; no INSERTs."""
+        with price_transaction(self.session):
+            draft_id = self.scope_service.scope(case_id)
+            state = self.repository.current_state(draft_id)
+            return prepare_candidate(state, case_id, self.principal.user_id,
+                                     expected_revision=expected_revision)
+
+    def persist(self, candidate):
+        """Capture only a fresh saved draft, after the additive SQL contract is verified."""
+        if not isinstance(candidate, SnapshotCandidate):
+            raise HTTPException(422, 'A prepared snapshot candidate is required')
+        try:
+            with price_transaction(self.session):
+                if not self.versions.provisional_contract():
+                    raise HTTPException(409, 'Provisional pricing-version migration is not applied')
+                draft_id = self.scope_service.scope(candidate.case_id, write=True)
+                self.versions.lock_case(candidate.case_id)
+                state = self.repository.current_state(draft_id)
+                fresh = prepare_candidate(state, candidate.case_id, self.principal.user_id,
+                                          expected_revision=candidate.source_revision)
+                if (fresh.source_draft_id.lower() != candidate.source_draft_id.lower()
+                        or fresh.captured_by.lower() != candidate.captured_by.lower()):
+                    raise HTTPException(409, 'Snapshot source or actor changed')
+                if self.versions.duplicate(candidate.source_draft_id, candidate.source_revision):
+                    raise HTTPException(409, 'Saved draft revision already captured')
+                case = self.versions.case(candidate.case_id)
+                if case is None:
+                    raise HTTPException(404, 'Pricing Case not found')
+                number = self.versions.next_number(candidate.case_id)
+                return self.versions.insert_provisional(fresh, state['draft'], case, number)
+        except IntegrityError:
+            raise HTTPException(409, 'Concurrent pricing-version capture conflict') from None

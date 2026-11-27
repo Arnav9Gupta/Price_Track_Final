@@ -1,0 +1,5 @@
+# Step 6G snapshot tests
+
+Five focused offline pytest functions: SNAP-01 confirms resource provenance, assumptions, provisional financial status and frozen candidate; SNAP-02 verifies committed versus staged cost and genuine saved zero plus inconsistent save rejection; SNAP-03 verifies subsequent draft mutation cannot change prepared values; SNAP-04 verifies stale revision rejection and that unallocated version numbers are not claimed as duplicate protection; SNAP-05 verifies persistence is blocked before any SQL write. **Actual duplicate-version unique enforcement and child-insert rollback are BLOCKED**, because persistence is not implemented without deployed schema evidence. The last test is not proof of SQL Server transaction rollback.
+
+The focused run after first implementation passed 5/5. Complete safe suite: `PYTHONPATH=src:/tmp/step6f-testdeps python -m pytest tests -q` from `backend/`: **109 passed, 0 failed, 17 skipped**, two third-party deprecation warnings. This workspace ran Python 3.12; the target Windows Python 3.13 and live SQL Server were not tested. No live SQL Server read or write was performed; skipped integration tests are not passes.

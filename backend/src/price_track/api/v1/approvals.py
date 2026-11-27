@@ -1,0 +1,66 @@
+"""Case-scoped approval reads and explicit blocked write contracts."""
+from uuid import UUID
+from fastapi import APIRouter, Depends
+from sqlalchemy.exc import SQLAlchemyError
+from fastapi import HTTPException
+from price_track.db.dependencies import price_session
+from price_track.security.dependencies import authenticated_principal
+from price_track.services.approvals import ApprovalService
+
+router = APIRouter(prefix='/pricing-cases/{case_id}/approvals', tags=['approvals'])
+
+
+def service(principal=Depends(authenticated_principal), session=Depends(price_session)):
+    return ApprovalService(session, principal)
+
+
+def run(call, *args):
+    try:
+        return call(*args)
+    except SQLAlchemyError:
+        raise HTTPException(503, 'Approval database unavailable') from None
+
+
+@router.get('/readiness')
+def readiness(case_id: UUID, svc=Depends(service)):
+    return run(svc.readiness, case_id)
+
+
+@router.get('/history')
+def history(case_id: UUID, svc=Depends(service)):
+    return run(svc.history, case_id)
+
+
+@router.get('/pending')
+def pending(case_id: UUID, svc=Depends(service)):
+    return run(svc.pending, case_id)
+
+
+@router.get('/{request_id}')
+def detail(case_id: UUID, request_id: UUID, svc=Depends(service)):
+    return run(svc.detail, case_id, request_id)
+
+
+@router.post('/submit')
+def submit(case_id: UUID, svc=Depends(service)):
+    return run(svc.blocked_action, case_id, 'submit')
+
+
+@router.post('/resubmit')
+def resubmit(case_id: UUID, svc=Depends(service)):
+    return run(svc.blocked_action, case_id, 'resubmit')
+
+
+@router.post('/{request_id}/approve')
+def approve(case_id: UUID, request_id: UUID, svc=Depends(service)):
+    return run(svc.blocked_action, case_id, 'approve')
+
+
+@router.post('/{request_id}/reject')
+def reject(case_id: UUID, request_id: UUID, svc=Depends(service)):
+    return run(svc.blocked_action, case_id, 'reject')
+
+
+@router.post('/{request_id}/request-changes')
+def request_changes(case_id: UUID, request_id: UUID, svc=Depends(service)):
+    return run(svc.blocked_action, case_id, 'request_changes')

@@ -1,0 +1,103 @@
+"""Step 6E-D6: confirmed core pricing math; no SQL, FX or quote publication.
+
+The caller must provide committed/saved Additional Costs. This module cannot
+verify persistence or save-state and must not be used as a live quote endpoint.
+"""
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP, localcontext
+from typing import Literal
+
+from price_track.calculations.workbook import EffortInputs, effort, require_decimal, contribution_margin
+
+BENCH_RATE = Decimal('0.05')  # FIN-03 confirmed
+ONSHORE_GM_TARGET = Decimal('0.35')
+OFFSHORE_GM_TARGET = Decimal('0.40')
+
+
+@dataclass(frozen=True)
+class ApprovedResourceInput:
+    side: Literal['Onshore', 'Offshore']
+    effort_inputs: EffortInputs
+    effective_cost_rate: Decimal
+    effective_price_rate: Decimal
+    unused_capacity_covered: bool
+    rate_currency: str = 'USD'
+
+
+@dataclass(frozen=True)
+class ApprovedResourceResult:
+    side: str
+    committed_hours: Decimal
+    billable_hours: Decimal
+    resource_cost: Decimal
+    revenue: Decimal
+    cm_pct: Decimal | None
+
+
+@dataclass(frozen=True)
+class ApprovedProjectResult:
+    regions: dict[str, dict[str, Decimal | None]]
+    resource_cost: Decimal
+    bench_cost: Decimal
+    saved_additional_cost: Decimal
+    total_cost: Decimal
+    total_revenue: Decimal
+    overall_cm_pct: Decimal | None
+    gm_targets: dict[str, Decimal]
+
+
+def calculate_resource(row: ApprovedResourceInput) -> ApprovedResourceResult:
+    if row.side not in ('Onshore', 'Offshore'):
+        raise ValueError('Unsupported delivery side')
+    if type(row.unused_capacity_covered) is not bool:
+        raise ValueError('unused_capacity_covered must be bool')
+    if row.rate_currency != 'USD':
+        raise ValueError('Approved FX source required for non-USD rates')
+    require_decimal(row.effective_cost_rate, row.effective_price_rate)
+    if min(row.effective_cost_rate, row.effective_price_rate) < 0:
+        raise ValueError('Negative effective rate')
+    with localcontext() as ctx:
+        ctx.prec = 60
+        h = effort(row.effort_inputs)
+        cost_hours = h['billable_hours'] if row.unused_capacity_covered else h['committed_hours']
+        cost = cost_hours * row.effective_cost_rate
+        revenue = h['billable_hours'] * row.effective_price_rate
+        return ApprovedResourceResult(row.side, h['committed_hours'], h['billable_hours'],
+                                      cost, revenue, contribution_margin(cost, revenue))
+
+
+def calculate_project(rows: list[ApprovedResourceInput], *, saved_additional_cost: Decimal) -> ApprovedProjectResult:
+    """Caller must establish that additional cost is SAVED; never pass unsaved UI edits."""
+    require_decimal(saved_additional_cost)
+    if saved_additional_cost < 0:
+        raise ValueError('Negative saved additional cost')
+    if not rows:
+        raise ValueError('No resources: financial totals unavailable')
+    with localcontext() as ctx:
+        ctx.prec = 60
+        regions = {side: {'resource_cost': Decimal(0), 'revenue': Decimal(0), 'cm_pct': None}
+                   for side in ('Onshore', 'Offshore')}
+        for row in rows:
+            result = calculate_resource(row)
+            regions[result.side]['resource_cost'] += result.resource_cost
+            regions[result.side]['revenue'] += result.revenue
+        for data in regions.values():
+            data['cm_pct'] = contribution_margin(data['resource_cost'], data['revenue'])
+        resource_cost = sum((d['resource_cost'] for d in regions.values()), Decimal(0))
+        revenue = sum((d['revenue'] for d in regions.values()), Decimal(0))
+        bench = resource_cost * BENCH_RATE
+        total_cost = resource_cost + bench + saved_additional_cost
+        return ApprovedProjectResult(regions, resource_cost, bench, saved_additional_cost,
+                                     total_cost, revenue, contribution_margin(total_cost, revenue),
+                                     {'Onshore': ONSHORE_GM_TARGET, 'Offshore': OFFSHORE_GM_TARGET})
+
+
+def display_usd(amount: Decimal, *, rounding: str) -> Decimal:
+    """Display-only quantization; caller explicitly chooses approved rounding mode."""
+    require_decimal(amount)
+    if rounding not in ('ROUND_HALF_UP', 'ROUND_HALF_EVEN'):
+        raise ValueError('Rounding mode not approved')
+    from decimal import ROUND_HALF_EVEN
+    return amount.quantize(Decimal('0.01'), rounding={
+        'ROUND_HALF_UP': ROUND_HALF_UP, 'ROUND_HALF_EVEN': ROUND_HALF_EVEN,
+    }[rounding])

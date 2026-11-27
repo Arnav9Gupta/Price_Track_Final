@@ -1,0 +1,7 @@
+# Step 6E — Formula Implementation
+
+Reference inspected: actual attached Margin Calculator_new 1(1).xlsx; the request/documents refer to 1(5), which is not attached. All nine worksheet formula inventories were inspected; region L9=F9*G9*O4*H9*I9 and M9=L9/(1-E5) were reverified. Effort uses the product F9*G9*O4 and billability H9. workbook_row_cost and workbook_target_revenue are pure reference mechanics only, never automatically applied to live draft totals. Margin_Summary E10 supports contribution_margin(cost,revenue); zero revenue returns None. No selling-rate precedence selected.
+
+Each operation uses a local Decimal precision of 60; this is computational guard precision, not an approved business rounding rule. No currency quantization is applied. Input SQL precision bounds limit effort operations to exact multiplication. Division uses Decimal context, so arbitrary ratios are finite-precision approximations pending business rounding. Fixtures preserve cached I9/L9/M9 numeric values for each region; parity tolerance 1e-9 allows cached Excel binary floating point differences. Workbook was not recalculated. No target GM (35/40%) is substituted for projected GM.
+
+FIN-01 through FIN-08, FIN-10 and FIN-12 block financial totals; FIN-09 blocks simulation projection. Additional Costs and fixed overhead are not approximated. These pure helpers do not settle cost/unused-capacity, revenue mode, bench, GM-factor, FX or aggregation allocation decisions.

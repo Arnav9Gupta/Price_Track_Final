@@ -1,0 +1,57 @@
+import logging
+from typing import Annotated, Literal
+from uuid import UUID
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy.exc import SQLAlchemyError
+from price_track.db.dependencies import price_session
+from price_track.repositories.opportunities import OpportunityReader
+from price_track.repositories.cases import CaseRepository
+from price_track.schemas.cases import Opportunity, CreateCase, PricingCase
+from price_track.security.dependencies import authenticated_principal, require_role, Principal
+from price_track.services.cases import CaseService
+from price_track.services.drafts import DraftSaveService
+from price_track.schemas.drafts import SaveDraftRequest, SaveDraftResult, DraftRevisionResult
+
+router=APIRouter(dependencies=[Depends(authenticated_principal)])
+
+@router.get('/pricing-cases/{case_id}/draft/revision',response_model=DraftRevisionResult)
+def draft_revision(case_id: UUID,principal: Principal=Depends(authenticated_principal),
+                   session=Depends(price_session)):
+    return DraftSaveService(session,principal).revision(case_id)
+
+@router.post('/pricing-cases/{case_id}/draft/save',response_model=SaveDraftResult)
+def save_draft(case_id: UUID,payload: SaveDraftRequest,
+               principal: Principal=Depends(authenticated_principal),session=Depends(price_session)):
+    return DraftSaveService(session,principal).save(case_id,payload.expected_revision)
+
+def source(request: Request):return OpportunityReader(request.app.state.databases.project_sessions)
+
+@router.get('/opportunities',response_model=list[Opportunity])
+def opportunities(offset: int=Query(0,ge=0),limit: int=Query(20,ge=1,le=100),stage: str|None=None,owner: str|None=None,sort: Literal['opportunity_id','name','stage']='opportunity_id',reader=Depends(source)):
+    return reader.list(offset,limit,stage,owner,sort)
+
+@router.get('/opportunities/{opportunity_id}',response_model=Opportunity)
+def opportunity(opportunity_id: str,reader=Depends(source)):
+    return reader.get(opportunity_id)
+
+@router.post('/pricing-cases',response_model=PricingCase,status_code=201)
+def create_case(payload: CreateCase,request: Request,principal: Principal=Depends(require_role('pricing:create')),session=Depends(price_session),reader=Depends(source)):
+    result=CaseService(session,reader).create(payload,principal)
+    logging.getLogger('price_track.cases').info('case_created request_id=%s',getattr(request.state,'request_id',''))
+    return result
+
+@router.get('/pricing-cases',response_model=list[PricingCase])
+def cases(offset: int=Query(0,ge=0),limit: int=Query(20,ge=1,le=100),session=Depends(price_session)):
+    return CaseRepository(session).list(offset,limit)
+
+@router.get('/pricing-cases/by-opportunity/{opportunity_id}',response_model=PricingCase)
+def by_opportunity(opportunity_id: str,session=Depends(price_session)):
+    row=CaseRepository(session).by_opportunity(opportunity_id)
+    if not row:raise HTTPException(404,'Pricing Case not found')
+    return row
+
+@router.get('/pricing-cases/{case_id}',response_model=PricingCase)
+def case(case_id: UUID,session=Depends(price_session)):
+    row=CaseRepository(session).get(case_id)
+    if not row:raise HTTPException(404,'Pricing Case not found')
+    return row

@@ -1,0 +1,9 @@
+# Step 6D test results
+
+Baseline from latest ZIP: 16 passed, 9 skipped. Final combined run: 33 passed, 0 failed, 9 skipped; 2 third-party deprecation warnings. Seventeen added test cases cover both delivery sides, fractions and unused percentage, numeric precision/ranges, protected fields, patch identity/null handling, CRUD, filtering, ownership, locked drafts, authentication denial and a fault-injected service rollback using an in-memory fake transaction. That rollback is a service-contract test, not SQL Server rollback evidence.
+
+Command: `PYTHONPATH=src:/tmp/step6d-testdeps python -m pytest tests -q` in backend. Package installation was unavailable; unmodified pure Python pytest and SQLAlchemy dependencies were recovered from the uploaded virtual environment for this run. Runtime Python here is 3.12; rerun on the target Python 3.13 Windows environment. The app's existing Python 3.13 requirement was preserved. Windows compiled packages and supplied local .env were not imported or repackaged.
+
+Skipped: 9 existing SQL Server tests, including the three Step 6C transaction scenarios, due to unset explicit opt-in flags. Their files are byte-for-byte preserved. The user's earlier live 3-scenario pass is user-reported; not rerun here. Blocked: live resource persistence, SQL Server concurrent edits and rollback, SQL Server permission verification, approved rate lookup and broader role mapping. No live database writes were executed. Final acceptance remains pending, not passed by the mock tests.
+
+Known Project Track permission exception remains: elevated Windows identity, application read-only repository boundary only. The original permission assertions are unchanged. Authentication provider remains unchanged and returns 401. No claim of effective database SELECT-only permissions is made.

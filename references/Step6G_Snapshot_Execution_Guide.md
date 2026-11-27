@@ -1,0 +1,5 @@
+# Step 6G snapshot execution guide
+
+Run `python -m pytest tests -q` from `backend/` with installed Python 3.13 dependencies; live SQL Server integration remains separately opt-in. No snapshot API route or SQL migration is available to execute. Candidate preparation requires an authenticated case principal, verified expected content revision, editable draft and current persisted input graph. Calling `persist()` returns 409 by design.
+
+For future reviewed persistence, obtain exact deployed `sys.columns`, PK/FK/default/check and unique index metadata for `pt.pricing_version`, `pt.version_resource`, `pt.version_additional_cost`, `pt.version_financial_result`, `pt.working_draft`, and draft costs. Confirm the Save Draft marker/event, full version financial status/nullable contract, approved cost category policy and version allocation. Review a minimal additive migration and the version status flow before enabling any SQL write; separately authorize live rollback/concurrency tests. Do not activate governance 9002 to test snapshot preparation.

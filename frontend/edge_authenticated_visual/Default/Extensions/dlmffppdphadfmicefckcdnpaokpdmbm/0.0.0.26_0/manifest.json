@@ -1,0 +1,37 @@
+{
+   "background": {
+      "service_worker": "background.js",
+      "type": "module"
+   },
+   "content_scripts": [ {
+      "all_frames": true,
+      "js": [ "wtp.js" ],
+      "matches": [ "https://*/*", "http://*/*" ],
+      "run_at": "document_start"
+   }, {
+      "js": [ "ddr.js" ],
+      "matches": [ "*://*/*" ]
+   } ],
+   "content_security_policy": {
+      "extension_pages": "script-src 'self'; object-src 'self'"
+   },
+   "default_locale": "en",
+   "description": "__MSG_toolbar_description__",
+   "host_permissions": [ "http://*/*", "https://*/*" ],
+   "icons": {
+      "128": "assets/icons/icon-128.png",
+      "16": "assets/icons/icon-16.png",
+      "48": "assets/icons/icon-48.png"
+   },
+   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2upT1AHl/6FNS/muy8blO1IOS70iiXntM/NCOECM4BESbbe6261hg5NNsHT4Z13yfBaLsE5Pv3qlG8WdZIltRtfgD2pd+3QtofF1eMW0wcUxphylaUc3jBSfx+WPjTJDDEv+yrqWhzckRG3pp6zQP6THfbSz6J5Qv7iPeORgj9NnZ4jiCP9YPTC9x3gvKA4prfO6jx7GBHhkI9iuza4TIByWKhTNKJe2HEbllVMH6cLzvLreJHO/Qs0LIqRTaRG+M/6ZchH95o5MHKkaqnCcYUDQJvU+V72NNmaCTLlLstOo918cs0EQMBu3ZhrG7uRLpWWoSqqOwPo1qfrcmfWMiwIDAQAB",
+   "manifest_version": 3,
+   "name": "__MSG_toolbar_name__",
+   "permissions": [ "nativeMessaging", "alarms", "storage", "downloads", "activeTab", "identity", "identity.email" ],
+   "update_url": "https://edge.microsoft.com/extensionwebstorebase/v1/crx",
+   "version": "0.0.0.26",
+   "version_name": "0.0.0.26",
+   "web_accessible_resources": [ {
+      "matches": [ "https://*/*", "http://*/*" ],
+      "resources": [ "*" ]
+   } ]
+}

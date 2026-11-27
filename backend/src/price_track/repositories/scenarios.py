@@ -1,0 +1,126 @@
+"""Scenario snapshots and narrowly scoped Apply DML. Services own transactions."""
+import json
+from datetime import datetime, timezone
+from uuid import uuid4
+from sqlalchemy import text
+from price_track.repositories.resources import COLUMNS as DRAFT_RESOURCE_COLUMNS
+
+HEADER=('scenario_id','case_id','draft_id','scenario_name','scenario_kind','input_fingerprint',
+        'created_by','created_at','deleted_at','captured_draft_revision','snapshot_contract_version')
+RESOURCE_MAP={key:key for key in ('scenario_resource_id','source_draft_resource_id','delivery_side','role_ref',
+    'people','months','billability_pct','unused_capacity_covered','original_cost_rate','original_price_rate',
+    'rate_source_ref','experience_snapshot','location_type','notes','rate_currency')}
+RESOURCE_MAP.update(effective_cost_rate='cost_rate',effective_price_rate='price_rate')
+ASSUMPTIONS=('hours_per_month','bench_loading_pct','discount_pct','currency_code','calculation_revision')
+
+class UnsafeResourceDelete(RuntimeError):
+    """A cascading FK could modify protected records outside Apply's intended rows."""
+
+
+class ScenarioRepository:
+    def __init__(self,session):self.session=session
+    def execute(self,sql,params):return self.session.execute(text(sql),params)
+    def draft_save_contract(self):
+        """Verify deployed save columns at runtime; no schema mutation or assumptions."""
+        rows=self.execute("SELECT name,system_type_id,max_length FROM sys.columns WHERE object_id=OBJECT_ID(N'pt.working_draft') AND name IN (N'saved_at',N'saved_by',N'saved_revision')",{}).mappings().all()
+        actual={r['name']:(r['system_type_id'],r['max_length']) for r in rows}
+        return (actual.get('saved_at',(None,))[0] in (42,61) and
+                actual.get('saved_by')==(36,16) and
+                actual.get('saved_revision')==(231,128))
+
+    def save_draft(self,case_id,draft_id,actor,revision):
+        row=self.execute('''UPDATE pt.working_draft SET saved_at=SYSUTCDATETIME(),
+            saved_by=:actor,saved_revision=:revision
+            OUTPUT inserted.saved_at,inserted.saved_by,inserted.saved_revision
+            WHERE draft_id=:draft AND case_id=:case AND draft_status=N'Editable' ''',
+            {'actor':str(actor),'revision':revision,'draft':str(draft_id),'case':str(case_id)}).mappings().first()
+        return dict(row) if row else None
+    def lock_draft(self,draft_id):
+        self.execute('SELECT draft_id FROM pt.working_draft WITH (UPDLOCK,HOLDLOCK) WHERE draft_id=:d',{'d':str(draft_id)}).one()
+    def header(self,case_id,scenario_id):
+        return self.execute('SELECT '+','.join(HEADER)+' FROM pt.pricing_scenario WITH (HOLDLOCK) WHERE case_id=:c AND scenario_id=:s AND deleted_at IS NULL',{'c':str(case_id),'s':str(scenario_id)}).mappings().first()
+    def headers(self,case_id):
+        return self.execute('SELECT '+','.join(HEADER)+' FROM pt.pricing_scenario WITH (HOLDLOCK) WHERE case_id=:c AND deleted_at IS NULL ORDER BY created_at,scenario_id',{'c':str(case_id)}).mappings().all()
+    def resources(self,scenario_id):
+        cols=','.join(column+' AS '+key for key,column in RESOURCE_MAP.items())
+        return [dict(r) for r in self.execute('SELECT '+cols+' FROM pt.scenario_resource WITH (HOLDLOCK) WHERE scenario_id=:s ORDER BY scenario_resource_id',{'s':str(scenario_id)}).mappings()]
+    def costs(self,scenario_id):
+        return [dict(r) for r in self.execute('SELECT cost_type_id,quantity,unit_cost,months FROM pt.scenario_additional_cost WITH (HOLDLOCK) WHERE scenario_id=:s ORDER BY cost_type_id',{'s':str(scenario_id)}).mappings()]
+    def result(self,scenario_id):
+        return self.execute('SELECT '+','.join(ASSUMPTIONS)+' FROM pt.scenario_result WITH (HOLDLOCK) WHERE scenario_id=:s',{'s':str(scenario_id)}).mappings().first()
+    def current_state(self,draft_id):
+        """Hold row and key-range locks through stale check and Apply commit.
+
+        Lock full resource/cost ranges as well as the draft so concurrent writers
+        cannot alter the tested input graph between its hash check and the DML.
+        """
+        params={'d':str(draft_id)}
+        draft=dict(self.execute('SELECT draft_id,case_id,draft_status,vertical,currency_code,hours_per_month,bench_loading_pct,discount_pct,calculation_revision,applied_scenario_id,saved_at,saved_by,saved_revision FROM pt.working_draft WITH (UPDLOCK,HOLDLOCK) WHERE draft_id=:d',params).mappings().one())
+        resources=[dict(r) for r in self.execute('SELECT '+','.join(DRAFT_RESOURCE_COLUMNS)+' FROM pt.draft_resource WITH (UPDLOCK,HOLDLOCK) WHERE draft_id=:d ORDER BY draft_resource_id',params).mappings()]
+        costs=[dict(r) for r in self.execute('SELECT * FROM pt.draft_additional_cost WITH (UPDLOCK,HOLDLOCK) WHERE draft_id=:d ORDER BY draft_cost_id',params).mappings()]
+        catalog=[dict(r) for r in self.execute('SELECT cost_type_id,cost_code,cost_item_name,fixed_notes,display_order,active FROM pt.additional_cost_type WITH (HOLDLOCK) ORDER BY cost_type_id',{}).mappings()]
+        return dict(draft=draft,resources=resources,costs=costs,catalog=catalog)
+    def allowed_costs(self):
+        return set(str(x) for x in self.execute("SELECT cost_type_id FROM pt.additional_cost_type WHERE active=1 AND cost_code IN ('PT5B_1','PT5B_2','PT5B_3','PT5B_4')",{}).scalars())
+    def insert(self,row,assumptions,resources,costs):
+        cols=[x for x in HEADER if x!='deleted_at']
+        self.execute('INSERT INTO pt.pricing_scenario ('+','.join(cols)+') VALUES ('+','.join(':'+x for x in cols)+')',row)
+        self.insert_children(row['scenario_id'],resources,costs)
+        self.execute('INSERT INTO pt.scenario_result (scenario_id,'+','.join(ASSUMPTIONS)+',calculated_at) VALUES (:s,'+','.join(':'+k for k in ASSUMPTIONS)+',:time)',dict(assumptions,s=row['scenario_id'],time=row['created_at']))
+    def insert_children(self,scenario_id,resources,costs):
+        for r in resources:
+            cols=['scenario_id']+list(RESOURCE_MAP.values())
+            binds=['s']+list(RESOURCE_MAP)
+            self.execute('INSERT INTO pt.scenario_resource ('+','.join(cols)+') VALUES ('+','.join(':'+k for k in binds)+')',dict(r,s=str(scenario_id)))
+        for c in costs:
+            self.execute('INSERT INTO pt.scenario_additional_cost (scenario_cost_id,scenario_id,cost_type_id,quantity,unit_cost,months) VALUES (:id,:s,:cost_type_id,:quantity,:unit_cost,:months)',dict(c,id=str(uuid4()),s=str(scenario_id)))
+    def replace(self,case_id,scenario_id,name,fingerprint,resources,costs):
+        self.execute('UPDATE pt.pricing_scenario SET scenario_name=:n,input_fingerprint=:f WHERE case_id=:c AND scenario_id=:s',{'n':name,'f':fingerprint,'c':str(case_id),'s':str(scenario_id)})
+        for t in ('scenario_resource','scenario_additional_cost'):
+            self.execute('DELETE FROM pt.'+t+' WHERE scenario_id=:s',{'s':str(scenario_id)})
+        self.insert_children(scenario_id,resources,costs)
+        self.execute('UPDATE pt.scenario_result SET total_cost=NULL,total_revenue=NULL,cm_pct=NULL,projected_gm_pct=NULL WHERE scenario_id=:s',{'s':str(scenario_id)})
+    def applied(self,scenario_id):
+        return self.execute('SELECT COUNT_BIG(*) FROM pt.working_draft WHERE applied_scenario_id=:s',{'s':str(scenario_id)}).scalar_one()>0
+    def soft_delete(self,case_id,scenario_id):
+        self.execute('UPDATE pt.pricing_scenario SET deleted_at=SYSUTCDATETIME() WHERE case_id=:c AND scenario_id=:s',{'c':str(case_id),'s':str(scenario_id)})
+    def apply_resources(self,draft_id,existing,rows):
+        """Keep existing IDs; remove only omitted rows in this exact draft."""
+        keep={str(r['draft_resource_id']) for r in rows}
+        removed=[row for row in existing if str(row['draft_resource_id']) not in keep]
+        if removed and self.execute("SELECT COUNT_BIG(*) FROM sys.foreign_keys WHERE referenced_object_id=OBJECT_ID(N'pt.draft_resource') AND delete_referential_action<>0",{}).scalar_one():
+            raise UnsafeResourceDelete('Resource deletion has cascading foreign-key actions; review is required')
+        for previous in existing:
+            id=str(previous['draft_resource_id'])
+            if id not in keep:
+                self.execute('DELETE FROM pt.draft_resource WHERE draft_id=:d AND draft_resource_id=:id',{'d':str(draft_id),'id':id})
+        prior={str(r['draft_resource_id']) for r in existing}
+        editable=[c for c in DRAFT_RESOURCE_COLUMNS if c not in ('draft_resource_id','draft_id','original_cost_rate','original_price_rate','rate_source_ref')]
+        for row in rows:
+            if row['draft_resource_id'] in prior:
+                self.execute('UPDATE pt.draft_resource SET '+','.join(c+'=:'+c for c in editable)+' WHERE draft_id=:draft_id AND draft_resource_id=:draft_resource_id',row)
+            else:
+                self.execute('INSERT INTO pt.draft_resource ('+','.join(DRAFT_RESOURCE_COLUMNS)+') VALUES ('+','.join(':'+c for c in DRAFT_RESOURCE_COLUMNS)+')',row)
+    def apply_costs(self,draft_id,existing,costs,eligible,actor):
+        by_type={str(row['cost_type_id']):row for row in existing}
+        chosen={str(row['cost_type_id']):row for row in costs}
+        now=datetime.now(timezone.utc).replace(tzinfo=None)
+        for key in eligible:
+            previous=by_type.get(key);selected=chosen.get(key)
+            if selected is None:
+                if previous is not None:
+                    self.execute('UPDATE pt.draft_additional_cost SET committed_quantity=NULL,committed_unit_cost=NULL,committed_months=NULL,committed_total_cost=NULL,saved_by=NULL,saved_at=NULL,updated_at=:now WHERE draft_id=:d AND draft_cost_id=:id',{'d':str(draft_id),'id':str(previous['draft_cost_id']),'now':now})
+                continue
+            params=dict(d=str(draft_id),cost_type_id=key,quantity=selected['quantity'],unit_cost=selected['unit_cost'],months=selected['months'],total=selected['total'],actor=str(actor),now=now)
+            if previous is None:
+                params['id']=str(uuid4())
+                self.execute('INSERT INTO pt.draft_additional_cost (draft_cost_id,draft_id,cost_type_id,committed_quantity,committed_unit_cost,committed_months,committed_total_cost,saved_by,saved_at,updated_at) VALUES (:id,:d,:cost_type_id,:quantity,:unit_cost,:months,:total,:actor,:now,:now)',params)
+            else:
+                params['id']=str(previous['draft_cost_id'])
+                self.execute('UPDATE pt.draft_additional_cost SET committed_quantity=:quantity,committed_unit_cost=:unit_cost,committed_months=:months,committed_total_cost=:total,saved_by=:actor,saved_at=:now,updated_at=:now WHERE draft_id=:d AND draft_cost_id=:id',params)
+    def mark_applied(self,draft_id,scenario_id):
+        self.execute('UPDATE pt.working_draft SET applied_scenario_id=:s,updated_at=SYSUTCDATETIME() WHERE draft_id=:d',{'s':str(scenario_id),'d':str(draft_id)})
+    def audit(self,case_id,scenario_id,actor,kind):
+        self.execute('INSERT INTO pt.case_event (event_id,case_id,actor_user_id,event_type,details_json,occurred_at) VALUES (:id,:c,:a,:k,:j,:t)',dict(id=str(uuid4()),c=str(case_id),a=str(actor),k=kind,j=json.dumps({'scenario_id':str(scenario_id)}),t=datetime.now(timezone.utc).replace(tzinfo=None)))
+    def modified(self,case_id,scenario_id):
+        return self.execute("SELECT MAX(occurred_at) FROM pt.case_event WHERE case_id=:c AND event_type IN ('ScenarioCreated','ScenarioSaved','ScenarioDeleted') AND JSON_VALUE(CASE WHEN ISJSON(details_json)=1 THEN details_json ELSE N'{}' END,'$.scenario_id')=:s",{'c':str(case_id),'s':str(scenario_id)}).scalar_one()

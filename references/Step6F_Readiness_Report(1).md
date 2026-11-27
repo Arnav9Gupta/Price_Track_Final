@@ -1,0 +1,11 @@
+# Step 6F readiness after verified additive migration
+
+The remaining backend implementation is delivered for full snapshot contract version 1. Lossless resources/lineage, deterministic Current Draft revisions, saved hours/financial assumptions, explicit atomic Apply and independent provisional previews are implemented. Safe regression results: **98 passed, 0 failed, 15 skipped**. The count is unchanged because only the affected fundamental tests were updated; the former blocked-Apply test now covers successful Apply and failure guards.
+
+No further schema change is needed for these operations. Existing legacy rows remain non-applicable unless captured afresh through the full-contract path; they are not backfilled, cleared or falsely marked complete. Base initial capture remains governed by the existing unresolved lifecycle: existing Base is read-only, and Apply remains Saved-only. Financial assumption overrides are not added; Apply preserves draft assumptions and rejects any mismatch. Vertical is preserved on Current Draft and included in its revision, but has no scenario override/GM factor because the schema and approved financial method do not provide one.
+
+Implementation is ready for user review and separately authorized local SQL Server acceptance. Live migrated-schema persistence, locking/deadlock behavior, real FK failure rollback and Windows Python 3.13 regression have not been executed here. Offline memory transactions and repository SQL checks must not be presented as live validation. No live-writing tests were auto-enabled.
+
+Existing business gates remain: actual achieved/projected GM methodology, approved FX, fixed-overhead source, final rounding/quote publication, complete user/role access mapping, and the elevated Project Track Windows identity exception. Snapshot previews preserve those blockers rather than manufacturing quote values. A non-zero discount or non-5% saved bench assumption is retained, but unsupported monetary output is blocked. No assumption is silently dropped.
+
+No frontend, authentication configuration, schema or seed data changes were made; no Project Track writes or pricing versions/approvals were created. Step 6G has not begun and requires explicit user approval.

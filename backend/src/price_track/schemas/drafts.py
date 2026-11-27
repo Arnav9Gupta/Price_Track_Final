@@ -1,0 +1,19 @@
+from datetime import datetime
+from uuid import UUID
+from pydantic import BaseModel, Field
+
+
+class SaveDraftRequest(BaseModel):
+    expected_revision: str = Field(pattern=r'^[0-9a-fA-F]{64}$')
+
+
+class SaveDraftResult(BaseModel):
+    draft_id: UUID
+    saved_revision: str
+    saved_at: datetime
+    saved_by: UUID
+
+
+class DraftRevisionResult(BaseModel):
+    draft_id: UUID
+    current_revision: str

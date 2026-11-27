@@ -1,0 +1,4 @@
+# Local execution
+Replace your backend source with the supplied backend changes while retaining your local .env and virtual environment. From backend run `.\.venv\Scripts\python.exe -m pytest tests -q`; then `.\.venv\Scripts\python.exe -m uvicorn price_track.main:app_factory --factory --host 127.0.0.1 --port 8000`. New routes appear at /docs. A 401 on business routes is expected until an authentication provider is integrated. Do not add an unrestricted Swagger demo user.
+
+Run opt-in existing SQL tests only against the approved local development databases using their existing instructions. Record actual permission failures rather than suppressing them. Read-only verification: in PriceTrack_Dev, SELECT case_id,opportunity_id FROM pt.pricing_case; SELECT case_id,COUNT_BIG(*) FROM pt.working_draft GROUP BY case_id; in sandbox_project-track, SELECT [Opportunity ID],[Proposal Number] FROM dbo.salesforce_opportunities. These commands were not executed here.

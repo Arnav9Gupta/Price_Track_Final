@@ -1,0 +1,7 @@
+# Step 6G immutable snapshot preparation implementation
+
+Added `services/snapshots.py` to existing `Price_Track_Final`: an immutable deep-copied `SnapshotCandidate`, locked read-only preparation under the existing Price Track transaction, draft/case/stale checks, committed-cost metadata and component validation, resource rate/provenance completeness blockers and reuse of Step 6F deterministic revision plus Step 6E provisional preview. The candidate copies only committed Additional Costs; staged values never enter financial input. Later source mutations cannot change it. Its `persistable` flag is always false.
+
+**Persistence intentionally blocked:** the supplied table dictionary is a proposed logical schema, not deployed version DDL. No verified persisted Save Draft marker, draft-to-version lineage/revision columns, final GM result or nullable provisional financial result contract is available. Existing `pt.version_financial_result` is described with NOT NULL totals but Step 6E outputs may be null. There is no safe way to allocate and insert a full immutable version without inventing or zero-filling data. `persist` rejects before DML. No approval action, governance activation, Step 6E/6F edit, frontend edit, database mutation or migration was performed.
+
+This delivers a preparation component, not a committed immutable pricing version. Exact future migration questions appear in the mapping.

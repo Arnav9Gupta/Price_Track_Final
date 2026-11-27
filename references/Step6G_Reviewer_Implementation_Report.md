@@ -1,0 +1,7 @@
+# Step 6G reviewer preparation implementation
+
+Built on the Step 6G governance modules in the existing `Price_Track_Final` backend. Added `repositories/reviewers.py` for read-only active role/assignment and explicit permission joins, and `services/reviewers.py` for assignment dates, exact scope, sequential stage, permission, ambiguity and self-review guards. Existing routes, authentication dependencies, pricing calculations, scenarios, Project Tracker tables and Price Track schema remain unchanged. No reviewer mappings are shipped as approved defaults.
+
+Verified source table columns in `references/Project Track Sandbox Schema.sql` lines near `CREATE TABLE dbo.access_assignment`, `dbo.access_role`, `dbo.access_permission`, `dbo.access_role_permission`: user/role IDs, scope and computed normalized scope, validity dates, active role flag, and permission keys. The user-reported twelve assignments and absent pricing permission definitions were not queried in this environment.
+
+`RESOLVED` can arise in isolated tests with an explicit mocked permission grant; it cannot be treated as approval authority or produce an approval decision. Live version 9002 remains future-effective, 9001 remains excluded by governance repository; therefore normal governance preparation stays `CONFIGURATION_INACTIVE`. Leadership role mappings, permission keys/grants, actual reviewer selection and production authentication remain unresolved. No real approvals or notification writes were implemented.

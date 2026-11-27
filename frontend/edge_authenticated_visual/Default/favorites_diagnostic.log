@@ -1,0 +1,20 @@
+2026-11-26 21:44:49.585: [INFO] CurrentProfilePath: D:\Price_Track_Final\frontend\edge_authenticated_visual\Default
+2026-11-26 21:44:49.585: [INFO] Profiles total count: 1
+2026-11-26 21:44:49.585: [INFO] Profile: name=Profile 1 path=D:\Price_Track_Final\frontend\edge_authenticated_visual\Default lastActive=null
+2026-11-26 21:44:49.585: [INFO] LastUsedProfileDir: D:\Price_Track_Final\frontend\edge_authenticated_visual\Default
+2026-11-26 21:44:49.585: [INFO] VisibilityChanged: 0
+2026-11-26 21:44:49.860: [INFO] OnDoneLoading sync enabled: 0
+2026-11-26 21:44:49.860: [INFO] BookmarkModelLoaded, ids_reassigned: 0
+2026-11-26 21:44:49.860: [INFO] BookmarksLoadDropped droppedNodes=0
+2026-11-26 21:44:49.860: [INFO] BookmarksSnapshot Startup total=0 bar=0 other=0 mobile=0 showBar=0 showBarNTP=1
+2026-11-26 21:44:49.864: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 0
+2026-11-26 21:44:55.735: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 0
+2026-11-26 21:44:55.740: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 3
+2026-11-26 21:44:55.755: [INFO] Primary account changed.
+2026-11-26 21:44:55.755: [INFO] OnPrimaryAccountChanged PrimaryAccountChangeEvent::Type::kSet
+2026-11-26 21:44:56.382: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 3
+2026-11-26 21:45:16.268: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 3
+2026-11-26 21:45:16.269: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 3
+2026-11-26 21:45:16.271: [INFO] RecordSyncInitDuration has_sync_been_enabled: 0 state: 3
+2026-11-26 21:45:28.035: [INFO] Sync initialization duration: 11761ms
+2026-11-27 06:02:50.700: [INFO] BookmarksSnapshot Shutdown total=0 bar=0 other=0 mobile=0 showBar=0 showBarNTP=1

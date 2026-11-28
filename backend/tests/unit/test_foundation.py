@@ -149,11 +149,21 @@ def test_rollback_on_failure():
 # 6. Authentication and Authorization
 # --------------------------------------------------
 
-def test_auth_closed_without_provider():
+def test_auth_closed_without_provider(settings):
     """Reject requests without authentication or required roles."""
+    from types import SimpleNamespace
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(settings=settings)),
+        cookies={},
+        url=SimpleNamespace(hostname='127.0.0.1', scheme='http'),
+        client=SimpleNamespace(host='127.0.0.1'),
+        method='GET',
+        headers={},
+    )
 
     with pytest.raises(HTTPException) as err:
-        authenticated_principal()
+        authenticated_principal(request)
 
     assert err.value.status_code == 401
 

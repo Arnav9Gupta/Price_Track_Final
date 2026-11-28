@@ -1,0 +1,19 @@
+-- REVIEW ONLY. Documents the verified write contract for Step 6G approval persistence.
+-- The deployed pt.approval_request / pt.approval_step / pt.approval_decision tables
+-- exist today, but the transactional insert/update sequence is not enabled in the API
+-- until reviewer directory, permission, and governance approval flags are verified.
+--
+-- Required transaction order (single XACT_ABORT batch):
+--   1. Validate pricing_version.version_status <> N'Provisional'
+--   2. INSERT pt.approval_request (version_id, governance_version_id, status=N'Pending', ...)
+--   3. INSERT pt.approval_step rows from route_snapshot (sequential reviewer_user_id)
+--   4. UPDATE pt.pricing_version submitted_at/submitted_by if promotion from capture
+--   5. On decision: INSERT pt.approval_decision; UPDATE pt.approval_step.status;
+--      UPDATE pt.approval_request.status; optionally UPDATE pt.pricing_version when terminal
+--
+-- Safeguards already referenced in PriceTrack_Dev:
+--   TR_approval_request_no_provisional (see step6g_p2_provisional_versions.sql)
+--   TR_version_status_guard / immutable child triggers on approved versions
+--
+-- No DDL is applied by this file.
+SELECT N'Step 6G write contract documentation only' AS migration_status;

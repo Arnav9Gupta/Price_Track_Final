@@ -1,0 +1,81 @@
+import { AWAIT } from './constants';
+import type { AppDatabase, DemoUser, PricingCase, Version } from './types';
+
+export function latest(c: PricingCase): Version {
+  return c.vs[c.vs.length - 1];
+}
+
+export function activeStep(c: PricingCase) {
+  if (!AWAIT.includes(c.status) || !c.route) return null;
+  return c.route.steps.find((s) => !s.dec) ?? null;
+}
+
+export function myStep(c: PricingCase, user: DemoUser) {
+  const s = activeStep(c);
+  if (!s) return null;
+  if (s.who === user.name) return s;
+  if (s.role === 'SalesLead' && user.id === 'saleslead') return s;
+  if (s.role === 'EVP' && user.id === 'evpfinance') return s;
+  if (s.role === 'Executive' && user.name.includes('CEO')) return s;
+  if (s.role === 'Finance' && user.name.includes('Finance')) return s;
+  return null;
+}
+
+export function canViewClientCard(uid: string) {
+  return uid === 'asha' || uid === 'evpfinance';
+}
+
+export function canEditMasterCost(uid: string) {
+  return uid === 'asha' || uid === 'evpfinance';
+}
+
+export function canEditCase(c: PricingCase, user: DemoUser, openVersion: number | null): boolean {
+  const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? latest(c) : latest(c);
+  return (
+    user.cls === 'est' &&
+    c.est === user.name &&
+    v.n === latest(c).n &&
+    latest(c).state === 'Draft' &&
+    ['Requested', 'In Progress', 'Rework Required', 'Revision Requested'].includes(c.status)
+  );
+}
+
+export function demoRateEditable(c: PricingCase, openVersion: number | null): boolean {
+  const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? latest(c) : latest(c);
+  return (
+    v.n === latest(c).n &&
+    latest(c).state === 'Draft' &&
+    ['Requested', 'In Progress', 'Rework Required', 'Revision Requested'].includes(c.status)
+  );
+}
+
+export function costOk(user: DemoUser, db: AppDatabase): boolean {
+  return user.cls !== 'hr' && !!db.costPerm[user.id];
+}
+
+export function revOk(user: DemoUser): boolean {
+  return user.cls !== 'hr';
+}
+
+export function adminAreas(uid: string): string[] {
+  return (
+    {
+      asha: ['Users & Access', 'Assignments', 'Pricing Master', 'Approval Policy', 'Data Import', 'System Status', 'Audit'],
+      audit: ['Audit'],
+      evpfinance: ['Pricing Master'],
+      cfo: ['Approval Policy'],
+    } as Record<string, string[]>
+  )[uid] || [];
+}
+
+export function adminEdit(uid: string): boolean {
+  return uid === 'asha';
+}
+
+export function stCls(s: string): string {
+  if (s === 'Approved') return 'ok';
+  if (s === 'Rework Required' || s === 'Revision Requested') return 'er';
+  if (AWAIT.includes(s)) return 'pu';
+  if (s === 'Requested') return 'mu';
+  return 'wa';
+}

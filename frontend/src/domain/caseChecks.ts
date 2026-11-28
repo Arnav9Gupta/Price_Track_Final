@@ -1,0 +1,43 @@
+import { calcRow } from './calc';
+import type { AppDatabase, PricingCase, Version, WorkCopy } from './types';
+import { isRenewal } from './deckHelpers';
+import { validRegionalPct } from './renewalCola';
+
+export type CaseCheck = [ok: boolean, message: string, anchor?: string];
+
+export function runCaseChecks(c: PricingCase, v: Version, work: WorkCopy, dirty: boolean, db?: AppDatabase): CaseCheck[] {
+  const out: CaseCheck[] = [];
+  if (!work.on.length && !work.off.length) out.push([false, 'Add resource requirements', 'sec-eff']);
+  for (const [side, rows] of [
+    ['Onshore', work.on],
+    ['Offshore', work.off],
+  ] as const) {
+    rows.forEach((r, i) => {
+      const x = calcRow(side, r, db);
+      if (x.err) {
+        out.push([
+          false,
+          `${side} row ${i + 1}: ${x.err === 'rate' ? 'No rate available → exception; resolve before submission' : 'Complete valid resource inputs'}`,
+          `r-${side}-${i}`,
+        ]);
+      }
+      if (x.coveragePending) {
+        out.push([false, `${side} row ${i + 1}: Confirm unused capacity coverage`, `r-${side}-${i}`]);
+      }
+    });
+  }
+  if (dirty) out.push([false, 'Save draft first', 'sec-eff']);
+  if (isRenewal(c)) {
+    if (v.mandatoryCola) {
+      if (!validRegionalPct(v.colaSnapshot?.pct)) {
+        out.push([false, `Regional COLA for ${c.region} must be configured by Admin or EVP`, 'sec-eff']);
+      }
+    } else if (v.colaSnapshot?.pct == null) {
+      out.push([false, 'COLA awaits Finance definition', 'sec-eff']);
+    }
+  }
+  if (!c.bur) out.push([false, 'Assign BU Head', 'sec-rev']);
+  if (!out.length) out.push([true, 'All checks passed', 'sec-eff']);
+  else if (out.some((x) => !x[0])) return out.filter((x) => x[1] !== 'All checks passed');
+  return out;
+}

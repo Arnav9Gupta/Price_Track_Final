@@ -1,0 +1,1132 @@
+import { useEffect, useRef, useState } from 'react';
+import { calcRow, totals, versionSig } from '../../domain/calc';
+import { clone, esc, fT, money, pc } from '../../domain/format';
+import {
+  activeStep,
+  canEditCase,
+  canViewClientCard,
+  costOk,
+  demoRateEditable,
+  latest,
+  myStep,
+  revOk,
+  stCls,
+} from '../../domain/permissions';
+import { workSig } from '../../domain/scenario';
+import { submitPreviewHtml, valueApprovalPlan } from '../../domain/valueApproval';
+import { runCaseChecks } from '../../domain/caseChecks';
+import { buildCaseCsv } from '../../domain/caseExport';
+import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
+import { totalsWithRenewalCola } from '../../domain/renewalCola';
+import { TYPES, TBC } from '../../domain/constants';
+import { useOpenCase, usePreview } from '../../preview/PreviewContext';
+import {
+  addResourceRow,
+  decide,
+  negotiateOffer,
+  openCaseWork,
+  recordColaNote,
+  requestHrPrice,
+  reviseCase,
+  saveAdditionalCosts,
+  colaWaiverDecision,
+  saveDraft,
+  submitCase,
+  switchCaseVersion,
+  findCase,
+  validateHrCosts,
+  validateHrPrice,
+  viewVersion,
+} from '../../preview/previewActions';
+import { ResourceTable } from './ResourceTable';
+import { AdditionalCosts } from './AdditionalCosts';
+import { ScenarioFlyout } from './ScenarioFlyout';
+import { CaseSummaryGrid } from './CaseSummaryGrid';
+import { ClientRateCardModal } from './ClientRateCardModal';
+import { HrWorkflowPanel } from './HrWorkflowPanel';
+import { InlineHrPrice } from './InlineHrPrice';
+import { FinancialSummary } from './FinancialSummary';
+import { RenewalWorkspace } from './RenewalWorkspace';
+import { valueRoleLabel } from '../../domain/valueApproval';
+
+export function CaseOverlay() {
+  const { ui, setUi, user, db, setDb, toast, closeCase, deckBack, ask } = usePreview();
+  const csRef = useRef<HTMLDivElement>(null);
+  const open = useOpenCase();
+
+  useEffect(() => {
+    if (!open || !ui.work) return;
+    const el = csRef.current;
+    if (!el) return;
+    if (ui.open?.an) {
+      const target = document.getElementById(ui.open.an);
+      target?.scrollIntoView({ block: 'center' });
+      setUi({ open: { ...ui.open, an: undefined } });
+      return;
+    }
+    if (ui.caseScrollAnchor) el.scrollTop = ui.caseScrollAnchor;
+  }, [open, ui.work, ui.open?.id, ui.open?.v, ui.open?.an, ui.caseScrollAnchor, setUi, ui.open]);
+
+  if (!ui.open || !open || !ui.work) return null;
+  const { case: c, version: v } = open;
+  const editable = canEditCase(c, user, ui.open.v);
+  const hist = v.n !== latest(c).n;
+  const t = isRenewal(c)
+    ? totalsWithRenewalCola(c, v, ui.work, db)
+    : totals(ui.work.on, ui.work.off, ui.work.bench, ui.work.odc, ui.work.legacyODC, ui.work.legacyAdditionalCost, db);
+  const staged = ui.additionalDraft ?? ui.work.odc;
+  const additionalPending =
+    !!ui.additionalDraft && JSON.stringify(ui.additionalDraft) !== JSON.stringify(ui.work.odc);
+
+  const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
+    const work = { ...ui.work!, on: [...ui.work!.on], off: [...ui.work!.off] };
+    const arr = side === 'Onshore' ? work.on : work.off;
+    const row = { ...arr[index] };
+    if (field.startsWith('demoRate:')) {
+      const kind = field.split(':')[1] as 'cost' | 'price';
+      row.demoRateInputs = { ...row.demoRateInputs, [kind]: value === '' ? null : Number(value) };
+      row.demoRateOverride = true;
+      row.scenarioPinnedRate = true;
+    } else {
+      Object.assign(row, { [field]: value });
+      if (field === 'cat') {
+        row.role = '';
+        row.exp = '';
+      }
+      if (field === 'role') row.exp = '';
+    }
+    arr[index] = row;
+    const saved = latest(c);
+    setUi({ work, dirty: workSig(work) !== versionSig({ ...saved, odc: work.odc }) });
+  };
+
+  const persist = () => setDb((d) => ({ ...d }));
+
+  const handleValidateHrPriceRequest = async (requestId: string) => {
+    const q = c.hrRequests?.find((x) => x.id === requestId);
+    if (!q) return;
+    const names = Object.keys(q.responses).filter((n) => q.responses[n]);
+    if (!names.length) {
+      toast('No HR responses to validate');
+      return;
+    }
+    const selected = await ask(
+      'Validate HR price',
+      'Select the named response to use. Conflicting responses are never averaged.',
+      [
+        { label: 'Cancel', value: 'cancel' },
+        ...names.map((n) => ({
+          label: `${n}${costOk(user, db) ? ` · $${q.responses[n]!.cost}/hr cost` : ''}`,
+          value: n,
+        })),
+      ],
+    );
+    if (selected === 'cancel' || !q.responses[selected]) return;
+    const err = validateHrPrice(db, ui, requestId, selected, () => setDb((d) => d), user.name);
+    if (err) toast(err);
+    else {
+      const fresh = findCase(db, c.id);
+      if (fresh && ui.open) {
+        const lv = latest(fresh);
+        setUi({ work: openCaseWork(fresh, lv), dirty: false, open: { ...ui.open, v: lv.n } });
+      }
+      toast('HR price validated (Preview Only)');
+    }
+  };
+
+  const handleValidateLegacyHr = async () => {
+    if (!c.hr?.assigned.every((n) => c.hr?.resp[n])) return;
+    const selected = await ask(
+      'Validate HR / MNH response',
+      'Choose the response to validate. Conflicting costs are never silently averaged. Finance margin is a separate approved input.',
+      [
+        { label: 'Cancel', value: 'cancel' },
+        ...c.hr.assigned.map((n) => ({
+          label: `${n}${costOk(user, db) && c.hr?.resp[n] ? ` · $${c.hr.resp[n]!.rate}/hr` : ''}`,
+          value: n,
+        })),
+      ],
+    );
+    if (selected === 'cancel') return;
+    const err = validateHrCosts(db, ui, () => setDb((d) => d), user.name, selected);
+    if (err) toast(err);
+    else toast('HR response validated (Preview Only)');
+  };
+  const blockers = runCaseChecks(c, v, ui.work, ui.dirty, db).filter((x) => !x[0]);
+  const longestMo = Math.max(0, ...ui.work.on.concat(ui.work.off).map((r) => +r.mo || 0));
+
+  const removeRow = (side: 'Onshore' | 'Offshore', index: number) => {
+    const arr = side === 'Onshore' ? ui.work!.on : ui.work!.off;
+    const row = clone(arr[index]);
+    const work = {
+      ...ui.work!,
+      on: side === 'Onshore' ? ui.work!.on.filter((_, j) => j !== index) : [...ui.work!.on],
+      off: side === 'Offshore' ? ui.work!.off.filter((_, j) => j !== index) : [...ui.work!.off],
+    };
+    const undoPayload = { side, index, row };
+    setUi({ work, dirty: true, undoRow: undoPayload });
+    toast('Row removed', {
+      label: 'Undo',
+      onClick: () => {
+        setUi((prev) => {
+          const base = prev.work;
+          if (!base) return {};
+          const restore = { ...base, on: [...base.on], off: [...base.off] };
+          const list = undoPayload.side === 'Onshore' ? restore.on : restore.off;
+          list.splice(undoPayload.index, 0, undoPayload.row);
+          return { work: restore, undoRow: null, dirty: true };
+        });
+        toast('Row restored (Preview Only)');
+      },
+    });
+  };
+
+  const openSimulation = () => {
+    const anchor = csRef.current?.scrollTop ?? 0;
+    setUi({ scenarioOpen: { caseId: c.id, scroll: anchor }, caseScrollAnchor: anchor });
+  };
+
+  const handleSubmit = async () => {
+    if (ui.dirty || blockers.length) return;
+    const plan = valueApprovalPlan(c, v);
+    if (!plan.roles.length) {
+      toast(plan.text);
+      return;
+    }
+    if (
+      (await ask('Submit pricing version', submitPreviewHtml(c, v), [
+        { label: 'Cancel', value: 'n' },
+        { label: 'Submit', value: 'y', className: 'p' },
+      ])) !== 'y'
+    )
+      return;
+    const err = submitCase(db, ui, persist);
+    if (err) toast(err);
+    else {
+      setUi({ dirty: false });
+      toast('Submitted (Preview Only)');
+    }
+  };
+
+  const switchVersion = async (nextV: number) => {
+    if (ui.dirty) {
+      const choice = await ask('Unsaved changes', 'Save the current draft before viewing another version?', [
+        { label: 'Keep editing', value: 'k' },
+        { label: 'Discard changes', value: 'd' },
+        { label: 'Save draft', value: 's', className: 'p' },
+      ]);
+      if (choice === 'k') return;
+      if (choice === 's') {
+        saveDraft(db, ui, setUi, persist);
+        toast('Draft saved (Preview Only)');
+      }
+    }
+    switchCaseVersion(db, ui, nextV, setUi);
+  };
+
+  const approvalNotice = (
+    <div className="cm-approval-notice">
+      <span className="lb">Required approvals · opportunity value + GM</span>
+      <b>{revOk(user) ? valueApprovalPlan(c, v).text : 'Restricted'}</b>
+      <small>
+        Value {money(c.src)}
+        {costOk(user, db) ? ` · GM ${pc(v.gm)}` : ''}
+      </small>
+      {c.route?.ver === v.n ? <small>{esc(c.status)}</small> : null}
+    </div>
+  );
+
+  return (
+    <div id="ov" className="on" role="dialog" aria-modal="true" aria-label="Manage pricing case">
+      <div className={`win${ui.overlayExpanded ? ' expanded' : ''}`}>
+        <div className="wh">
+          <button
+            type="button"
+            className="btn deck-back"
+            disabled={!ui.navStack.length && !ui.open}
+            title={ui.navStack.length ? 'Return to previous screen' : 'You are on the starting dashboard'}
+            onClick={() => (ui.navStack.length ? deckBack() : closeCase())}
+          >
+            ← Back
+          </button>
+          <div>
+            <h2>Manage Pricing · {esc(c.opp)}</h2>
+            <div className="s">
+              {c.prop} · {esc(c.acc)} · Version V{v.n}
+            </div>
+          </div>
+          <span className={`bd ${stCls(c.status)}`} title="Business status">
+            Case: {c.status}
+          </span>
+          <span
+            className={`bd ${v.state === 'Draft' ? 'wa' : v.state === 'Approved' ? 'ok' : v.state === 'Returned' ? 'er' : 'pu'}`}
+            title="Version status"
+          >
+            V{v.n}: {hist ? `Historical — ${v.state}` : v.state}
+          </span>
+          <span className="bd mu">Tech COE: {esc(c.est)}</span>
+          <span className="sp" style={{ flex: 1 }} />
+          <label className="mut" htmlFor="vsel">
+            Version
+          </label>
+          <select
+            id="vsel"
+            className="in"
+            aria-label="Pricing case version"
+            value={v.n}
+            onChange={(e) => void switchVersion(Number(e.target.value))}
+          >
+            {c.vs.map((ver) => (
+              <option key={ver.n} value={ver.n}>
+                V{ver.n} — {ver.n === latest(c).n ? 'current' : 'historical'} ({ver.state})
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn"
+            disabled={!(user.cls === 'est' && c.est === user.name && v.n === latest(c).n)}
+            title="Edit current draft; submitted versions require a revised draft"
+            onClick={() => {
+              if (v.state !== 'Draft' && v.n === latest(c).n) {
+                reviseCase(db, ui, persist, user.name);
+                toast('Revised draft created (Preview Only)');
+              }
+            }}
+          >
+            {v.state === 'Draft' ? `Edit V${v.n}` : `Edit / revise V${v.n}`}
+          </button>
+          {user.cls !== 'hr' && (
+            <button
+              type="button"
+              className="btn"
+              title={`Export curated CSV${costOk(user, db) ? '' : ' (cost fields omitted)'}`}
+              onClick={() => setUi({ csvPreview: buildCaseCsv(c, v, user, db) })}
+            >
+              Export
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn"
+            onClick={() => document.getElementById('sec-rev')?.scrollIntoView({ block: 'center' })}
+          >
+            History
+          </button>
+          <button type="button" className="btn" aria-label="Close" onClick={() => closeCase()}>
+            ✕ Close
+          </button>
+        </div>
+        <div className="mini-metrics">
+          <div>
+            <small>Case reference</small>
+            <b>{c.id}</b>
+          </div>
+          <div>
+            <small>People · role requirements</small>
+            <b>{t.people}</b>
+          </div>
+          <div>
+            <small>Longest role duration</small>
+            <b>{longestMo} months</b>
+          </div>
+          <div>
+            <small>Calculated revenue</small>
+            <b>{revOk(user) ? (t.rev == null ? 'Not calculated' : money(t.rev)) : 'Restricted'}</b>
+          </div>
+          <div>
+            <small>Contribution margin</small>
+            <b>{costOk(user, db) ? pc(t.cm) : 'Restricted'}</b>
+          </div>
+          <span className="sp" />
+          {approvalNotice}
+          {user.cls !== 'hr' && (
+            <button
+              type="button"
+              className="btn sm simulation-launch top-simulation"
+              title="Open Simulation"
+              aria-label="Open Simulation"
+              onClick={openSimulation}
+            >
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="7" height="7" rx="1.5" />
+                <rect x="14" y="4" width="7" height="7" rx="1.5" />
+                <path d="M5 17h14m-4-3 4 3-4 3" />
+              </svg>
+              <span>Simulation</span>
+            </button>
+          )}
+        </div>
+        <div className={`wb${ui.checksCollapsed ? ' checks-folded' : ''}`}>
+          <div
+            id="cs"
+            ref={csRef}
+            onScroll={() => setUi({ caseScrollAnchor: csRef.current?.scrollTop ?? 0 })}
+          >
+            {hist && (
+              <div className="note hist" style={{ marginBottom: 10 }}>
+                <b>Historical version V{v.n}</b> — read-only snapshot. Current version is V{latest(c).n}. History is never overwritten.
+              </div>
+            )}
+            <CaseSummaryGrid c={c} v={v} />
+            <section className="sec" id="sec-eff">
+              <div className="cardh">
+                <b>Effort & Pricing</b>
+              </div>
+              {user.cls === 'hr' ? (
+                <div className="note i" style={{ margin: '10px 0' }}>
+                  <b>HR SPOC workspace</b> — view role requirements below. Supply missing costs and row-level pricing in{' '}
+                  <button type="button" className="btn sm" onClick={() => document.getElementById('sec-rev')?.scrollIntoView({ block: 'center' })}>
+                    Review & History
+                  </button>
+                  . Commercial fields remain restricted.
+                </div>
+              ) : (
+                <RatePathPanel
+                  c={c}
+                  v={v}
+                  user={user}
+                  db={db}
+                  uiUid={ui.uid}
+                  work={ui.work}
+                  editable={editable}
+                  persist={persist}
+                  onCola={() => {
+                    recordColaNote(db, ui, () => setDb((d) => d), user.name);
+                    toast('COLA note recorded (Preview Only)');
+                  }}
+                  onColaToast={toast}
+                  onClientCard={() => canViewClientCard(user.id) && c.clientRateCard && setUi({ clientCardId: c.id })}
+                  onHrRequest={(side, idx) => {
+                    const err = requestHrPrice(db, ui, side, idx, persist, user.name);
+                    if (err) toast(err);
+                    else toast('HR price requested (Preview Only)');
+                  }}
+                  onColaDraftVersion={(caseId, versionN) => {
+                    if (ui.open?.id !== caseId) return;
+                    const fresh = findCase(db, caseId);
+                    const nv = fresh?.vs.find((x) => x.n === versionN);
+                    if (fresh && nv) setUi({ open: { ...ui.open, v: versionN }, work: openCaseWork(fresh, nv), dirty: false });
+                  }}
+                  onHrValidate={(requestId) => void handleValidateHrPriceRequest(requestId)}
+                />
+              )}
+              <div id="tb-Onshore">
+                <ResourceTable
+                  side="Onshore"
+                  rows={ui.work.on}
+                  work={ui.work}
+                  editable={user.cls !== 'hr' && editable}
+                  user={user}
+                  db={db}
+                  demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v)}
+                  onChange={editRow}
+                  onAdd={() => setUi({ work: addResourceRow(ui.work!, 'Onshore'), dirty: true })}
+                  onDup={(i) => {
+                    const work = { ...ui.work!, on: [...ui.work!.on] };
+                    work.on.splice(i + 1, 0, { ...clone(work.on[i]), id: 'dup' + i });
+                    setUi({ work, dirty: true });
+                  }}
+                  onDel={(i) => removeRow('Onshore', i)}
+                />
+              </div>
+              <div id="tb-Offshore">
+                <ResourceTable
+                  side="Offshore"
+                  rows={ui.work.off}
+                  work={ui.work}
+                  editable={user.cls !== 'hr' && editable}
+                  user={user}
+                  db={db}
+                  demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v)}
+                  onChange={editRow}
+                  onAdd={() => setUi({ work: addResourceRow(ui.work!, 'Offshore'), dirty: true })}
+                  onDup={(i) => {
+                    const work = { ...ui.work!, off: [...ui.work!.off] };
+                    work.off.splice(i + 1, 0, { ...clone(work.off[i]), id: 'dup' + i });
+                    setUi({ work, dirty: true });
+                  }}
+                  onDel={(i) => removeRow('Offshore', i)}
+                />
+              </div>
+              {user.cls !== 'hr' && (
+                <div id="tb-ODC">
+                  <AdditionalCosts
+                    rows={ui.work.odc}
+                    staged={staged}
+                    editable={editable}
+                    expanded={ui.additionalExpanded}
+                    pending={additionalPending}
+                    user={user}
+                    db={db}
+                    onToggle={() => setUi({ additionalExpanded: !ui.additionalExpanded })}
+                    onField={(index, key, value) => {
+                      const draft = clone(staged);
+                      (draft[index] as Record<string, string>)[key] = value;
+                      setUi({ additionalDraft: draft });
+                    }}
+                    onSave={() => {
+                      const err = saveAdditionalCosts(db, { ...ui, additionalDraft: staged }, setUi, persist);
+                      if (err) toast(err);
+                      else toast('Additional Costs Saved (Preview Only)');
+                    }}
+                  />
+                </div>
+              )}
+            </section>
+            <section className="sec" id="sec-fin">
+              <div className="cardh">
+                <b>Financial Summary</b>
+                <span className="bd wa">Demonstration calculation — not Finance-approved</span>
+              </div>
+              <div className="in2" id="fs">
+                {user.cls === 'hr' ? (
+                  <span className="mut">Not available for your role.</span>
+                ) : (
+                  <FinancialSummary
+                    c={c}
+                    v={v}
+                    work={ui.work}
+                    user={user}
+                    db={db}
+                    editable={editable}
+                    onBench={(bench) => setUi({ work: { ...ui.work!, bench }, dirty: true })}
+                    onOpenSimulation={openSimulation}
+                  />
+                )}
+              </div>
+            </section>
+            {ui.csvPreview && (
+              <section className="sec">
+                <div className="cardh">
+                  <b>CSV export preview</b>
+                  <button type="button" className="btn sm" onClick={() => setUi({ csvPreview: null })}>
+                    Close
+                  </button>
+                </div>
+                <pre className="in2" style={{ whiteSpace: 'pre-wrap', fontSize: 11, maxHeight: 240, overflow: 'auto' }}>
+                  {ui.csvPreview}
+                </pre>
+              </section>
+            )}
+            <ReviewSection
+              c={c}
+              v={v}
+              user={user}
+              db={db}
+              ui={ui}
+              setUi={setUi}
+              persist={persist}
+              onValidateHrPrice={(id) => void handleValidateHrPriceRequest(id)}
+              onValidateLegacyHr={() => void handleValidateLegacyHr()}
+              onRevise={() => {
+                reviseCase(db, ui, persist, user.name);
+                toast('Revised draft created (Preview Only)');
+              }}
+              onDecide={(d, reason) => {
+                if (decide(db, ui, d, reason, persist)) toast('Decision recorded (Preview Only)');
+                else toast('Reason required to return');
+              }}
+              onNegotiate={(note, discount) => {
+                const err = negotiateOffer(db, ui, note, discount, user.name, setUi, persist);
+                if (err) {
+                  toast(err);
+                  return err;
+                }
+                toast('Negotiated offer recorded (Preview Only)');
+                return null;
+              }}
+            />
+          </div>
+          <aside className="rr" id="rr">
+            <ChecksRail
+              c={c}
+              v={v}
+              work={ui.work}
+              user={user}
+              db={db}
+              dirty={ui.dirty}
+              collapsed={ui.checksCollapsed}
+              onToggle={() => setUi({ checksCollapsed: !ui.checksCollapsed })}
+            />
+          </aside>
+        </div>
+        <div className="ab" id="ab">
+          <span className="subtitle" style={{ maxWidth: '42%' }}>
+            {blockers.length
+              ? `Complete the highlighted checks before submit — ${blockers[0][1]}`
+              : editable
+                ? 'Ready to submit (Preview Only)'
+                : ''}
+          </span>
+          <ActionBar
+            c={c}
+            v={v}
+            user={user}
+            ui={ui}
+            editable={editable}
+            blockers={blockers}
+            onSave={() => {
+              saveDraft(db, ui, setUi, persist);
+              toast('Draft saved (Preview Only)');
+            }}
+            onSubmit={() => void handleSubmit()}
+            onClose={closeCase}
+            onDecide={(d, reason) => {
+              if (decide(db, ui, d, reason, persist)) toast('Decision recorded (Preview Only)');
+              else toast('Reason required to return');
+            }}
+            onRevise={() => {
+              reviseCase(db, ui, persist, user.name);
+              toast('Revised draft created (Preview Only)');
+            }}
+            onColaWaiver={(d) => {
+              const err = colaWaiverDecision(db, ui, d, user.name, persist);
+              if (err) toast(err);
+              else toast(`BU Head ${d.toLowerCase()} no-COLA request (Preview Only)`);
+            }}
+          />
+        </div>
+        {ui.scenarioOpen?.caseId === c.id && (
+          <ScenarioFlyout
+            onBack={() => {
+              const scroll = ui.scenarioOpen?.scroll ?? ui.caseScrollAnchor;
+              setUi({ scenarioOpen: null, caseScrollAnchor: scroll });
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RatePathPanel({
+  c,
+  v,
+  user,
+  db,
+  uiUid,
+  work,
+  editable,
+  persist,
+  onCola,
+  onColaToast,
+  onClientCard,
+  onHrRequest,
+  onHrValidate,
+  onColaDraftVersion,
+}: {
+  c: import('../../domain/types').PricingCase;
+  v: import('../../domain/types').Version;
+  user: import('../../domain/types').DemoUser;
+  db: import('../../domain/types').AppDatabase;
+  uiUid: string;
+  work: NonNullable<import('../../domain/types').UiState['work']>;
+  editable: boolean;
+  persist: () => void;
+  onCola: () => void;
+  onColaToast: (msg: string) => void;
+  onClientCard: () => void;
+  onHrRequest: (side: 'Onshore' | 'Offshore', index: number) => void;
+  onHrValidate: (requestId: string) => void;
+  onColaDraftVersion?: (caseId: string, versionN: number) => void;
+}) {
+  if (isRenewal(c)) {
+    return (
+        <RenewalWorkspace
+        c={c}
+        v={v}
+        user={user}
+        db={db}
+        work={work}
+        editable={editable}
+        uiUid={uiUid}
+        persist={persist}
+        onColaNote={onCola}
+        onToast={onColaToast}
+        onColaDraftVersion={onColaDraftVersion}
+      />
+    );
+  }
+  if (c.oppType !== TYPES[1] && c.oppType !== TYPES[2]) {
+    const rows = [...work.on, ...work.off];
+    if (!rows.length) return null;
+    return (
+      <div className="path-panel">
+        <h3>{esc(c.oppType || '')}</h3>
+        <p>No rate available → exception, never invented. Level bands {TBC}</p>
+        <div className="tw">
+          <table>
+            <thead>
+              <tr>
+                <th>Skill</th>
+                <th>Level</th>
+                <th>Location</th>
+                <th>Qty</th>
+                <th>Months</th>
+                <th>Rate source</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={r.id + i}>
+                  <td>{esc(r.role)}</td>
+                  <td>{esc(r.exp)}</td>
+                  <td>{esc(r.location || c.region)}</td>
+                  <td>{r.ppl}</td>
+                  <td>{r.mo}</td>
+                  <td>
+                    <span className={`bd ${r.source === 'Client rate' ? 'ok' : r.source === 'HR cost' ? 'wa' : 'pu'}`}>
+                      {r.source || 'C5i standard'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+  if (user.cls === 'hr') return null;
+  return (
+    <div className="path-panel">
+      <div className="reference-panel-heading">
+        <h3>{esc(c.oppType || '')}</h3>
+        {c.oppType === TYPES[1] ? (
+          <button
+            type="button"
+            className={`bd client-card-badge ${c.clientRateCard ? 'ok' : 'er'}`}
+            disabled={!canViewClientCard(user.id) || !c.clientRateCard}
+            title={
+              !c.clientRateCard
+                ? 'Client rate card is unavailable'
+                : canViewClientCard(user.id)
+                  ? 'View client rate-card requirements'
+                  : 'Only EVP and Admin can open this reference'
+            }
+            onClick={onClientCard}
+          >
+            Client rate card · {c.clientRateCard ? 'Available' : 'Unavailable'}
+          </button>
+        ) : null}
+      </div>
+      <div className="tw">
+        <table className="skill-requirements">
+          <thead>
+            <tr>
+              <th>Skill</th>
+              <th>Experience</th>
+              <th>Location</th>
+              <th>Qty</th>
+              <th>Months</th>
+            </tr>
+          </thead>
+          <tbody>
+            {([
+              ['Onshore', work.on],
+              ['Offshore', work.off],
+            ] as const).flatMap(([side, rows]) =>
+              rows.map((r, i) => (
+                <tr key={side + r.id + i}>
+                  <td>{esc(r.roleLabel || r.role)}</td>
+                  <td>{esc(r.exp)}</td>
+                  <td>{esc(r.location || c.region)}</td>
+                  <td>{r.ppl}</td>
+                  <td>
+                    <div className="months-row-action">
+                      <span>{r.mo}</span>
+                      <div className="inline-price-action">
+                        <InlineHrPrice
+                          c={c}
+                          v={v}
+                          r={r}
+                          side={side}
+                          user={user}
+                          db={db}
+                          editable={editable}
+                          onRequest={() => onHrRequest(side, i)}
+                          onValidate={onHrValidate}
+                        />
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              )),
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function ReviewSection({
+  c,
+  v,
+  user,
+  db,
+  ui,
+  setUi,
+  persist,
+  onValidateHrPrice,
+  onValidateLegacyHr,
+  onRevise,
+  onDecide,
+  onNegotiate,
+}: {
+  c: import('../../domain/types').PricingCase;
+  v: import('../../domain/types').Version;
+  user: import('../../domain/types').DemoUser;
+  db: import('../../domain/types').AppDatabase;
+  ui: import('../../domain/types').UiState;
+  setUi: (p: Partial<import('../../domain/types').UiState>) => void;
+  persist: () => void;
+  onValidateHrPrice: (requestId: string) => void;
+  onValidateLegacyHr: () => void;
+  onRevise: () => void;
+  onDecide: (d: 'Approved' | 'Returned', reason: string) => void;
+  onNegotiate: (note: string, discount: number) => string | null;
+}) {
+  const [negNote, setNegNote] = useState('');
+  const [negDiscount, setNegDiscount] = useState('');
+  const canNeg = (user.cls === 'est' && c.est === user.name) || (user.cls === 'cp' && c.cp === user.name);
+  const step = myStep(c, user);
+  const cur = v.n === latest(c).n;
+  const cmpFrom = Number(ui.noteOpen?.split('|')[0] || c.vs[0]?.n || 1);
+  const cmpTo = Number(ui.noteOpen?.split('|')[1] || latest(c).n);
+  const va = c.vs.find((x) => x.n === cmpFrom);
+  const vb = c.vs.find((x) => x.n === cmpTo);
+  const route = c.route && (!c.route.ver || c.route.ver === v.n) ? c.route : v.approvalSnapshot ?? null;
+  return (
+    <section className="sec" id="sec-rev">
+      <div className="cardh">
+        <b>Review & History</b>
+        <span className="mut">Versions: {c.vs.map((x) => 'V' + x.n + ' ' + x.state).join(' · ')}</span>
+        {user.cls === 'est' && c.est === user.name && cur && (
+          <button type="button" className="btn sm" data-a="revise" onClick={onRevise}>
+            Create revised draft
+          </button>
+        )}
+      </div>
+      <div className="in2">
+        {route ? (
+          <div className="approval-journey">
+            <b>
+              V{v.n} · approval status
+            </b>
+            {route.steps.map((x, i) => {
+              const active = activeStep(c) === x;
+              const status =
+                x.dec?.d ||
+                (active ? 'Awaiting decision' : cur ? 'Waiting for prior approval' : 'Not completed · historical version');
+              const badge =
+                x.dec?.d === 'Approved' ? 'ok' : x.dec?.d === 'Returned' ? 'er' : active ? 'pu' : 'mu';
+              return (
+                <div key={i} className="approval-journey-row">
+                  <span className={`bd ${badge}`}>{status}</span>
+                  <b>{valueRoleLabel(x.role)}</b>
+                  <span>{esc(x.who)}</span>
+                  {x.dec ? (
+                    <small>
+                      {fT(x.dec.ts)} · {esc(x.dec.reason)}
+                    </small>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="note">This version has not been submitted for approval.</div>
+        )}
+        <HrWorkflowPanel
+          c={c}
+          v={v}
+          user={user}
+          db={db}
+          persist={persist}
+          onValidateRequest={onValidateHrPrice}
+          onValidateLegacy={onValidateLegacyHr}
+        />
+        {canNeg && cur && (c.quote != null || c.status === 'Approved') ? (
+          <details className="compact-help" style={{ marginBottom: 16 }}>
+            <summary>Negotiation · new offer version</summary>
+            <textarea id="neg-note" className="in" rows={2} placeholder="Offer note" value={negNote} onChange={(e) => setNegNote(e.target.value)} style={{ width: '100%', marginTop: 8 }} />
+            <label className="mut" style={{ display: 'block', marginTop: 8 }}>
+              Discount %
+              <input id="neg-discount" className="in" type="number" min={0} max={99.99} step={0.01} value={negDiscount} onChange={(e) => setNegDiscount(e.target.value)} style={{ width: 100, marginLeft: 8 }} />
+            </label>
+            <button
+              type="button"
+              className="btn p sm"
+              style={{ marginTop: 8 }}
+              onClick={() => {
+                const err = onNegotiate(negNote, Number(negDiscount));
+                if (err) return;
+                setNegNote('');
+                setNegDiscount('');
+              }}
+            >
+              Record negotiated offer
+            </button>
+            <p className="mut">Prior approvals cannot authorize the new version (Preview Only).</p>
+          </details>
+        ) : null}
+        {c.vs.length > 1 && user.cls !== 'hr' && (
+          <details className="compact-help" style={{ marginBottom: 16 }}>
+            <summary>Compare resource changes between versions</summary>
+            <div style={{ display: 'flex', gap: 8, margin: '12px 0', flexWrap: 'wrap' }}>
+              <select
+                className="in"
+                aria-label="Compare from version"
+                value={cmpFrom}
+                onChange={(e) => setUi({ noteOpen: `${e.target.value}|${cmpTo}` })}
+              >
+                {c.vs.map((ver) => (
+                  <option key={ver.n} value={ver.n}>
+                    V{ver.n}
+                  </option>
+                ))}
+              </select>
+              <span>to</span>
+              <select
+                className="in"
+                aria-label="Compare to version"
+                value={cmpTo}
+                onChange={(e) => setUi({ noteOpen: `${cmpFrom}|${e.target.value}` })}
+              >
+                {c.vs.map((ver) => (
+                  <option key={ver.n} value={ver.n}>
+                    V{ver.n}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div id="cmpresult">
+              {va && vb ? (
+                compareResourceVersions(va, vb).length ? (
+                  <ul>
+                    {compareResourceVersions(va, vb).map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="mut">No resource differences detected.</span>
+                )
+              ) : null}
+            </div>
+          </details>
+        )}
+        {step && cur && (
+          <div className="note i">
+            <b>
+              Your {valueRoleLabel(step.role)} decision · V{v.n}
+            </b>
+            <textarea
+              id="reason"
+              className="in"
+              rows={2}
+              placeholder="Comment; required when returning"
+              aria-label="Decision reason"
+              style={{ marginTop: 6, width: '100%' }}
+            />
+            <div className="review-buttons" style={{ marginTop: 6 }}>
+              <button type="button" className="btn d" onClick={() => onDecide('Returned', (document.getElementById('reason') as HTMLTextAreaElement)?.value || '')}>
+                Return for rework
+              </button>{' '}
+              <button type="button" className="btn g" onClick={() => onDecide('Approved', (document.getElementById('reason') as HTMLTextAreaElement)?.value || '')}>
+                Approve
+                {route?.steps.some((x) => !x.dec && x !== step) ? ' and send to next reviewer' : ''}
+              </button>
+            </div>
+          </div>
+        )}
+        {activeStep(c) && cur && !step && (
+          <div className="note">Awaiting {esc(activeStep(c)?.who || '')}. Only the assigned active reviewer can decide.</div>
+        )}
+        <div className="tl" style={{ marginTop: 8 }}>
+          {[...c.ev]
+            .filter((e) =>
+              user.cls !== 'hr'
+                ? true
+                : ['Created', 'HR request', 'HR response', 'HR price request', 'HR price response', 'HR validation'].includes(e.type),
+            )
+            .sort((a, b) => b.ts.localeCompare(a.ts))
+            .map((e, i) => (
+            <div key={i} className="e">
+              <b>{esc(e.type)}</b> <span className="mut">{esc(e.who)} · {fT(e.ts)}</span>
+              <div>{esc(e.txt)}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ChecksRail({
+  c,
+  v,
+  work,
+  user,
+  db,
+  dirty,
+  collapsed,
+  onToggle,
+}: {
+  c: import('../../domain/types').PricingCase;
+  v: import('../../domain/types').Version;
+  work: NonNullable<import('../../domain/types').UiState['work']>;
+  user: import('../../domain/types').DemoUser;
+  db: import('../../domain/types').AppDatabase;
+  dirty: boolean;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  const checks = runCaseChecks(c, v, work, dirty, db);
+  const fails = checks.filter((x) => !x[0]).length;
+  return (
+    <section className={`rc compact-checks ${collapsed ? 'is-collapsed' : ''}`}>
+      <div className="cardh">
+        <b>Checks</b>
+        <button
+          type="button"
+          className="btn sm"
+          aria-expanded={!collapsed}
+          aria-controls="checks-details"
+          onClick={onToggle}
+          title={collapsed ? 'Expand checks' : 'Collapse checks'}
+        >
+          {collapsed ? '＋' : '−'}
+        </button>
+      </div>
+      {user.cls === 'hr' ? (
+        <div className="in2">
+          <span className="mut">Not applicable to your role.</span>
+        </div>
+      ) : (
+        <>
+          <div className="checks-overview" hidden={collapsed}>
+            {fails ? `${fails} item(s) need attention` : 'All checks passed'}
+            <span className="mut">{checks.length} check(s)</span>
+          </div>
+          <div id="checks-details" hidden={collapsed}>
+            {checks.map(([ok, text], i) => (
+              <div key={i} className="check-line">
+                {ok ? '✓' : '•'} {text}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ActionBar({
+  c,
+  v,
+  user,
+  ui,
+  editable,
+  blockers,
+  onSave,
+  onSubmit,
+  onClose,
+  onDecide,
+  onRevise,
+  onColaWaiver,
+}: {
+  c: import('../../domain/types').PricingCase;
+  v: import('../../domain/types').Version;
+  user: import('../../domain/types').DemoUser;
+  ui: import('../../domain/types').UiState;
+  editable: boolean;
+  blockers: ReturnType<typeof runCaseChecks>;
+  onSave: () => void;
+  onSubmit: () => void;
+  onClose: () => void;
+  onDecide: (d: 'Approved' | 'Returned', reason: string) => void;
+  onRevise: () => void;
+  onColaWaiver: (d: 'Approved' | 'Returned') => void;
+}) {
+  const step = myStep(c, user);
+  const cur = v.n === latest(c).n;
+  const nextReviewer = step && c.route?.steps.find((x, i) => !x.dec && x !== step && c.route!.steps.indexOf(x) > c.route!.steps.indexOf(step));
+
+  if (isRenewal(c) && cur && v.renewal?.exception?.status === 'Pending' && user.name === c.bur) {
+    return (
+      <>
+        <span>BU Head decision: no-COLA exception for V{v.n}</span>
+        <span className="sp" style={{ flex: 1 }} />
+        <button type="button" className="btn d" onClick={() => onColaWaiver('Returned')}>
+          Return no-COLA request
+        </button>
+        <button type="button" className="btn g" onClick={() => onColaWaiver('Approved')}>
+          Approve no COLA
+        </button>
+      </>
+    );
+  }
+
+  if (editable) {
+    return (
+      <>
+        <span className="mut">{ui.dirty ? '● Unsaved changes' : '✔ Draft saved'}</span>
+        <span className="sp" style={{ flex: 1 }} />
+        <button type="button" className="btn" disabled={!ui.dirty} onClick={onSave}>
+          Save draft
+        </button>
+        <button
+          type="button"
+          className="btn p"
+          disabled={ui.dirty || blockers.length > 0}
+          title={blockers[0]?.[1] || (ui.dirty ? 'Save draft first' : 'Submit for approval')}
+          onClick={onSubmit}
+        >
+          Submit for approval
+        </button>
+        {blockers.length > 0 && (
+          <span className="scenario-submit-reason" role="status">
+            Submit unavailable: {blockers[0][1]}
+            {blockers.length > 1 ? ` · ${blockers.length - 1} more check(s)` : ''}
+          </span>
+        )}
+      </>
+    );
+  }
+  if (step && cur) {
+    return (
+      <>
+        <span className="mut">You are the active {valueRoleLabel(step.role)} reviewer. Decide in Review & History below.</span>
+        <span className="sp" style={{ flex: 1 }} />
+        <button type="button" className="btn d" onClick={() => onDecide('Returned', (document.getElementById('reason') as HTMLTextAreaElement)?.value || '')}>
+          Return for rework
+        </button>
+        <button type="button" className="btn g" onClick={() => onDecide('Approved', (document.getElementById('reason') as HTMLTextAreaElement)?.value || '')}>
+          {nextReviewer ? 'Approve and send to next reviewer' : 'Approve'}
+        </button>
+      </>
+    );
+  }
+  if (user.cls === 'est' && c.est === user.name && cur && ['Approved', 'Rework Required', 'Revision Requested'].includes(c.status)) {
+    return (
+      <>
+        <span className="mut">Submitted snapshots are read-only. Revision creates a new draft under the same opportunity/proposal.</span>
+        <span className="sp" style={{ flex: 1 }} />
+        <button type="button" className="btn p" onClick={onRevise}>
+          Create revised draft V{latest(c).n + 1}
+        </button>
+      </>
+    );
+  }
+  return (
+    <>
+      <span className="mut">{user.cls === 'hr' ? 'HR SPOC: respond in Review & History. No commercial actions.' : 'Read-only for your identity.'}</span>
+      <span className="sp" style={{ flex: 1 }} />
+      <button type="button" className="btn" onClick={onClose}>
+        Close
+      </button>
+    </>
+  );
+}

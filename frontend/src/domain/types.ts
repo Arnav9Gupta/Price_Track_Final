@@ -1,0 +1,290 @@
+export type UserClass = 'est' | 'cp' | 'rev' | 'gov' | 'hr';
+
+export type DemoUser = {
+  id: string;
+  name: string;
+  role: string;
+  cls: UserClass;
+  cost: boolean;
+};
+
+export type ResourceRow = {
+  id: string;
+  cat: string;
+  role: string;
+  exp: string;
+  ppl: string | number;
+  mo: string | number;
+  bill: string | number;
+  notes?: string;
+  covered?: string;
+  location?: string;
+  source?: string;
+  roleLabel?: string;
+  missingLocation?: boolean;
+  hrValidated?: boolean;
+  rateSnapshot?: { cost: number; price: number; v?: Record<string, number> };
+  rateKey?: string;
+  scenarioPinnedRate?: boolean;
+  demoRateOverride?: boolean;
+  demoRateInputs?: { cost?: number | null; price?: number | null };
+};
+
+export type OdcRow = {
+  item: string;
+  quantity: string | number;
+  unitCost: string | number;
+  months: string | number;
+  notes: string;
+  category?: string;
+};
+
+export type Version = {
+  n: number;
+  state: string;
+  on: ResourceRow[];
+  off: ResourceRow[];
+  bench: number | string;
+  by: string;
+  ts: string;
+  savedSig: string | null;
+  savedRes: SavedResult | null;
+  odc?: OdcRow[];
+  legacyODC?: boolean;
+  legacyAdditionalCost?: number;
+  scenarios?: ScenarioEntry[];
+  scenarioBase?: ScenarioEntry | null;
+  baseScenarioDeleted?: boolean;
+  scenarioNext?: number;
+  discount?: number;
+  colaSnapshot?: { pct?: number | null; region?: string } | null;
+  gm?: number | null;
+  gmSource?: string;
+  lifecycle?: string;
+  mandatoryCola?: boolean;
+  colaAppliedAt?: string;
+  colaReviewNotified?: boolean;
+  renewal?: {
+    decision?: string;
+    appliedPct?: number | null;
+    appliedAt?: string;
+    review?: string;
+    exception?: {
+      status?: string;
+      requestedBy?: string;
+      requestedAt?: string;
+      version?: number;
+      approver?: string;
+      decidedBy?: string;
+      decidedAt?: string;
+    } | null;
+  };
+  approvalSnapshot?: ApprovalRoute | null;
+};
+
+export type SavedResult = {
+  cost: number | null;
+  rev: number | null;
+  cm: number | null;
+  ts: string;
+  odc?: number | null;
+  odcIncomplete?: boolean;
+};
+
+export type CaseEvent = {
+  ts: string;
+  who: string;
+  type: string;
+  txt: string;
+  v?: string;
+};
+
+export type PricingCase = {
+  id: string;
+  opp: string;
+  oppId: string;
+  prop: string;
+  acc: string;
+  bu: string;
+  cap: string;
+  model: string;
+  cur: string;
+  stage: string;
+  est: string;
+  cp: string;
+  bur: string;
+  src: number | null;
+  status: string;
+  oppType?: string;
+  region?: string | null;
+  type?: string;
+  stageSince?: string;
+  sow?: number;
+  actual?: number;
+  hrStatus?: string;
+  clientRateCard?: boolean;
+  expectedCloseDate?: string;
+  contractEndDate?: string;
+  renewalAlertKeys?: string[];
+  utilizationAlerts?: string[];
+  hrSelected?: string;
+  contractTerm?: string;
+  vs: Version[];
+  ev: CaseEvent[];
+  quote: number | null | 'rev';
+  route: ApprovalRoute | null;
+  fin?: string | null;
+  exec?: string | null;
+  hr?: HrRequest | null;
+  hrRequests?: HrPriceRequest[];
+  negotiations?: { text: string; discount: number; by: string; ts: string; version: number }[];
+};
+
+export type HrPriceRequest = {
+  id: string;
+  rowId: string;
+  version: number;
+  side: 'Onshore' | 'Offshore';
+  category: string;
+  role: string;
+  experience: string;
+  location: string;
+  status: string;
+  by: string;
+  ts: string;
+  responses: Record<string, { cost: number; price?: number | null; note: string; ts: string }>;
+  validation?: { by: string; responseBy: string; ts: string };
+};
+
+export type ApprovalRoute = {
+  pol: string;
+  snap: string;
+  steps: { role: string; who: string; dec?: { d: string; reason: string; ts: string } | null }[];
+  ver?: number;
+  policyKind?: string;
+  amount?: number | null;
+  gm?: number | null;
+  external?: string | null;
+};
+
+export type HrRequest = {
+  assigned: string[];
+  req: { role: string; exp: string; skill: string; loc: string };
+  resp: Record<string, { rate: number; assump: string; ts: string } | null>;
+};
+
+export type Notification = {
+  id: string;
+  to: string;
+  txt: string;
+  caseId: string;
+  anchor: string;
+  ts: string;
+  read: boolean;
+};
+
+export type ScenarioEntry = {
+  scenarioId?: number;
+  inputs: ScenarioInputs;
+  result: ScenarioResult;
+  created: string;
+};
+
+export type ScenarioInputs = {
+  on: ResourceRow[];
+  off: ResourceRow[];
+  bench: string | number;
+  odc: OdcRow[];
+  legacyODC: boolean;
+  legacyAdditionalCost?: number;
+  discount: number;
+  colaSnapshot?: { pct?: number | null } | null;
+  gm: number | null;
+  gmSource: string;
+};
+
+export type ScenarioResult = {
+  cost: number | null;
+  rev: number | null;
+  cm: number | null;
+  gm: number | null;
+};
+
+export type AppDatabase = {
+  cases: PricingCase[];
+  notifs: Notification[];
+  costPerm: Record<string, boolean>;
+  policy: { v: number; cm: number; finance?: number; ceo?: number };
+  adminLog: string[];
+  importLog: string[];
+  cola?: { region: string; pct: number | null; by: string; effective: string; annual: string }[];
+  costMaster?: Record<string, { cost: number; by: string; ts: string }>;
+};
+
+export type Filters = {
+  q: string;
+  status: string;
+  acc: string;
+  bu: string;
+  cap: string;
+  model: string;
+  asg: string;
+  oppType: string;
+  kpi: number;
+};
+
+export type UiState = {
+  uid: string;
+  page: 'cases' | 'admin' | 'opportunities';
+  f: Filters;
+  view: 'cards' | 'table';
+  pg: number;
+  sortBy: 'updated' | 'name' | 'account' | 'est' | 'status' | 'age';
+  fpane: boolean;
+  apane: boolean;
+  menu: null | 'bell' | 'prof';
+  open: null | { id: string; v: number; an?: string };
+  adm: string | null;
+  noteOpen: string | null;
+  selRow: string | null;
+  dirty: boolean;
+  work: WorkCopy | null;
+  additionalDraft: OdcRow[] | null;
+  additionalExpanded: boolean;
+  scenarioOpen: null | { caseId: string; scroll?: number };
+  scenarioShown: null | { caseId: string; version: number; index: number };
+  scenarioCompare: null | { caseId: string; version: number; from: string; to: string };
+  appliedScenario: null | { caseId: string; version: number; id: string | number };
+  summaryCollapsed: boolean;
+  checksCollapsed: boolean;
+  filterOpen: Record<string, boolean>;
+  navStack: NavEntry[];
+  masterSide?: 'Onshore' | 'Offshore';
+  csvPreview: string | null;
+  overlayExpanded: boolean;
+  undoRow: null | { side: 'Onshore' | 'Offshore'; index: number; row: ResourceRow };
+  clientCardId: string | null;
+  dialog: null | {
+    title: string;
+    message: string;
+    buttons: { label: string; value: string; className?: string }[];
+  };
+  caseScrollAnchor: number;
+};
+
+export type NavEntry = {
+  page: UiState['page'];
+  adm: string | null;
+  open: UiState['open'];
+  overlayExpanded: boolean;
+  anchor: number;
+};
+
+export type WorkCopy = {
+  on: ResourceRow[];
+  off: ResourceRow[];
+  bench: string | number;
+  odc: OdcRow[];
+  legacyODC: boolean;
+  legacyAdditionalCost: number;
+};

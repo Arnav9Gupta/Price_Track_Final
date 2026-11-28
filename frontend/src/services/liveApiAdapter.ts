@@ -1,0 +1,77 @@
+/**
+ * FastAPI live-mode adapter (preserved from legacy frontend/app.js).
+ * Not used in Preview Mode. Live UI imports this module only when __LIVE_MODE__ is true.
+ */
+
+export type LiveState = {
+  authenticated: boolean;
+  csrf: string | null;
+  cases: unknown[];
+  opportunities: unknown[];
+  detail: Record<string, unknown> | null;
+  loading: boolean;
+  error: string;
+};
+
+export const liveState: LiveState = {
+  authenticated: false,
+  csrf: null,
+  cases: [],
+  opportunities: [],
+  detail: null,
+  loading: false,
+  error: '',
+};
+
+export async function api(path: string, options: RequestInit = {}): Promise<unknown> {
+  const method = (options.method || 'GET').toUpperCase();
+  const response = await fetch(path, {
+    ...options,
+    credentials: 'same-origin',
+    headers: {
+      Accept: 'application/json',
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(liveState.csrf && method !== 'GET' ? { 'X-CSRF-Token': liveState.csrf } : {}),
+      ...options.headers,
+    },
+  });
+  const body = response.status === 204 ? null : await response.json().catch(() => null);
+  if (!response.ok) {
+    if (response.status === 401 && path !== '/auth/login') {
+      liveState.authenticated = false;
+      liveState.csrf = null;
+    }
+    const detail = (body as { detail?: unknown })?.detail;
+    throw new Error(
+      typeof detail === 'string' ? detail : JSON.stringify(detail || body || `HTTP ${response.status}`),
+    );
+  }
+  return body;
+}
+
+export async function login(email: string, password: string): Promise<void> {
+  await api('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+  const session = (await api('/auth/session')) as { csrf_token: string };
+  liveState.csrf = session.csrf_token;
+  liveState.authenticated = true;
+}
+
+export async function logout(): Promise<void> {
+  await api('/auth/logout', { method: 'POST' });
+  liveState.csrf = null;
+  liveState.authenticated = false;
+}
+
+export async function fetchSession(): Promise<void> {
+  const session = (await api('/auth/session')) as { csrf_token: string };
+  liveState.csrf = session.csrf_token;
+  liveState.authenticated = true;
+}
+
+export async function loadPricingCases(): Promise<unknown[]> {
+  return (await api('/pricing-cases?limit=100')) as unknown[];
+}
+
+export async function loadOpportunities(): Promise<unknown[]> {
+  return (await api('/opportunities?limit=100')) as unknown[];
+}

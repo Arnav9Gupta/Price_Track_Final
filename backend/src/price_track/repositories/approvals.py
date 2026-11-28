@@ -1,0 +1,90 @@
+"""Approval persistence contracts. Read paths use the deployed schema; writes stay blocked."""
+from __future__ import annotations
+
+from typing import Protocol, runtime_checkable
+from uuid import UUID
+
+from sqlalchemy import text
+
+
+@runtime_checkable
+class ApprovalWriteRepository(Protocol):
+    """Verified transaction surface for Step 6G writes (not enabled offline)."""
+
+    def create_submission(self, *, version_id: UUID, governance_version_id: UUID, actor_id: UUID,
+                          route_snapshot: str) -> UUID: ...
+
+    def record_decision(self, *, request_id: UUID, step_id: UUID, actor_id: UUID,
+                        decision: str, comments: str | None) -> UUID: ...
+
+
+class UnverifiedApprovalWriteRepository:
+    """Fail-closed placeholder until SQL transaction contracts are approved."""
+
+    REASON = 'Persisted approval submission transaction is unverified'
+
+    def create_submission(self, **kwargs):
+        raise NotImplementedError(self.REASON)
+
+    def record_decision(self, **kwargs):
+        raise NotImplementedError(self.REASON)
+
+
+class ApprovalReadRepository:
+    def __init__(self, session):
+        self.session = session
+
+    def history(self, case_id: UUID):
+        return [dict(row) for row in self.session.execute(text('''
+            SELECT r.approval_request_id,r.version_id,r.governance_version_id,
+                   r.status,r.submitted_at,r.requested_by,r.route_snapshot
+            FROM pt.approval_request r JOIN pt.pricing_version v ON v.version_id=r.version_id
+            WHERE v.case_id=:case_id ORDER BY r.submitted_at,r.approval_request_id'''),
+            {'case_id': str(case_id)}).mappings()]
+
+    def request_detail(self, case_id: UUID, request_id: UUID):
+        row = self.session.execute(text('''SELECT r.* FROM pt.approval_request r
+            JOIN pt.pricing_version v ON v.version_id=r.version_id
+            WHERE v.case_id=:case_id AND r.approval_request_id=:request_id'''),
+            {'case_id': str(case_id), 'request_id': str(request_id)}).mappings().first()
+        if row is None:
+            return None
+        steps = [dict(s) for s in self.session.execute(text('''
+            SELECT step_id,reviewer_role_key,reviewer_user_id,sequence_number,status
+            FROM pt.approval_step WHERE approval_request_id=:request_id
+            ORDER BY sequence_number,step_id'''), {'request_id': str(request_id)}).mappings()]
+        decisions = [dict(d) for d in self.session.execute(text('''
+            SELECT d.decision_id,d.step_id,d.actor_user_id,d.decision,d.comments,d.decided_at
+            FROM pt.approval_decision d JOIN pt.approval_step s ON s.step_id=d.step_id
+            WHERE s.approval_request_id=:request_id ORDER BY d.decided_at,d.decision_id'''),
+            {'request_id': str(request_id)}).mappings()]
+        return {'request': dict(row), 'steps': steps, 'decisions': decisions}
+
+    def pending_for_actor(self, case_id: UUID, actor_id: UUID):
+        return [dict(row) for row in self.session.execute(text('''
+            SELECT s.step_id,s.approval_request_id,s.reviewer_role_key,
+                   s.sequence_number,s.status
+            FROM pt.approval_step s
+            JOIN pt.approval_request r ON r.approval_request_id=s.approval_request_id
+            JOIN pt.pricing_version v ON v.version_id=r.version_id
+            WHERE v.case_id=:case_id AND s.reviewer_user_id=:actor
+              AND r.status=N'Pending' AND s.status=N'Pending'
+              AND NOT EXISTS (SELECT 1 FROM pt.approval_step earlier
+                WHERE earlier.approval_request_id=s.approval_request_id
+                  AND earlier.sequence_number<s.sequence_number
+                  AND earlier.status<>N'Approved')
+            ORDER BY s.sequence_number,s.step_id'''),
+            {'case_id': str(case_id), 'actor': str(actor_id)}).mappings()]
+
+    def latest_version_for_draft(self, case_id: UUID, draft_id: UUID):
+        return self.session.execute(text('''SELECT TOP (1) version_id,version_number,
+            version_status,captured_draft_revision FROM pt.pricing_version
+            WHERE case_id=:case_id AND source_draft_id=:draft_id
+            ORDER BY version_number DESC'''),
+            {'case_id': str(case_id), 'draft_id': str(draft_id)}).mappings().first()
+
+    def financial_result(self, version_id: UUID):
+        return self.session.execute(text('''SELECT total_revenue,total_cost,
+            total_projected_gm_pct,projected_onshore_gm_pct,projected_offshore_gm_pct
+            FROM pt.version_financial_result WHERE version_id=:version_id'''),
+            {'version_id': str(version_id)}).mappings().first()

@@ -1,11 +1,15 @@
 """Case-scoped approval reads and explicit blocked write contracts."""
 from uuid import UUID
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
-from fastapi import HTTPException
 from price_track.db.dependencies import price_session
 from price_track.security.dependencies import authenticated_principal
 from price_track.services.approvals import ApprovalService
+
+
+class ApprovalDecisionBody(BaseModel):
+    comments: str | None = Field(default=None, max_length=2000)
 
 router = APIRouter(prefix='/pricing-cases/{case_id}/approvals', tags=['approvals'])
 
@@ -43,24 +47,27 @@ def detail(case_id: UUID, request_id: UUID, svc=Depends(service)):
 
 @router.post('/submit')
 def submit(case_id: UUID, svc=Depends(service)):
-    return run(svc.blocked_action, case_id, 'submit')
+    return run(svc.blocked_action, case_id, 'submit', None, None)
 
 
 @router.post('/resubmit')
 def resubmit(case_id: UUID, svc=Depends(service)):
-    return run(svc.blocked_action, case_id, 'resubmit')
+    return run(svc.blocked_action, case_id, 'resubmit', None, None)
 
 
 @router.post('/{request_id}/approve')
-def approve(case_id: UUID, request_id: UUID, svc=Depends(service)):
-    return run(svc.blocked_action, case_id, 'approve')
+def approve(case_id: UUID, request_id: UUID, svc=Depends(service),
+            payload: ApprovalDecisionBody = ApprovalDecisionBody()):
+    return run(svc.blocked_action, case_id, 'approve', request_id, payload.comments)
 
 
 @router.post('/{request_id}/reject')
-def reject(case_id: UUID, request_id: UUID, svc=Depends(service)):
-    return run(svc.blocked_action, case_id, 'reject')
+def reject(case_id: UUID, request_id: UUID, svc=Depends(service),
+           payload: ApprovalDecisionBody = ApprovalDecisionBody()):
+    return run(svc.blocked_action, case_id, 'reject', request_id, payload.comments)
 
 
 @router.post('/{request_id}/request-changes')
-def request_changes(case_id: UUID, request_id: UUID, svc=Depends(service)):
-    return run(svc.blocked_action, case_id, 'request_changes')
+def request_changes(case_id: UUID, request_id: UUID, svc=Depends(service),
+                    payload: ApprovalDecisionBody = ApprovalDecisionBody()):
+    return run(svc.blocked_action, case_id, 'request_changes', request_id, payload.comments)

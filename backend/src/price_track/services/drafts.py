@@ -3,7 +3,9 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 from price_track.db.transactions import price_transaction
+from price_track.repositories.cases import CaseRepository
 from price_track.repositories.scenarios import ScenarioRepository
+from price_track.services.base_scenario_capture import try_capture_base_scenario
 from price_track.services.case_access import CaseAccessContext
 from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
@@ -54,7 +56,24 @@ class DraftSaveService:
                 saved=self.repo.save_draft(case_id,draft_id,self.principal.user_id,revision)
                 if not saved:
                     raise HTTPException(409,'Working Draft is no longer editable')
-                return {'draft_id':str(draft_id),'saved_revision':revision,
-                        'saved_at':saved['saved_at'],'saved_by':str(saved['saved_by'])}
+                state=self.repo.current_state(draft_id)
+                try:
+                    case_row=CaseRepository(self.session).get(case_id)
+                except AttributeError:
+                    case_row=None
+                base_captured=(
+                    try_capture_base_scenario(
+                        self.repo,case_row,case_id,draft_id,state,revision,self.principal.user_id,
+                    )
+                    if case_row is not None
+                    else False
+                )
+                return {
+                    'draft_id': str(draft_id),
+                    'saved_revision': revision,
+                    'saved_at': saved['saved_at'],
+                    'saved_by': str(saved['saved_by']),
+                    'base_scenario_captured': base_captured,
+                }
         except SQLAlchemyError:
             raise HTTPException(503,'Save Draft database operation failed') from None

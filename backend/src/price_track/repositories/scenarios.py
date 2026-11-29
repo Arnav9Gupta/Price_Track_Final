@@ -42,6 +42,13 @@ class ScenarioRepository:
         return self.execute('SELECT '+','.join(HEADER)+' FROM pt.pricing_scenario WITH (HOLDLOCK) WHERE case_id=:c AND scenario_id=:s AND deleted_at IS NULL',{'c':str(case_id),'s':str(scenario_id)}).mappings().first()
     def headers(self,case_id):
         return self.execute('SELECT '+','.join(HEADER)+' FROM pt.pricing_scenario WITH (HOLDLOCK) WHERE case_id=:c AND deleted_at IS NULL ORDER BY created_at,scenario_id',{'c':str(case_id)}).mappings().all()
+    def base_scenario(self,case_id):
+        """At most one Base row per case; used under draft/scenario locks."""
+        return self.execute(
+            '''SELECT scenario_id,scenario_kind FROM pt.pricing_scenario WITH (UPDLOCK,HOLDLOCK)
+               WHERE case_id=:c AND scenario_kind=N'Base' AND deleted_at IS NULL''',
+            {'c': str(case_id)},
+        ).mappings().first()
     def resources(self,scenario_id):
         cols=','.join(column+' AS '+key for key,column in RESOURCE_MAP.items())
         return [dict(r) for r in self.execute('SELECT '+cols+' FROM pt.scenario_resource WITH (HOLDLOCK) WHERE scenario_id=:s ORDER BY scenario_resource_id',{'s':str(scenario_id)}).mappings()]

@@ -5,6 +5,7 @@ Case-scoped grants use pt.case_assignment when columns are verified on PriceTrac
 """
 
 # --- Verified application permission keys (used only when dbo.access_role_permission is seeded) ---
+# Pricing Case creation is org-scoped: granted only via dbo.access_* — never pt.case_assignment.
 PRICING_CASE_CREATE = 'pricing:create'
 PRICING_CASE_READ = 'pricing:case:read'
 PRICING_CASE_WRITE = 'pricing:case:write'

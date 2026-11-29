@@ -9,6 +9,7 @@ from price_track.repositories.case_assignments import CaseAssignmentRepository
 from price_track.security.case_permissions import (
     PRICING_CASE_READ,
     PRICING_CASE_WRITE,
+    TECH_COE_ASSIGNMENT_ROLE,
 )
 
 
@@ -26,6 +27,9 @@ class _DenyAssignments:
 
     def active_assignments(self, case_id, user_id):
         return []
+
+    def has_assignment_role(self, case_id, user_id, assignment_role) -> bool:
+        return False
 
 
 class _DenyAccessControl:
@@ -49,6 +53,13 @@ class CaseAccessService:
     def _creator(self, created_by: UUID) -> bool:
         return str(created_by).lower() == str(self.principal.user_id).lower()
 
+    def _tech_coe_assigned(self, ctx: CaseAccessContext) -> bool:
+        return self.assignments.has_assignment_role(
+            ctx.case_id,
+            self.principal.user_id,
+            TECH_COE_ASSIGNMENT_ROLE,
+        )
+
     def authorize(self, ctx: CaseAccessContext, *, write: bool) -> None:
         """Raise HTTPException when access is not authorized."""
         if write and ctx.draft_status != 'Editable':
@@ -58,15 +69,16 @@ class CaseAccessService:
             return
 
         if write:
+            if self._tech_coe_assigned(ctx):
+                return
             if self.access_control.user_has_permission(self.principal.user_id, PRICING_CASE_WRITE):
                 return
             raise HTTPException(
                 403,
-                'Case write access is limited to the case creator until assignment write policy is verified',
+                'Case write requires the case creator or an explicit Tech COE case assignment',
             )
 
-        # Read path: exact case assignment row (no revocation column on pt.case_assignment) or explicit read grant.
-        if self.assignments.has_active_assignment(ctx.case_id, self.principal.user_id):
+        if self._tech_coe_assigned(ctx):
             return
         if self.access_control.user_has_permission(self.principal.user_id, PRICING_CASE_READ):
             return

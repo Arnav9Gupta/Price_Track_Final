@@ -32,3 +32,9 @@ class CaseAssignmentRepository:
 
     def has_active_assignment(self, case_id: UUID, user_id: UUID) -> bool:
         return bool(self.active_assignments(case_id, user_id))
+
+    def has_assignment_role(self, case_id: UUID, user_id: UUID, assignment_role: str) -> bool:
+        role = (assignment_role or '').strip()
+        if not role:
+            return False
+        return any((row.get('assignment_role') or '').strip() == role for row in self.active_assignments(case_id, user_id))

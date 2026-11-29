@@ -51,3 +51,22 @@ def test_no_row_denies_assignment():
     session = CaptureSession([])
     repo = CaseAssignmentRepository(session)
     assert not repo.has_active_assignment(uuid4(), uuid4())
+
+
+def test_has_assignment_role_exact_match():
+    case = uuid4()
+    user = uuid4()
+    session = CaptureSession(
+        [
+            {
+                'assignment_id': uuid4(),
+                'case_id': case,
+                'user_id': user,
+                'assignment_role': 'Tech COE',
+                'assigned_at': '2026-01-01',
+            }
+        ]
+    )
+    repo = CaseAssignmentRepository(session)
+    assert repo.has_assignment_role(case, user, 'Tech COE')
+    assert not repo.has_assignment_role(case, user, 'Sales')

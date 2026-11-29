@@ -1,0 +1,322 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  AppDataProvider,
+  type AppDataContextValue,
+  type LiveCaseActions,
+  type LiveCaseBundle,
+} from '../context/AppDataContext';
+import type { AppDatabase, NavEntry, UiState } from '../domain/types';
+import { defaultUiState } from '../state/defaultUi';
+import { latest } from '../domain/permissions';
+import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
+import {
+  formatApiError,
+  loadOpportunities,
+  loadPricingCases,
+  logout,
+  postApprovalSubmit,
+  saveDraftRevision,
+} from '../services/liveApiAdapter';
+import type { ApiOpportunity, ApiPricingCase } from './apiTypes';
+import { emptyLiveDatabase, mapDashboardCase, mapOpportunityIndex } from './liveMappers';
+import { hydratePricingCase } from './hydrateCase';
+type ToastFn = AppDataContextValue['toast'];
+
+function upsertCase(cases: AppDatabase['cases'], row: AppDatabase['cases'][number]) {
+  const idx = cases.findIndex((c) => c.id === row.id);
+  if (idx < 0) return [...cases, row];
+  const next = [...cases];
+  next[idx] = row;
+  return next;
+}
+
+export function LiveProvider({
+  children,
+  toast,
+  sessionEmail,
+}: {
+  children: ReactNode;
+  toast: ToastFn;
+  sessionEmail: string;
+}) {
+  const [db, setDbState] = useState<AppDatabase>(() => emptyLiveDatabase([]));
+  const [ui, setUiState] = useState<UiState>(defaultUiState);
+  const [loading, setLoading] = useState(true);
+  const [bootstrapError, setBootstrapError] = useState('');
+  const [liveCaseBundle, setLiveCaseBundle] = useState<LiveCaseBundle | null>(null);
+  const [liveCaseLoading, setLiveCaseLoading] = useState(false);
+  const oppIndexRef = useRef(new Map<string, ApiOpportunity>());
+  const dialogResolver = useRef<((v: string) => void) | null>(null);
+
+  const user = useMemo(
+    () => ({
+      id: 'live-session',
+      name: sessionEmail,
+      role: 'Live session',
+      cls: 'est' as const,
+      cost: false,
+    }),
+    [sessionEmail],
+  );
+
+  const persist = useCallback(() => undefined, []);
+
+  const setDb = useCallback((fn: (db: AppDatabase) => AppDatabase) => {
+    setDbState((prev) => fn(prev));
+  }, []);
+
+  const reloadDashboard = useCallback(async () => {
+    const [caseRows, oppRows] = await Promise.all([
+      loadPricingCases() as Promise<ApiPricingCase[]>,
+      loadOpportunities() as Promise<ApiOpportunity[]>,
+    ]);
+    const opps = mapOpportunityIndex(oppRows);
+    oppIndexRef.current = opps;
+    const cases = caseRows.map((row) => mapDashboardCase(row, opps.get(row.opportunity_id)));
+    setDbState(emptyLiveDatabase(cases));
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        await reloadDashboard();
+      } catch (e) {
+        setBootstrapError(formatApiError(e));
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [reloadDashboard]);
+
+  const setUi = useCallback((patch: Partial<UiState> | ((prev: UiState) => Partial<UiState>)) => {
+    setUiState((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
+  }, []);
+
+  const ask = useCallback(
+    (title: string, message: string, buttons: { label: string; value: string; className?: string }[]) =>
+      new Promise<string>((resolve) => {
+        dialogResolver.current = resolve;
+        setUi({ dialog: { title, message, buttons } });
+      }),
+    [setUi],
+  );
+
+  const resolveDialog = useCallback((value: string) => {
+    dialogResolver.current?.(value);
+    dialogResolver.current = null;
+    setUi({ dialog: null });
+  }, [setUi]);
+
+  const resetAll = useCallback(() => {
+    void reloadDashboard().then(() => toast('Pricing cases refreshed from FastAPI')).catch((e) => toast(formatApiError(e)));
+  }, [reloadDashboard, toast]);
+
+  const snapshotNav = useCallback((prev: UiState): NavEntry => {
+    return {
+      page: prev.page,
+      adm: prev.adm,
+      open: prev.open ? { ...prev.open } : null,
+      overlayExpanded: prev.overlayExpanded,
+      anchor: prev.caseScrollAnchor,
+    };
+  }, []);
+
+  const pushNav = useCallback(() => {
+    setUiState((prev) => ({ ...prev, navStack: [...prev.navStack, snapshotNav(prev)] }));
+  }, [snapshotNav]);
+
+  const restoreOpen = useCallback(
+    (entry: NavEntry, prev: UiState) => {
+      if (!entry.open) {
+        return { ...prev, open: null, work: null, dirty: false, overlayExpanded: entry.overlayExpanded, caseScrollAnchor: entry.anchor };
+      }
+      const c = findCase(db, entry.open.id);
+      if (!c) return { ...prev, open: null, work: null };
+      const v = viewVersion(c, entry.open);
+      return {
+        ...prev,
+        open: entry.open,
+        work: openCaseWork(c, v),
+        dirty: false,
+        overlayExpanded: entry.overlayExpanded,
+        caseScrollAnchor: entry.anchor,
+        scenarioOpen: null,
+        additionalDraft: null,
+      };
+    },
+    [db],
+  );
+
+  const openCaseHydrated = useCallback(
+    async (id: string, anchor?: string) => {
+      setLiveCaseLoading(true);
+      try {
+        const { pricingCase, bundle } = await hydratePricingCase(id, oppIndexRef.current);
+        setDbState((d) => ({ ...d, cases: upsertCase(d.cases, pricingCase) }));
+        setLiveCaseBundle(bundle);
+        const c = pricingCase;
+        const v = latest(c);
+        const work = openCaseWork(c, v);
+        setUi((prev) => ({
+          navStack: prev.open ? prev.navStack : [...prev.navStack, snapshotNav(prev)],
+          open: { id, v: v.n, an: anchor },
+          work,
+          dirty: false,
+          menu: null,
+          additionalDraft: null,
+          additionalExpanded: false,
+          scenarioOpen: null,
+          overlayExpanded: false,
+        }));
+      } catch (e) {
+        toast(formatApiError(e));
+      } finally {
+        setLiveCaseLoading(false);
+      }
+    },
+    [setUi, snapshotNav, toast],
+  );
+
+  const openCase = useCallback(
+    (id: string, anchor?: string) => {
+      void openCaseHydrated(id, anchor);
+    },
+    [openCaseHydrated],
+  );
+
+  const deckBack = useCallback(() => {
+    setUiState((prev) => {
+      if (!prev.navStack.length) return prev;
+      const navStack = [...prev.navStack];
+      const n = navStack.pop() as NavEntry;
+      return { ...restoreOpen(n, { ...prev, navStack }), navStack };
+    });
+  }, [restoreOpen]);
+
+  const closeCase = useCallback(() => {
+    setLiveCaseBundle(null);
+    setUiState((prev) => {
+      if (prev.open) {
+        return { ...prev, open: null, work: null, dirty: false, scenarioOpen: null, additionalDraft: null, overlayExpanded: false };
+      }
+      if (!prev.navStack.length) {
+        return { ...prev, open: null, work: null, dirty: false, scenarioOpen: null, additionalDraft: null };
+      }
+      const navStack = [...prev.navStack];
+      const n = navStack.pop() as NavEntry;
+      return restoreOpen(n, { ...prev, navStack });
+    });
+  }, [restoreOpen]);
+
+  const liveActions: LiveCaseActions = useMemo(
+    () => ({
+      saveDraft: async () => {
+        const caseId = ui.open?.id;
+        const rev = liveCaseBundle?.draftRevision;
+        if (!caseId || !rev) {
+          toast('Draft revision unavailable from API');
+          return;
+        }
+        try {
+          await saveDraftRevision(caseId, rev);
+          toast('Draft saved (SQL Server)');
+          await openCaseHydrated(caseId);
+        } catch (e) {
+          toast(formatApiError(e));
+        }
+      },
+      submitForApproval: async () => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        try {
+          await postApprovalSubmit(caseId);
+        } catch (e) {
+          toast(`Approval submit blocked: ${formatApiError(e)}`);
+        }
+      },
+      recordApprovalDecision: async () => {
+        toast('Approval decisions remain blocked until write contracts are verified on the server.');
+      },
+      recordClientResponse: async () => {
+        toast('Client agreement responses remain blocked until persistence contracts are verified.');
+      },
+      finalizeAgreement: async () => {
+        toast('Agreement finalization remains blocked until persistence contracts are verified.');
+      },
+    }),
+    [liveCaseBundle?.draftRevision, openCaseHydrated, toast, ui.open?.id],
+  );
+
+  const signOut = useCallback(async () => {
+    await logout();
+    window.location.reload();
+  }, []);
+
+  const value = useMemo<AppDataContextValue>(
+    () => ({
+      mode: 'live',
+      db,
+      ui,
+      user,
+      persist,
+      setUi,
+      setDb,
+      toast,
+      resetAll,
+      openCase,
+      closeCase,
+      pushNav,
+      deckBack,
+      ask,
+      resolveDialog,
+      liveSessionEmail: sessionEmail,
+      liveCaseBundle,
+      liveCaseLoading,
+      liveActions,
+      signOut,
+    }),
+    [
+      db,
+      ui,
+      user,
+      persist,
+      setUi,
+      setDb,
+      toast,
+      resetAll,
+      openCase,
+      closeCase,
+      pushNav,
+      deckBack,
+      ask,
+      resolveDialog,
+      sessionEmail,
+      liveCaseBundle,
+      liveCaseLoading,
+      liveActions,
+      signOut,
+    ],
+  );
+
+  if (loading) {
+    return (
+      <main id="main">
+        <div className="note i" role="status">
+          Loading pricing cases from FastAPI…
+        </div>
+      </main>
+    );
+  }
+
+  if (bootstrapError) {
+    return (
+      <main id="main">
+        <div className="note e" role="alert">
+          {bootstrapError}
+        </div>
+      </main>
+    );
+  }
+
+  return <AppDataProvider value={value}>{children}</AppDataProvider>;
+}

@@ -9,10 +9,18 @@ import { assignCaseField, recordMockImport } from '../../preview/previewActions'
 import { usePreview } from '../../preview/PreviewContext';
 
 export function AdministrationPage() {
-  const { ui, setUi, db, setDb, user } = usePreview();
+  const { ui, setUi, db, setDb, user, mode } = usePreview();
   const areas = adminAreas(ui.uid);
   const area = ui.adm && areas.includes(ui.adm) ? ui.adm : areas[0];
   const ed = adminEdit(ui.uid);
+
+  if (mode === 'live') {
+    return (
+      <div className="note i">
+        Administration screens remain Preview-only fixtures. Live Mode does not call mock import or master-cost writes.
+      </div>
+    );
+  }
 
   if (!areas.length) {
     return <div className="note">Administration is not available for this identity.</div>;

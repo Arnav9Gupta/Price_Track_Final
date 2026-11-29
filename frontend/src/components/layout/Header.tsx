@@ -5,14 +5,16 @@ import { PROJECT_TRACK_LOGO_DATA_URL } from '../../assets/projectTrackLogo';
 import { HostNav } from './HostNav';
 
 export function Header() {
-  const { ui, setUi, db, user, ask, pushNav } = usePreview();
+  const { ui, setUi, db, user, ask, pushNav, mode } = usePreview();
   const nn = db.notifs.filter((n) => n.to === user.name && !n.read).length;
   const areas = adminAreas(ui.uid);
 
   const showAbout = () => {
     void ask(
-      'Price Tracker · demo',
-      'Synthetic opportunity data and GM references. Approvals follow opportunity value and GM. Onshore/offshore CM targets are 50%; expected GM references stay fixed at 35% and 40%. No live integrations are connected.',
+      mode === 'live' ? 'Price Tracker · live' : 'Price Tracker · demo',
+      mode === 'live'
+        ? 'Connected to FastAPI and SQL Server. Dashboard and case workspaces load authorized API data only. Approval and agreement persistence remain blocked where backend contracts are unverified.'
+        : 'Synthetic opportunity data and GM references. Approvals follow opportunity value and GM. Onshore/offshore CM targets are 50%; expected GM references stay fixed at 35% and 40%. No live integrations are connected.',
       [{ label: 'Close', value: 'ok' }],
     );
   };
@@ -36,8 +38,9 @@ export function Header() {
           <strong>Project Track</strong> <span className="mut">/</span> Price Track
         </div>
         <span className="sp" />
+        {mode === 'live' ? <span className="pill">Live FastAPI</span> : null}
         <button type="button" className="btn sm pt-demo" onClick={showAbout}>
-          Demo ⓘ
+          {mode === 'live' ? 'Live ⓘ' : 'Demo ⓘ'}
         </button>
         <span className="pt-theme" title="Light mode">
           <svg className="pt-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

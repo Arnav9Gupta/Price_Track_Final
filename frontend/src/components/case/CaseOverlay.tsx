@@ -50,7 +50,8 @@ import { RenewalWorkspace } from './RenewalWorkspace';
 import { valueRoleLabel } from '../../domain/valueApproval';
 
 export function CaseOverlay() {
-  const { ui, setUi, user, db, setDb, toast, closeCase, deckBack, ask } = usePreview();
+  const { ui, setUi, user, db, setDb, toast, closeCase, deckBack, ask, mode, liveActions, liveCaseBundle, liveCaseLoading } =
+    usePreview();
   const csRef = useRef<HTMLDivElement>(null);
   const open = useOpenCase();
 
@@ -200,6 +201,10 @@ export function CaseOverlay() {
       ])) !== 'y'
     )
       return;
+    if (mode === 'live' && liveActions) {
+      await liveActions.submitForApproval();
+      return;
+    }
     const err = submitCase(db, ui, persist);
     if (err) toast(err);
     else {
@@ -227,14 +232,35 @@ export function CaseOverlay() {
   const approvalNotice = (
     <div className="cm-approval-notice">
       <span className="lb">Required approvals · opportunity value + GM</span>
-      <b>{revOk(user) ? valueApprovalPlan(c, v).text : 'Restricted'}</b>
+      <b>{mode === 'live' ? 'Loaded from FastAPI readiness (writes blocked)' : revOk(user) ? valueApprovalPlan(c, v).text : 'Restricted'}</b>
       <small>
-        Value {money(c.src)}
-        {costOk(user, db) ? ` · GM ${pc(v.gm)}` : ''}
+        {mode === 'live'
+          ? `Backend blockers: ${((liveCaseBundle?.approvalReadiness as { blockers?: string[] } | null)?.blockers ?? ['Unavailable']).slice(0, 2).join(' · ')}`
+          : (
+            <>
+              Value {money(c.src)}
+              {costOk(user, db) ? ` · GM ${pc(v.gm)}` : ''}
+            </>
+          )}
       </small>
       {c.route?.ver === v.n ? <small>{esc(c.status)}</small> : null}
     </div>
   );
+
+  const liveIntegrationNote =
+    mode === 'live' ? (
+      <div className="note i" role="status" style={{ margin: '8px 12px' }}>
+        Live FastAPI · SQL Server-backed draft. Approval and agreement writes remain server-blocked until contracts are
+        verified.
+        {liveCaseLoading ? ' · Refreshing case…' : ''}
+        {liveCaseBundle?.financial && (liveCaseBundle.financial as { blockers?: string[] }).blockers?.length ? (
+          <>
+            {' '}
+            Financial blockers: {(liveCaseBundle.financial as { blockers: string[] }).blockers.join(' · ')}
+          </>
+        ) : null}
+      </div>
+    ) : null;
 
   return (
     <div id="ov" className="on" role="dialog" aria-modal="true" aria-label="Manage pricing case">
@@ -368,6 +394,7 @@ export function CaseOverlay() {
                 <b>Historical version V{v.n}</b> — read-only snapshot. Current version is V{latest(c).n}. History is never overwritten.
               </div>
             )}
+            {liveIntegrationNote}
             <CaseSummaryGrid c={c} v={v} />
             <section className="sec" id="sec-eff">
               <div className="cardh">
@@ -524,6 +551,10 @@ export function CaseOverlay() {
                 toast('Revised draft created (Preview Only)');
               }}
               onDecide={(d, reason) => {
+                if (mode === 'live') {
+                  void liveActions?.recordApprovalDecision();
+                  return;
+                }
                 if (decide(db, ui, d, reason, persist)) toast('Decision recorded (Preview Only)');
                 else toast('Reason required to return');
               }}
@@ -556,7 +587,9 @@ export function CaseOverlay() {
             {blockers.length
               ? `Complete the highlighted checks before submit — ${blockers[0][1]}`
               : editable
-                ? 'Ready to submit (Preview Only)'
+                ? mode === 'live'
+                  ? 'Ready to submit (server enforces blockers)'
+                  : 'Ready to submit (Preview Only)'
                 : ''}
           </span>
           <ActionBar
@@ -567,6 +600,10 @@ export function CaseOverlay() {
             editable={editable}
             blockers={blockers}
             onSave={() => {
+              if (mode === 'live' && liveActions) {
+                void liveActions.saveDraft();
+                return;
+              }
               saveDraft(db, ui, setUi, persist);
               toast('Draft saved (Preview Only)');
             }}

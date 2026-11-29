@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppDataProvider, type AppDataContextValue, useAppData, useOpenCase as useOpenCaseShared } from '../context/AppDataContext';
 import { evaluateRenewalAlerts } from '../domain/renewalAlerts';
 import { pushPreviewNotification } from './previewActions';
 import type { AppDatabase, NavEntry, UiState } from '../domain/types';
@@ -9,25 +10,6 @@ import { latest } from '../domain/permissions';
 import { findCase, openCaseWork, viewVersion } from './previewActions';
 
 type ToastFn = (msg: string, action?: { label: string; onClick: () => void }) => void;
-
-type PreviewContextValue = {
-  db: AppDatabase;
-  ui: UiState;
-  user: (typeof USERS)[number];
-  persist: () => void;
-  setUi: (patch: Partial<UiState> | ((prev: UiState) => Partial<UiState>)) => void;
-  setDb: (fn: (db: AppDatabase) => AppDatabase) => void;
-  toast: ToastFn;
-  resetAll: () => void;
-  openCase: (id: string, anchor?: string) => void;
-  closeCase: () => void;
-  pushNav: () => void;
-  deckBack: () => void;
-  ask: (title: string, message: string, buttons: { label: string; value: string; className?: string }[]) => Promise<string>;
-  resolveDialog: (value: string) => void;
-};
-
-const PreviewContext = createContext<PreviewContextValue | null>(null);
 
 export function PreviewProvider({ children, toast }: { children: ReactNode; toast: ToastFn }) {
   const [db, setDbState] = useState<AppDatabase>(() => loadPreviewDatabase());
@@ -168,24 +150,29 @@ export function PreviewProvider({ children, toast }: { children: ReactNode; toas
     });
   }, [restoreOpen]);
 
-  const value = useMemo(
-    () => ({ db, ui, user, persist, setUi, setDb, toast, resetAll, openCase, closeCase, pushNav, deckBack, ask, resolveDialog }),
+  const value = useMemo<AppDataContextValue>(
+    () => ({
+      mode: 'preview',
+      db,
+      ui,
+      user,
+      persist,
+      setUi,
+      setDb,
+      toast,
+      resetAll,
+      openCase,
+      closeCase,
+      pushNav,
+      deckBack,
+      ask,
+      resolveDialog,
+    }),
     [db, ui, user, persist, setUi, setDb, toast, resetAll, openCase, closeCase, pushNav, deckBack, ask, resolveDialog],
   );
 
-  return <PreviewContext.Provider value={value}>{children}</PreviewContext.Provider>;
+  return <AppDataProvider value={value}>{children}</AppDataProvider>;
 }
 
-export function usePreview() {
-  const ctx = useContext(PreviewContext);
-  if (!ctx) throw new Error('usePreview requires PreviewProvider');
-  return ctx;
-}
-
-export function useOpenCase() {
-  const { db, ui } = usePreview();
-  if (!ui.open) return null;
-  const c = findCase(db, ui.open.id);
-  if (!c) return null;
-  return { case: c, version: viewVersion(c, ui.open) };
-}
+export const usePreview = useAppData;
+export const useOpenCase = useOpenCaseShared;

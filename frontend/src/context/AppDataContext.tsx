@@ -1,0 +1,72 @@
+import { createContext, useContext, type ReactNode } from 'react';
+import type { AppDatabase, UiState } from '../domain/types';
+import type { DemoUser } from '../domain/types';
+import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
+
+export type AppDataMode = 'preview' | 'live';
+
+export type LiveCaseBundle = {
+  draftRevision: string | null;
+  financial: Record<string, unknown> | null;
+  approvalReadiness: Record<string, unknown> | null;
+  approvalHistory: unknown[] | null;
+  agreementStatus: Record<string, unknown> | null;
+  versions: unknown[];
+};
+
+export type LiveCaseActions = {
+  saveDraft: () => Promise<void>;
+  submitForApproval: () => Promise<void>;
+  recordApprovalDecision: () => Promise<void>;
+  recordClientResponse: () => Promise<void>;
+  finalizeAgreement: () => Promise<void>;
+};
+
+export type AppDataContextValue = {
+  mode: AppDataMode;
+  db: AppDatabase;
+  ui: UiState;
+  user: DemoUser;
+  persist: () => void;
+  setUi: (patch: Partial<UiState> | ((prev: UiState) => Partial<UiState>)) => void;
+  setDb: (fn: (db: AppDatabase) => AppDatabase) => void;
+  toast: (msg: string, action?: { label: string; onClick: () => void }) => void;
+  resetAll: () => void;
+  openCase: (id: string, anchor?: string) => void;
+  closeCase: () => void;
+  pushNav: () => void;
+  deckBack: () => void;
+  ask: (
+    title: string,
+    message: string,
+    buttons: { label: string; value: string; className?: string }[],
+  ) => Promise<string>;
+  resolveDialog: (value: string) => void;
+  liveSessionEmail?: string | null;
+  liveCaseBundle?: LiveCaseBundle | null;
+  liveCaseLoading?: boolean;
+  liveActions?: LiveCaseActions;
+  signOut?: () => Promise<void>;
+};
+
+const AppDataContext = createContext<AppDataContextValue | null>(null);
+
+export function AppDataProvider({ value, children }: { value: AppDataContextValue; children: ReactNode }) {
+  return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;
+}
+
+export function useAppData() {
+  const ctx = useContext(AppDataContext);
+  if (!ctx) throw new Error('useAppData requires AppDataProvider');
+  return ctx;
+}
+
+export function useOpenCase() {
+  const { db, ui } = useAppData();
+  if (!ui.open) return null;
+  const c = findCase(db, ui.open.id);
+  if (!c) return null;
+  return { case: c, version: viewVersion(c, ui.open) };
+}
+
+export { openCaseWork };

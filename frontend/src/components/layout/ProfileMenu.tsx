@@ -4,7 +4,7 @@ import { defaultFilters } from '../../state/defaultUi';
 import { usePreview } from '../../preview/PreviewContext';
 
 export function ProfileMenu() {
-  const { ui, setUi, db, setDb, user, resetAll, closeCase, openCase } = usePreview();
+  const { ui, setUi, db, setDb, user, resetAll, closeCase, openCase, mode, signOut } = usePreview();
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -59,6 +59,31 @@ export function ProfileMenu() {
           {!list.length && <div className="mut" style={{ padding: 8 }}>No notifications.</div>}
           <div className="mut" style={{ padding: 6, fontSize: 11 }}>
             Preview only — in-app only; no email.
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (mode === 'live') {
+    return (
+      <div id="menu" ref={menuRef}>
+        <div className="mn">
+          <h4>Signed in (development)</h4>
+          <div style={{ padding: '4px 6px' }}>
+            <b>{user.name}</b>
+            <br />
+            <span className="mut">FastAPI session — no demo identity switching.</span>
+          </div>
+          <div style={{ padding: '4px 6px' }}>
+            <button type="button" className="btn" onClick={() => void signOut?.()}>
+              Sign out
+            </button>
+          </div>
+          <div style={{ padding: '4px 6px' }}>
+            <button type="button" className="btn" onClick={() => void resetAll()}>
+              Refresh cases from API
+            </button>
           </div>
         </div>
       </div>

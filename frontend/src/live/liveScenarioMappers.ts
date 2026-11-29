@@ -1,0 +1,139 @@
+import { odcDefaults } from '../domain/odc';
+import { mapAdditionalCosts } from './liveMappers';
+import type { OdcRow, ResourceRow, ScenarioEntry, ScenarioResult, WorkCopy } from '../domain/types';
+import type {
+  ApiAdditionalCost,
+  ApiFinancialPreview,
+  ApiScenarioHeader,
+  ApiScenarioResource,
+  ApiScenarioView,
+} from './apiTypes';
+
+function billabilityPercent(raw: string | number | null | undefined): string {
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return '';
+  const pct = value > 0 && value <= 1 ? value * 100 : value;
+  return String(Math.round(pct));
+}
+
+export function mapScenarioResourceLine(row: ApiScenarioResource): ResourceRow {
+  const id = row.source_draft_resource_id ?? row.scenario_resource_id ?? row.draft_resource_id;
+  return {
+    id: String(id),
+    cat: '',
+    role: row.role_ref,
+    roleLabel: row.role_ref,
+    exp: row.experience_snapshot ?? '',
+    ppl: row.people != null ? String(row.people) : '',
+    mo: row.months != null ? String(row.months) : '',
+    bill: billabilityPercent(row.billability_pct as string | number),
+    notes: row.notes ?? '',
+    covered: row.unused_capacity_covered ? 'Yes' : 'No',
+    location: row.location_type ?? '',
+    source: row.rate_source_ref ?? undefined,
+    rateSnapshot: (() => {
+      const cost =
+        row.effective_cost_rate != null
+          ? Number(row.effective_cost_rate)
+          : row.original_cost_rate != null
+            ? Number(row.original_cost_rate)
+            : null;
+      const price =
+        row.effective_price_rate != null
+          ? Number(row.effective_price_rate)
+          : row.original_price_rate != null
+            ? Number(row.original_price_rate)
+            : null;
+      if (cost == null || price == null || !Number.isFinite(cost) || !Number.isFinite(price)) return undefined;
+      return { cost, price };
+    })(),
+    scenarioPinnedRate: true,
+  };
+}
+
+function financialToResult(fp: ApiFinancialPreview | null | undefined): ScenarioResult {
+  if (!fp) return { cost: null, rev: null, cm: null, gm: null };
+  return {
+    cost: fp.provisional_total_cost != null ? Number(fp.provisional_total_cost) : null,
+    rev: fp.provisional_total_revenue != null ? Number(fp.provisional_total_revenue) : null,
+    cm: fp.provisional_overall_cm_pct != null ? Number(fp.provisional_overall_cm_pct) : null,
+    gm: null,
+  };
+}
+
+function scenarioCostsToOdc(rows: Array<Record<string, unknown>>): OdcRow[] {
+  const costs = rows.map((r) => ({
+    cost_type_id: String(r.cost_type_id ?? ''),
+    cost_code: '',
+    cost_item_name: '',
+    fixed_notes: null,
+    quantity: r.quantity != null ? String(r.quantity) : null,
+    unit_cost: r.unit_cost != null ? String(r.unit_cost) : null,
+    months: r.months != null ? String(r.months) : null,
+    committed_total_cost: null,
+    saved_by: null,
+    saved_at: '1',
+  })) as ApiAdditionalCost[];
+  return mapAdditionalCosts(costs);
+}
+
+export function workFromScenarioView(view: ApiScenarioView): WorkCopy {
+  const on = view.resources.filter((r) => r.delivery_side === 'Onshore').map(mapScenarioResourceLine);
+  const off = view.resources.filter((r) => r.delivery_side === 'Offshore').map(mapScenarioResourceLine);
+  const odc = view.additional_costs?.length
+    ? scenarioCostsToOdc(view.additional_costs)
+    : odcDefaults();
+  return { on, off, bench: 5, odc, legacyODC: false, legacyAdditionalCost: 0 };
+}
+
+export function scenarioViewToEntry(
+  view: ApiScenarioView,
+  displayId: number,
+): ScenarioEntry {
+  const work = workFromScenarioView(view);
+  return {
+    scenarioId: displayId,
+    apiScenarioId: view.scenario_id,
+    revision: view.revision,
+    scenarioName: view.scenario_name,
+    stale: view.stale,
+    financialBlockers: view.financial_blockers ?? [],
+    created: view.created_at,
+    inputs: {
+      on: work.on,
+      off: work.off,
+      bench: work.bench,
+      odc: work.odc,
+      legacyODC: false,
+      legacyAdditionalCost: 0,
+      discount: 0,
+      colaSnapshot: null,
+      gm: null,
+      gmSource: '',
+    },
+    result: financialToResult(view.financial_preview),
+  };
+}
+
+export function compareSelectorToApi(
+  key: string,
+  headers: ApiScenarioHeader[],
+  viewsById: Record<string, ApiScenarioView>,
+): string {
+  if (key === 'current') return 'current';
+  if (key === 'base') {
+    const base = headers.find((h) => h.scenario_kind === 'Base');
+    if (!base) throw new Error('Base Scenario not available from FastAPI');
+    return base.scenario_id;
+  }
+  const id = Number(String(key).replace(/^s/, ''));
+  const saved = headers.filter((h) => h.scenario_kind === 'Saved');
+  const header = saved[id - 1];
+  if (!header) throw new Error('Saved scenario not found');
+  return header.scenario_id;
+}
+
+export function currentDraftScenarioResult(financial: Record<string, unknown> | null | undefined): ScenarioResult {
+  const fp = financial as ApiFinancialPreview | null;
+  return financialToResult(fp);
+}

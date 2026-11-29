@@ -1,0 +1,80 @@
+import type { AppDatabase, PricingCase, WorkCopy } from '../domain/types';
+import type { LiveScenarioState } from '../context/AppDataContext';
+import type { ApiScenarioHeader, ApiScenarioView } from './apiTypes';
+import {
+  compareScenarios,
+  createScenario,
+  applyScenario as putApplyScenario,
+  deleteScenario as apiDeleteScenario,
+  listScenarios,
+  viewScenario,
+} from '../services/liveApiAdapter';
+import { scenarioViewToEntry } from './liveScenarioMappers';
+import { findCase } from '../preview/previewActions';
+import { latest } from '../domain/permissions';
+
+export async function fetchScenarioCatalog(caseId: string): Promise<LiveScenarioState> {
+  const headers = (await listScenarios(caseId)) as ApiScenarioHeader[];
+  const viewsById: Record<string, ApiScenarioView> = {};
+  const loadIds = headers.map((h) => h.scenario_id);
+  for (const id of loadIds) {
+    viewsById[id] = (await viewScenario(caseId, id)) as ApiScenarioView;
+  }
+  return {
+    headers,
+    viewsById,
+    compare: null,
+    compareKey: null,
+  };
+}
+
+export function mergeScenariosIntoCase(db: AppDatabase, caseId: string, state: LiveScenarioState): AppDatabase {
+  const c = findCase(db, caseId);
+  if (!c) return db;
+  const v = latest(c);
+  const baseHeader = state.headers.find((h) => h.scenario_kind === 'Base');
+  const savedHeaders = state.headers.filter((h) => h.scenario_kind === 'Saved');
+  const nextCase: PricingCase = { ...c, vs: [...c.vs] };
+  const idx = nextCase.vs.findIndex((x) => x.n === v.n);
+  const version = { ...v };
+  if (baseHeader && state.viewsById[baseHeader.scenario_id]) {
+    version.scenarioBase = scenarioViewToEntry(state.viewsById[baseHeader.scenario_id], 0);
+    version.baseScenarioDeleted = false;
+  } else {
+    version.scenarioBase = undefined;
+    version.baseScenarioDeleted = !baseHeader;
+  }
+  version.scenarios = savedHeaders.map((h, i) => {
+    const view = state.viewsById[h.scenario_id];
+    return view ? scenarioViewToEntry(view, i + 1) : scenarioViewToEntry({ ...h, revision: '', resources: [], additional_costs: [], last_modified_at: null, snapshot_contract: 'legacy-unverified', financial_preview: null, financial_blockers: [], stored_result: {}, current_draft_revision: '', stale: true } as ApiScenarioView, i + 1);
+  });
+  version.scenarioNext = (version.scenarios?.length ?? 0) + 1;
+  if (idx >= 0) nextCase.vs[idx] = version;
+  return {
+    ...db,
+    cases: db.cases.map((row) => (row.id === caseId ? nextCase : row)),
+  };
+}
+
+export async function runScenarioCompare(caseId: string, left: string, right: string) {
+  return compareScenarios(caseId, left, right);
+}
+
+export async function runCreateScenario(
+  caseId: string,
+  body: Record<string, unknown>,
+) {
+  return createScenario(caseId, body);
+}
+
+export async function runApplyScenario(caseId: string, scenarioId: string, revision: string) {
+  return putApplyScenario(caseId, scenarioId, revision);
+}
+
+export async function runDeleteScenario(caseId: string, scenarioId: string, revision: string) {
+  return apiDeleteScenario(caseId, scenarioId, revision);
+}
+
+export function stagingCommittedWork(work: WorkCopy): WorkCopy {
+  return work;
+}

@@ -1,6 +1,8 @@
+import { useEffect, useRef } from 'react';
 import { VALUE_POLICY } from '../../domain/constants';
 import { esc, fT, money, pc } from '../../domain/format';
 import { costOk, canEditCase, revOk, demoRateEditable } from '../../domain/permissions';
+import { currentDraftScenarioResult } from '../../live/liveScenarioMappers';
 import {
   ensureScenarioBase,
   makeScenario,
@@ -16,27 +18,50 @@ import {
 } from '../../preview/previewActions';
 import type { AppDatabase, DemoUser, ScenarioEntry } from '../../domain/types';
 import { scenarioComparisonRows } from './scenarioUi';
+import { liveScenarioComparisonRows } from './scenarioUi.live';
 import { ResourceTable } from './ResourceTable';
 import { AdditionalCosts } from './AdditionalCosts';
 import { clone } from '../../domain/format';
 
 export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
-  const { db, ui, setUi, user, setDb, toast, ask } = usePreview();
+  const { db, ui, setUi, user, setDb, toast, ask, mode, liveActions, liveCaseBundle } = usePreview();
+  const scenarioBusy = useRef(false);
   const open = useOpenCase();
-  if (!open || !ui.work) return null;
-  const { case: c, version: v } = open;
-  const editable = canEditCase(c, user, ui.open!.v);
-  const compare = ui.scenarioCompare?.caseId === c.id && ui.scenarioCompare.version === v.n
-    ? ui.scenarioCompare
-    : { caseId: c.id, version: v.n, from: v.baseScenarioDeleted ? 'current' : 'base', to: 'current' };
-  const base = v.baseScenarioDeleted ? null : ensureScenarioBase(c, v);
+  const c = open?.case;
+  const v = open?.version;
+  const compare =
+    c && v && ui.scenarioCompare?.caseId === c.id && ui.scenarioCompare.version === v.n
+      ? ui.scenarioCompare
+      : c && v
+        ? { caseId: c.id, version: v.n, from: v.baseScenarioDeleted ? 'current' : 'base', to: 'current' }
+        : { caseId: '', version: 0, from: 'current', to: 'current' };
+
+  useEffect(() => {
+    if (mode !== 'live' || !liveActions || !c || ui.scenarioOpen?.caseId !== c.id) return;
+    void liveActions.refreshScenarios();
+  }, [c?.id, liveActions, mode, ui.scenarioOpen?.caseId]);
+
+  useEffect(() => {
+    if (mode !== 'live' || !liveActions || !c) return;
+    void liveActions.compareScenariosApi(compare.from, compare.to);
+  }, [c?.id, compare.from, compare.to, liveActions, mode]);
+
+  if (!open || !ui.work || !c || !v) return null;
+  const editable = canEditCase(c, user, ui.open!.v, mode, liveCaseBundle);
+  const base =
+    v.baseScenarioDeleted ? null : mode === 'live' ? v.scenarioBase ?? null : ensureScenarioBase(c, v);
   const shown = ui.scenarioShown?.caseId === c.id && ui.scenarioShown.version === v.n ? ui.scenarioShown.index : null;
   const work = ui.work;
-  const current = scenarioResult(c, v, work);
-  const fpCurrent = scenarioFingerprint(makeScenario(c, v, work).inputs);
+  const stagingWork = ui.scenarioStagingWork ?? work;
+  const current =
+    mode === 'live'
+      ? currentDraftScenarioResult(liveCaseBundle?.financial ?? null)
+      : scenarioResult(c, v, work);
+  const fpCurrent = scenarioFingerprint(makeScenario(c, v, stagingWork).inputs);
 
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
-    const next = { ...work, on: [...work.on], off: [...work.off] };
+    const base = mode === 'live' ? stagingWork : work;
+    const next = { ...base, on: [...base.on], off: [...base.off] };
     const arr = side === 'Onshore' ? next.on : next.off;
     const row = { ...arr[index], [field]: value } as (typeof arr)[0];
     if (field === 'cat') {
@@ -45,10 +70,19 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     }
     if (field === 'role') row.exp = '';
     arr[index] = row;
-    setUi({ work: next, dirty: true });
+    if (mode === 'live') setUi({ scenarioStagingWork: next });
+    else setUi({ work: next, dirty: true });
   };
 
   const save = () => {
+    if (mode === 'live' && liveActions) {
+      if (scenarioBusy.current) return;
+      scenarioBusy.current = true;
+      void liveActions.saveScenarioCapture(stagingWork).finally(() => {
+        scenarioBusy.current = false;
+      });
+      return;
+    }
     const err = saveScenario(db, ui, () => setDb((d) => d));
     if (err) toast(err);
     else toast('Scenario saved · draft unchanged (Preview Only)');
@@ -60,6 +94,21 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       { label: 'Apply', value: 'y', className: 'p' },
     ])) !== 'y')
       return;
+    if (mode === 'live' && liveActions) {
+      const snap = index === -1 ? base : v.scenarios?.[index];
+      if (!snap?.apiScenarioId || !snap.revision) {
+        toast('Scenario revision unavailable — reload the simulator');
+        return;
+      }
+      if (scenarioBusy.current) return;
+      scenarioBusy.current = true;
+      void liveActions
+        .applyScenarioApi(snap.apiScenarioId, snap.revision)
+        .finally(() => {
+          scenarioBusy.current = false;
+        });
+      return;
+    }
     applyScenario(db, ui, index, setUi);
     toast((index === -1 ? 'Base Scenario' : 'Scenario') + ' applied to draft (Preview Only)');
   };
@@ -79,9 +128,9 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
             {snap.created ? ` · ${fT(snap.created)}` : ''}
           </small>
         </td>
-        <td className="r">{cell(snap.result.cost, 'cost', user, db)}</td>
-        <td className="r">{cell(snap.result.rev, 'rev', user, db)}</td>
-        <td className="r">{cell(snap.result.cm, 'cm', user, db)}</td>
+        <td className="r">{cell(snap.result.cost, 'cost', user, db, mode)}</td>
+        <td className="r">{cell(snap.result.rev, 'rev', user, db, mode)}</td>
+        <td className="r">{cell(snap.result.cm, 'cm', user, db, mode)}</td>
         <td className="r">{scenarioGm(VALUE_POLICY.onshoreExpectedGM)}</td>
         <td className="r">{scenarioGm(VALUE_POLICY.offshoreExpectedGM)}</td>
         <td>
@@ -101,9 +150,31 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                 type="button"
                 className="btn sm d"
                 onClick={() => {
-                  const err = deleteScenarioAt(db, ui, index, () => setDb((d) => d));
-                  if (err) toast(err);
-                  else toast('Scenario deleted (Preview Only)');
+                  void (async () => {
+                    if (mode === 'live' && liveActions) {
+                      const snap = v.scenarios?.[index];
+                      if (!snap?.apiScenarioId || !snap.revision) {
+                        toast('Scenario revision unavailable');
+                        return;
+                      }
+                      if (
+                        (await ask(
+                          'Delete scenario',
+                          `Delete Scenario ${snap.scenarioId}? This cannot be undone.`,
+                          [
+                            { label: 'Cancel', value: 'n' },
+                            { label: 'Delete', value: 'y', className: 'd' },
+                          ],
+                        )) !== 'y'
+                      )
+                        return;
+                      await liveActions.deleteScenarioApi(snap.apiScenarioId, snap.revision);
+                      return;
+                    }
+                    const err = deleteScenarioAt(db, ui, index, () => setDb((d) => d));
+                    if (err) toast(err);
+                    else toast('Scenario deleted (Preview Only)');
+                  })();
                 }}
               >
                 Delete
@@ -118,7 +189,10 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     );
   };
 
-  const rows = scenarioComparisonRows(c, v, work, compare, user, db);
+  const rows =
+    mode === 'live' && liveCaseBundle?.scenarios?.compare
+      ? liveScenarioComparisonRows(liveCaseBundle.scenarios.compare, user, db, mode)
+      : scenarioComparisonRows(c, v, work, compare, user, db);
 
   return (
     <aside className="scenario-flyout" id="scenario-flyout" role="region" aria-label="Pricing alternatives">
@@ -199,20 +273,48 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                 </tr>
               </thead>
               <tbody>
-                {base ? rowLine('Base Scenario', base, -1, 'Original assumptions · Read-only') : null}
+                {base
+                  ? rowLine(
+                      'Base Scenario',
+                      base,
+                      -1,
+                      mode === 'live' ? 'FastAPI Base scenario · Read-only' : 'Original assumptions · Read-only',
+                    )
+                  : mode === 'live' && v.baseScenarioDeleted ? (
+                    <tr>
+                      <td colSpan={7} className="miss">
+                        Base Scenario not returned by FastAPI for this case
+                      </td>
+                    </tr>
+                  ) : null}
                 {(v.scenarios || []).map((s, i) => rowLine('Scenario ' + s.scenarioId, s, i, 'Read-only'))}
                 <tr className={`scenario-working ${shown === -2 ? 'scenario-active' : ''}`}>
                   <td>
                     <b>Current Draft</b>
-                    <small>{editable ? 'Editable' : 'Read-only'}</small>
+                    <small>
+                      {editable ? 'Editable' : 'Read-only'}
+                      {mode === 'live' && liveCaseBundle?.draftRevision
+                        ? ` · rev ${liveCaseBundle.draftRevision.slice(0, 8)}…`
+                        : ''}
+                    </small>
                   </td>
-                  <td className="r">{cell(current.cost, 'cost', user, db)}</td>
-                  <td className="r">{cell(current.rev, 'rev', user, db)}</td>
-                  <td className="r">{cell(current.cm, 'cm', user, db)}</td>
+                  <td className="r">{cell(current.cost, 'cost', user, db, mode)}</td>
+                  <td className="r">{cell(current.rev, 'rev', user, db, mode)}</td>
+                  <td className="r">{cell(current.cm, 'cm', user, db, mode)}</td>
                   <td className="r">{scenarioGm(VALUE_POLICY.onshoreExpectedGM)}</td>
                   <td className="r">{scenarioGm(VALUE_POLICY.offshoreExpectedGM)}</td>
                   <td>
-                    <button type="button" className="btn sm" onClick={() => setUi({ scenarioShown: shown === -2 ? null : { caseId: c.id, version: v.n, index: -2 } })}>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => {
+                        const opening = shown !== -2;
+                        setUi({
+                          scenarioShown: opening ? { caseId: c.id, version: v.n, index: -2 } : null,
+                          ...(opening && mode === 'live' ? { scenarioStagingWork: clone(work) } : {}),
+                        });
+                      }}
+                    >
                       {shown === -2 ? '▾' : '▸'} View
                     </button>
                   </td>
@@ -221,7 +323,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
             </table>
           </div>
           {shown === -1 && base ? (
-            <ScenarioReadonlyDetail label="Base Scenario" entry={base} user={user} db={db} />
+            <ScenarioReadonlyDetail label="Base Scenario" entry={base} user={user} db={db} mode={mode} />
           ) : null}
           {shown != null && shown >= 0 && v.scenarios?.[shown] ? (
             <ScenarioReadonlyDetail
@@ -229,6 +331,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
               entry={v.scenarios[shown]}
               user={user}
               db={db}
+              mode={mode}
             />
           ) : null}
           {shown === -2 && (
@@ -244,26 +347,40 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       Save Scenario
                     </button>
                   )}
+                  {ui.scenarioStagingWork && mode === 'live' && (
+                    <span className="bd wa" role="status">
+                      Unsaved scenario edits (not applied)
+                    </span>
+                  )}
                 </span>
               </div>
               <div className="scenario-live-tables">
                 <div className="scenario-live-table">
                   <ResourceTable
                     side="Onshore"
-                    rows={work.on}
-                    work={work}
+                    rows={stagingWork.on}
+                    work={stagingWork}
                     editable={editable}
-                    demoRateEd={demoRateEditable(c, ui.open!.v)}
+                    demoRateEd={demoRateEditable(c, ui.open!.v, mode)}
+                    liveRoleText={mode === 'live'}
                     user={user}
                     db={db}
                     onChange={editRow}
-                    onAdd={() => setUi({ work: { ...work, on: [...work.on, { id: 'new', cat: '', role: '', exp: '', ppl: '', mo: '', bill: '100', notes: '' }] }, dirty: true })}
+                    onAdd={() => {
+                      if (mode === 'live') {
+                        toast('Add resources from the main workspace before saving scenarios');
+                        return;
+                      }
+                      setUi({ work: { ...work, on: [...work.on, { id: 'new', cat: '', role: '', exp: '', ppl: '', mo: '', bill: '100', notes: '' }] }, dirty: true });
+                    }}
                     onDup={(i) => {
+                      if (mode === 'live') return;
                       const next = { ...work, on: [...work.on] };
                       next.on.splice(i + 1, 0, { ...clone(work.on[i]), id: 'dup' + i });
                       setUi({ work: next, dirty: true });
                     }}
                     onDel={(i) => {
+                      if (mode === 'live') return;
                       setUi({ work: { ...work, on: work.on.filter((_, j) => j !== i) }, dirty: true });
                     }}
                   />
@@ -271,29 +388,38 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                 <div className="scenario-live-table">
                   <ResourceTable
                     side="Offshore"
-                    rows={work.off}
-                    work={work}
+                    rows={stagingWork.off}
+                    work={stagingWork}
                     editable={editable}
-                    demoRateEd={demoRateEditable(c, ui.open!.v)}
+                    demoRateEd={demoRateEditable(c, ui.open!.v, mode)}
+                    liveRoleText={mode === 'live'}
                     user={user}
                     db={db}
                     onChange={editRow}
-                    onAdd={() => setUi({ work: { ...work, off: [...work.off, { id: 'new', cat: '', role: '', exp: '', ppl: '', mo: '', bill: '100', notes: '' }] }, dirty: true })}
+                    onAdd={() => {
+                      if (mode === 'live') {
+                        toast('Add resources from the main workspace before saving scenarios');
+                        return;
+                      }
+                      setUi({ work: { ...work, off: [...work.off, { id: 'new', cat: '', role: '', exp: '', ppl: '', mo: '', bill: '100', notes: '' }] }, dirty: true });
+                    }}
                     onDup={(i) => {
+                      if (mode === 'live') return;
                       const next = { ...work, off: [...work.off] };
                       next.off.splice(i + 1, 0, { ...clone(work.off[i]), id: 'dup' + i });
                       setUi({ work: next, dirty: true });
                     }}
                     onDel={(i) => {
+                      if (mode === 'live') return;
                       setUi({ work: { ...work, off: work.off.filter((_, j) => j !== i) }, dirty: true });
                     }}
                   />
                 </div>
                 <div className="scenario-live-table">
                   <AdditionalCosts
-                    rows={work.odc}
-                    staged={ui.additionalDraft ?? work.odc}
-                    editable={editable}
+                    rows={stagingWork.odc}
+                    staged={ui.additionalDraft ?? stagingWork.odc}
+                    editable={mode === 'live' ? false : editable}
                     expanded={ui.additionalExpanded ?? true}
                     pending={!!ui.additionalDraft && JSON.stringify(ui.additionalDraft) !== JSON.stringify(work.odc)}
                     user={user}
@@ -304,15 +430,27 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       (draft[index] as Record<string, string>)[key] = value;
                       setUi({ additionalDraft: draft });
                     }}
-                    onSave={() => toast('Save Additional Costs from the main workspace (Preview Only)')}
+                    mode={mode}
+                    onSave={() =>
+                      toast(
+                        mode === 'live'
+                          ? 'Save Additional Costs from the main case workspace before capturing a scenario'
+                          : 'Save Additional Costs from the main workspace (Preview Only)',
+                      )
+                    }
                   />
                 </div>
               </div>
             </div>
           )}
           <p className="scenario-note mut">
-            GM reference: Onshore {Math.round(VALUE_POLICY.onshoreExpectedGM * 100)}% · Offshore {Math.round(VALUE_POLICY.offshoreExpectedGM * 100)}% (fixed · not
-            calculated)
+            {mode === 'live'
+              ? 'Save captures committed draft resources plus overrides via POST /scenarios. Apply is explicit via POST /scenarios/{id}/apply. Additional Costs in scenarios reflect SQL committed rows only.'
+              : 'GM reference: Onshore ' +
+                Math.round(VALUE_POLICY.onshoreExpectedGM * 100) +
+                '% · Offshore ' +
+                Math.round(VALUE_POLICY.offshoreExpectedGM * 100) +
+                '% (fixed · not calculated)'}
           </p>
         </div>
       </div>
@@ -320,9 +458,15 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   );
 }
 
-function cell(val: number | null, kind: 'cost' | 'rev' | 'cm', user: DemoUser, db: AppDatabase) {
+function cell(
+  val: number | null,
+  kind: 'cost' | 'rev' | 'cm',
+  user: DemoUser,
+  db: AppDatabase,
+  mode: import('../../context/AppDataContext').AppDataMode = 'preview',
+) {
   if (kind === 'rev' && !revOk(user)) return 'Restricted';
-  if ((kind === 'cost' || kind === 'cm') && !costOk(user, db)) return 'Restricted';
+  if ((kind === 'cost' || kind === 'cm') && !costOk(user, db, mode)) return 'Restricted';
   if (val == null) return '—';
   return kind === 'cm' ? pc(val) : money(val);
 }
@@ -336,11 +480,13 @@ function ScenarioReadonlyDetail({
   entry,
   user,
   db,
+  mode = 'preview',
 }: {
   label: string;
   entry: ScenarioEntry;
   user: DemoUser;
   db: AppDatabase;
+  mode?: import('../../context/AppDataContext').AppDataMode;
 }) {
   const snapshot = workFromScenarioInputs(entry.inputs);
   const noop = () => {};
@@ -357,17 +503,17 @@ function ScenarioReadonlyDetail({
         <span>
           <small className="mut">Total cost</small>
           <br />
-          <b>{cell(metrics.cost, 'cost', user, db)}</b>
+          <b>{cell(metrics.cost, 'cost', user, db, mode)}</b>
         </span>
         <span>
           <small className="mut">Revenue</small>
           <br />
-          <b>{cell(metrics.rev, 'rev', user, db)}</b>
+          <b>{cell(metrics.rev, 'rev', user, db, mode)}</b>
         </span>
         <span>
           <small className="mut">CM %</small>
           <br />
-          <b>{cell(metrics.cm, 'cm', user, db)}</b>
+          <b>{cell(metrics.cm, 'cm', user, db, mode)}</b>
         </span>
         <span>
           <small className="mut">Onshore GM</small>

@@ -59,7 +59,7 @@ function mapResourceRow(row: ApiResource): ResourceRow {
 
 const PT5B_ODC_ORDER = ['PT5B_1', 'PT5B_2', 'PT5B_3', 'PT5B_4'] as const;
 
-function mapAdditionalCosts(rows: ApiAdditionalCost[]): OdcRow[] {
+export function mapAdditionalCosts(rows: ApiAdditionalCost[]): OdcRow[] {
   const defaults = odcDefaults();
   const byCode = new Map(rows.map((r) => [r.cost_code, r]));
   return defaults.map((d, index) => {

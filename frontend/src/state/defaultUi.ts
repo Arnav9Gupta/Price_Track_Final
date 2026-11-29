@@ -28,6 +28,7 @@ export const defaultUiState = (): UiState => ({
   selRow: null,
   dirty: false,
   work: null,
+  scenarioStagingWork: null,
   additionalDraft: null,
   additionalExpanded: false,
   scenarioOpen: null,

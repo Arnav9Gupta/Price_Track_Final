@@ -187,6 +187,13 @@ export type Notification = {
 
 export type ScenarioEntry = {
   scenarioId?: number;
+  /** FastAPI scenario UUID (Live Mode). */
+  apiScenarioId?: string;
+  /** Scenario content revision hash from GET view (Live Save/Apply/Delete). */
+  revision?: string;
+  scenarioName?: string;
+  stale?: boolean;
+  financialBlockers?: string[];
   inputs: ScenarioInputs;
   result: ScenarioResult;
   created: string;
@@ -251,6 +258,8 @@ export type UiState = {
   selRow: string | null;
   dirty: boolean;
   work: WorkCopy | null;
+  /** Simulator-only edits that do not change Working Draft until Apply (Live Mode). */
+  scenarioStagingWork: WorkCopy | null;
   additionalDraft: OdcRow[] | null;
   additionalExpanded: boolean;
   scenarioOpen: null | { caseId: string; scroll?: number };

@@ -120,6 +120,7 @@ export async function hydratePricingCase(
       approvalHistory: historyRows,
       agreementStatus: agreementStatus as Record<string, unknown> | null,
       versions,
+      scenarios: null,
     },
   };
 }

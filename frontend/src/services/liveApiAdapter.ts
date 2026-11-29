@@ -196,6 +196,37 @@ export async function fetchAgreementStatus(caseId: string, versionId: string) {
   return api(`/pricing-cases/${caseId}/versions/${versionId}/agreement/status`);
 }
 
+export async function listScenarios(caseId: string) {
+  return api(`/pricing-cases/${caseId}/scenarios`);
+}
+
+export async function viewScenario(caseId: string, scenarioId: string) {
+  return api(`/pricing-cases/${caseId}/scenarios/${encodeURIComponent(scenarioId)}`);
+}
+
+export async function createScenario(caseId: string, body: Record<string, unknown>) {
+  return api(`/pricing-cases/${caseId}/scenarios`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+export async function applyScenario(caseId: string, scenarioId: string, expectedRevision: string) {
+  return api(`/pricing-cases/${caseId}/scenarios/${encodeURIComponent(scenarioId)}/apply`, {
+    method: 'POST',
+    body: JSON.stringify({ expected_revision: expectedRevision }),
+  });
+}
+
+export async function deleteScenario(caseId: string, scenarioId: string, expectedRevision: string) {
+  return api(`/pricing-cases/${caseId}/scenarios/${encodeURIComponent(scenarioId)}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ expected_revision: expectedRevision }),
+  });
+}
+
+export async function compareScenarios(caseId: string, left: string, right: string) {
+  const q = new URLSearchParams({ left, right });
+  return api(`/pricing-cases/${caseId}/scenarios/compare?${q.toString()}`);
+}
+
 export function formatApiError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

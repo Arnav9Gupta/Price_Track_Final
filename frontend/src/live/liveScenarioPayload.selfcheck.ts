@@ -1,0 +1,47 @@
+/**
+ * Offline scenario override checks — run: npx tsx src/live/liveScenarioPayload.selfcheck.ts
+ */
+import assert from 'node:assert/strict';
+import { buildResourceOverrides } from './liveScenarioPayload';
+import type { ResourceRow, WorkCopy } from '../domain/types';
+import { compareSelectorToApi } from './liveScenarioMappers';
+import type { ApiScenarioHeader } from './apiTypes';
+
+const id = '11111111-1111-4111-8111-111111111111';
+const row = (p: Partial<ResourceRow>): ResourceRow => ({
+  id,
+  cat: '',
+  role: 'Role A',
+  exp: '3–5 yrs',
+  ppl: '2',
+  mo: '6',
+  bill: '80',
+  covered: 'No',
+  notes: '',
+  ...p,
+});
+
+const committed: WorkCopy = { on: [row({})], off: [], bench: 5, odc: [], legacyODC: false, legacyAdditionalCost: 0 };
+const staging: WorkCopy = { ...committed, on: [row({ ppl: '3' })] };
+const overrides = buildResourceOverrides(committed, staging);
+assert.equal(overrides[id]?.people, '3');
+
+const headers: ApiScenarioHeader[] = [
+  {
+    scenario_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    case_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    draft_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    scenario_name: 'Base Scenario',
+    scenario_kind: 'Base',
+    input_fingerprint: 'x',
+    created_by: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    created_at: '2026-01-01T00:00:00Z',
+    deleted_at: null,
+    captured_draft_revision: null,
+    snapshot_contract_version: 1,
+  },
+];
+assert.equal(compareSelectorToApi('base', headers, {}), 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+assert.equal(compareSelectorToApi('current', headers, {}), 'current');
+
+console.log('liveScenarioPayload.selfcheck: ok');

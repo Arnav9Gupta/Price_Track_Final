@@ -5,6 +5,13 @@ import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
 
 export type AppDataMode = 'preview' | 'live';
 
+export type LiveScenarioState = {
+  headers: import('../live/apiTypes').ApiScenarioHeader[];
+  viewsById: Record<string, import('../live/apiTypes').ApiScenarioView>;
+  compare: import('../live/apiTypes').ApiScenarioComparison | null;
+  compareKey: string | null;
+};
+
 export type LiveCaseBundle = {
   draftRevision: string | null;
   draftStatus: string | null;
@@ -14,6 +21,7 @@ export type LiveCaseBundle = {
   approvalHistory: unknown[] | null;
   agreementStatus: Record<string, unknown> | null;
   versions: unknown[];
+  scenarios: LiveScenarioState | null;
 };
 
 export type LiveCaseActions = {
@@ -26,6 +34,11 @@ export type LiveCaseActions = {
   recordApprovalDecision: () => Promise<void>;
   recordClientResponse: () => Promise<void>;
   finalizeAgreement: () => Promise<void>;
+  refreshScenarios: () => Promise<void>;
+  saveScenarioCapture: (staging: WorkCopy) => Promise<void>;
+  applyScenarioApi: (scenarioId: string, revision: string) => Promise<void>;
+  deleteScenarioApi: (scenarioId: string, revision: string) => Promise<void>;
+  compareScenariosApi: (fromKey: string, toKey: string) => Promise<void>;
 };
 
 export type AppDataContextValue = {

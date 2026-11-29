@@ -26,6 +26,16 @@ import type { ApiOpportunity, ApiPricingCase } from './apiTypes';
 import { normalizeOpportunityList, normalizePricingCaseList } from './apiNormalize';
 import { emptyLiveDatabase, mapDashboardCase, mapOpportunityIndex } from './liveMappers';
 import { hydratePricingCase } from './hydrateCase';
+import { buildResourceOverrides, overridesToCreateBody } from './liveScenarioPayload';
+import {
+  fetchScenarioCatalog,
+  mergeScenariosIntoCase,
+  runApplyScenario,
+  runCreateScenario,
+  runDeleteScenario,
+  runScenarioCompare,
+} from './liveScenarioSync';
+import { compareSelectorToApi } from './liveScenarioMappers';
 type ToastFn = AppDataContextValue['toast'];
 
 function upsertCase(cases: AppDatabase['cases'], row: AppDatabase['cases'][number]) {
@@ -54,6 +64,7 @@ export function LiveProvider({
   const oppIndexRef = useRef(new Map<string, ApiOpportunity>());
   const dialogResolver = useRef<((v: string) => void) | null>(null);
   const additionalSaveInFlight = useRef(false);
+  const scenarioInFlight = useRef(false);
 
   const [sessionUserId, setSessionUserId] = useState('');
 
@@ -176,10 +187,17 @@ export function LiveProvider({
         caseScrollAnchor: entry.anchor,
         scenarioOpen: null,
         additionalDraft: null,
+        scenarioStagingWork: null,
       };
     },
     [db],
   );
+
+  const refreshScenariosForCase = useCallback(async (caseId: string) => {
+    const catalog = await fetchScenarioCatalog(caseId);
+    setDbState((d) => mergeScenariosIntoCase(d, caseId, catalog));
+    setLiveCaseBundle((b) => (b ? { ...b, scenarios: catalog } : b));
+  }, []);
 
   const openCaseHydrated = useCallback(
     async (id: string, anchor?: string) => {
@@ -209,6 +227,7 @@ export function LiveProvider({
           menu: null,
           additionalDraft: null,
           additionalExpanded: false,
+          scenarioStagingWork: null,
           scenarioOpen: null,
           overlayExpanded: false,
         }));
@@ -241,10 +260,10 @@ export function LiveProvider({
     setLiveCaseBundle(null);
     setUiState((prev) => {
       if (prev.open) {
-        return { ...prev, open: null, work: null, dirty: false, scenarioOpen: null, additionalDraft: null, overlayExpanded: false };
+        return { ...prev, open: null, work: null, dirty: false, scenarioOpen: null, scenarioStagingWork: null, additionalDraft: null, overlayExpanded: false };
       }
       if (!prev.navStack.length) {
-        return { ...prev, open: null, work: null, dirty: false, scenarioOpen: null, additionalDraft: null };
+        return { ...prev, open: null, work: null, dirty: false, scenarioOpen: null, scenarioStagingWork: null, additionalDraft: null };
       }
       const navStack = [...prev.navStack];
       const n = navStack.pop() as NavEntry;
@@ -339,8 +358,87 @@ export function LiveProvider({
       finalizeAgreement: async () => {
         toast('Agreement finalization remains blocked until persistence contracts are verified.');
       },
+      refreshScenarios: async () => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        try {
+          await refreshScenariosForCase(caseId);
+        } catch (e) {
+          toast(liveApiErrorMessage(e));
+        }
+      },
+      saveScenarioCapture: async (staging: WorkCopy) => {
+        const caseId = ui.open?.id;
+        const committed = ui.work;
+        if (!caseId || !committed) return;
+        if (scenarioInFlight.current) return;
+        const headers = liveCaseBundle?.scenarios?.headers ?? [];
+        const savedCount = headers.filter((h) => h.scenario_kind === 'Saved').length;
+        scenarioInFlight.current = true;
+        try {
+          const overrides = buildResourceOverrides(committed, staging);
+          const body = overridesToCreateBody(`Scenario ${savedCount + 1}`, overrides);
+          await runCreateScenario(caseId, body);
+          await refreshScenariosForCase(caseId);
+          setUi({ scenarioStagingWork: null });
+          toast('Scenario saved · Working Draft unchanged');
+        } catch (e) {
+          toast(liveApiErrorMessage(e));
+        } finally {
+          scenarioInFlight.current = false;
+        }
+      },
+      applyScenarioApi: async (scenarioId: string, revision: string) => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        if (scenarioInFlight.current) return;
+        scenarioInFlight.current = true;
+        try {
+          await runApplyScenario(caseId, scenarioId, revision);
+          await openCaseHydrated(caseId);
+          await refreshScenariosForCase(caseId);
+          setUi({ scenarioStagingWork: null, dirty: false, additionalDraft: null });
+          toast('Scenario applied to Working Draft');
+        } catch (e) {
+          toast(liveApiErrorMessage(e));
+        } finally {
+          scenarioInFlight.current = false;
+        }
+      },
+      deleteScenarioApi: async (scenarioId: string, revision: string) => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        if (scenarioInFlight.current) return;
+        scenarioInFlight.current = true;
+        try {
+          await runDeleteScenario(caseId, scenarioId, revision);
+          await refreshScenariosForCase(caseId);
+          toast('Scenario deleted');
+        } catch (e) {
+          toast(liveApiErrorMessage(e));
+        } finally {
+          scenarioInFlight.current = false;
+        }
+      },
+      compareScenariosApi: async (fromKey: string, toKey: string) => {
+        const caseId = ui.open?.id;
+        const scenarios = liveCaseBundle?.scenarios;
+        if (!caseId || !scenarios?.headers.length) return;
+        try {
+          const left = compareSelectorToApi(fromKey, scenarios.headers, scenarios.viewsById);
+          const right = compareSelectorToApi(toKey, scenarios.headers, scenarios.viewsById);
+          const result = (await runScenarioCompare(caseId, left, right)) as import('./apiTypes').ApiScenarioComparison;
+          setLiveCaseBundle((b) =>
+            b?.scenarios
+              ? { ...b, scenarios: { ...b.scenarios, compare: result, compareKey: `${fromKey}|${toKey}` } }
+              : b,
+          );
+        } catch (e) {
+          toast(liveApiErrorMessage(e));
+        }
+      },
     }),
-    [liveCaseBundle?.draftRevision, openCaseHydrated, toast, ui.open?.id],
+    [liveCaseBundle?.draftRevision, liveCaseBundle?.scenarios, openCaseHydrated, refreshScenariosForCase, setUi, toast, ui.open?.id, ui.work],
   );
 
   const signOut = useCallback(async () => {

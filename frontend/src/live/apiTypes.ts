@@ -77,3 +77,43 @@ export type ApiDraftRevision = {
   draft_id: string;
   current_revision: string;
 };
+
+export type ApiScenarioHeader = {
+  scenario_id: string;
+  case_id: string;
+  draft_id: string;
+  scenario_name: string;
+  scenario_kind: 'Base' | 'Saved';
+  input_fingerprint: string;
+  created_by: string;
+  created_at: string;
+  deleted_at: string | null;
+  captured_draft_revision: string | null;
+  snapshot_contract_version: number | null;
+};
+
+export type ApiScenarioResource = ApiResource & {
+  scenario_resource_id?: string | null;
+  source_draft_resource_id?: string | null;
+};
+
+export type ApiScenarioView = ApiScenarioHeader & {
+  revision: string;
+  resources: ApiScenarioResource[];
+  additional_costs: Array<Record<string, unknown>>;
+  last_modified_at: string | null;
+  snapshot_contract: string;
+  financial_preview: ApiFinancialPreview | null;
+  financial_blockers: string[];
+  stored_result: Record<string, unknown>;
+  current_draft_revision: string;
+  stale: boolean;
+};
+
+export type ApiScenarioComparison = {
+  left: Record<string, unknown>;
+  right: Record<string, unknown>;
+  resources: Array<Record<string, unknown>>;
+  financial_differences: Record<string, { left: unknown; right: unknown; difference: unknown }> | null;
+  comparison_blockers: string[];
+};

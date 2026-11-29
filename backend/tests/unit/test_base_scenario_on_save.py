@@ -5,12 +5,14 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
+
+POLICY_ROLLOUT_PATCH = 'price_track.policies.base_scenario_policy.get_rollout_boundary'
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
 
-from price_track.policies.base_scenario_policy import BASE_CAPTURE_ELIGIBLE_SINCE
+from price_track.policies.base_scenario_policy import parse_rollout_utc
 from price_track.repositories.cases import CaseRepository
 from price_track.services.base_scenario_capture import try_capture_base_scenario, working_draft_input_complete
 from price_track.services.drafts import DraftSaveService
@@ -156,17 +158,47 @@ def draft_service(repo):
     return DraftSaveService(Session(repo), actor, repo, Scope(repo, actor))
 
 
+ROLLOUT = parse_rollout_utc('2026-06-01T12:00:00Z')
+
+
 def test_historical_case_not_eligible_for_capture():
     repo = FakeScenarioRepo()
-    repo._case_repo = FakeCaseRepo(BASE_CAPTURE_ELIGIBLE_SINCE - timedelta(days=1), repo.creator)
+    repo._case_repo = FakeCaseRepo(ROLLOUT - timedelta(days=1), repo.creator)
     state = repo.current_state(repo.draft)
     rev = current_revision(state)
-    assert (
-        try_capture_base_scenario(
-            repo, repo._case_repo.get(repo.case), repo.case, repo.draft, state, rev, repo.creator,
+    with patch(POLICY_ROLLOUT_PATCH, return_value=ROLLOUT):
+        assert (
+            try_capture_base_scenario(
+                repo,
+                repo._case_repo.get(repo.case),
+                repo.case,
+                repo.draft,
+                state,
+                rev,
+                repo.creator,
+            )
+            is False
         )
-        is False
-    )
+
+
+def test_capture_disabled_when_rollout_missing():
+    repo = FakeScenarioRepo()
+    state = repo.current_state(repo.draft)
+    rev = current_revision(state)
+    fake_case = FakeCaseRepo(ROLLOUT, repo.creator)
+    with patch(POLICY_ROLLOUT_PATCH, return_value=None):
+        assert (
+            try_capture_base_scenario(
+                repo,
+                fake_case.get(repo.case),
+                repo.case,
+                repo.draft,
+                state,
+                rev,
+                repo.creator,
+            )
+            is False
+        )
     assert repo.headers == []
 
 
@@ -174,8 +206,11 @@ def test_incomplete_draft_save_succeeds_without_base():
     repo = FakeScenarioRepo()
     repo.state['resources'] = []
     svc = draft_service(repo)
-    fake_case = FakeCaseRepo(BASE_CAPTURE_ELIGIBLE_SINCE, repo.creator)
-    with patch.object(CaseRepository, 'get', lambda self, cid: fake_case.get(cid)):
+    fake_case = FakeCaseRepo(ROLLOUT, repo.creator)
+    with (
+        patch.object(CaseRepository, 'get', lambda self, cid: fake_case.get(cid)),
+        patch(POLICY_ROLLOUT_PATCH, return_value=ROLLOUT),
+    ):
         rev = current_revision(repo.current_state(repo.draft))
         out = svc.save(repo.case, rev)
         assert out['base_scenario_captured'] is False
@@ -185,8 +220,11 @@ def test_incomplete_draft_save_succeeds_without_base():
 def test_first_complete_save_creates_one_base():
     repo = FakeScenarioRepo()
     svc = draft_service(repo)
-    fake_case = FakeCaseRepo(BASE_CAPTURE_ELIGIBLE_SINCE, repo.creator)
-    with patch.object(CaseRepository, 'get', lambda self, cid: fake_case.get(cid)):
+    fake_case = FakeCaseRepo(ROLLOUT, repo.creator)
+    with (
+        patch.object(CaseRepository, 'get', lambda self, cid: fake_case.get(cid)),
+        patch(POLICY_ROLLOUT_PATCH, return_value=ROLLOUT),
+    ):
         rev = current_revision(repo.current_state(repo.draft))
         out = svc.save(repo.case, rev)
         assert out['base_scenario_captured'] is True
@@ -199,8 +237,11 @@ def test_first_complete_save_creates_one_base():
 def test_repeated_save_does_not_duplicate_base():
     repo = FakeScenarioRepo()
     svc = draft_service(repo)
-    fake_case = FakeCaseRepo(BASE_CAPTURE_ELIGIBLE_SINCE, repo.creator)
-    with patch.object(CaseRepository, 'get', lambda self, cid: fake_case.get(cid)):
+    fake_case = FakeCaseRepo(ROLLOUT, repo.creator)
+    with (
+        patch.object(CaseRepository, 'get', lambda self, cid: fake_case.get(cid)),
+        patch(POLICY_ROLLOUT_PATCH, return_value=ROLLOUT),
+    ):
         rev = current_revision(repo.current_state(repo.draft))
         assert svc.save(repo.case, rev)['base_scenario_captured'] is True
         repo.state['draft']['hours_per_month'] = Decimal('168')

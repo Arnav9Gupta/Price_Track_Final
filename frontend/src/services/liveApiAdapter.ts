@@ -127,7 +127,8 @@ export function liveApiErrorMessage(error: unknown): string {
     if (error.status === 403) return 'Resource access denied';
     if (error.status === 404) return 'Resource or working draft not found';
     if (error.status === 409) return error.message || 'Draft conflict or non-editable state';
-    if (error.status === 422) return `Invalid resource input: ${error.message}`;
+    if (error.status === 422)
+      return `Validation failed: ${error.message}`;
     if (error.status >= 500) return 'Backend or database unavailable';
     return error.message;
   }

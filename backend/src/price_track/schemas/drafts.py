@@ -17,3 +17,5 @@ class SaveDraftResult(BaseModel):
 class DraftRevisionResult(BaseModel):
     draft_id: UUID
     current_revision: str
+    draft_status: str
+    resources_writable: bool

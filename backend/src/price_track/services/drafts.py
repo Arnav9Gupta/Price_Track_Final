@@ -1,8 +1,10 @@
 """Explicit Save Draft; save metadata is excluded from Step 6F's revision."""
+from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 from price_track.db.transactions import price_transaction
 from price_track.repositories.scenarios import ScenarioRepository
+from price_track.services.case_access import CaseAccessContext
 from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
 
@@ -17,9 +19,23 @@ class DraftSaveService:
     def revision(self,case_id):
         try:
             with price_transaction(self.session):
-                draft_id=self.scope.scope(case_id)
-                return {'draft_id':str(draft_id),
-                        'current_revision':current_revision(self.repo.current_state(draft_id))}
+                draft_row=self.scope.repo.draft(case_id)
+                if not draft_row:
+                    raise HTTPException(404,'Working Draft not found')
+                ctx=CaseAccessContext(
+                    case_id=UUID(str(case_id)),
+                    created_by=UUID(str(draft_row['created_by'])),
+                    draft_id=UUID(str(draft_row['draft_id'])),
+                    draft_status=draft_row['draft_status'],
+                )
+                self.scope.case_access.authorize(ctx,write=False)
+                draft_id=draft_row['draft_id']
+                return {
+                    'draft_id':str(draft_id),
+                    'current_revision':current_revision(self.repo.current_state(draft_id)),
+                    'draft_status':draft_row['draft_status'],
+                    'resources_writable':self.scope.case_access.can_write_resources(ctx),
+                }
         except SQLAlchemyError:
             raise HTTPException(503,'Working Draft revision is unavailable') from None
 

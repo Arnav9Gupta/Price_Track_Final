@@ -7,6 +7,8 @@ export type AppDataMode = 'preview' | 'live';
 
 export type LiveCaseBundle = {
   draftRevision: string | null;
+  draftStatus: string | null;
+  resourcesWritable: boolean | null;
   financial: Record<string, unknown> | null;
   approvalReadiness: Record<string, unknown> | null;
   approvalHistory: unknown[] | null;

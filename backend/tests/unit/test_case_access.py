@@ -101,6 +101,23 @@ def test_tech_coe_assignment_grants_read_and_write_when_editable():
     service.authorize(ctx(case=case, creator=creator), write=True)
 
 
+def test_can_write_resources_mirrors_authorize_rules():
+    case = uuid4()
+    assignee = uuid4()
+    creator = uuid4()
+    rows = {
+        (str(case).lower(), str(assignee).lower()): [{'assignment_role': TECH_COE_ASSIGNMENT_ROLE}],
+    }
+    service = svc(assignee, assignments=rows)
+    locked = ctx(case=case, creator=creator, draft_status='Locked')
+    assert service.can_write_resources(locked) is False
+    editable = ctx(case=case, creator=creator, draft_status='Editable')
+    assert service.can_write_resources(editable) is True
+    unassigned = svc(uuid4())
+    assert unassigned.can_write_resources(editable) is False
+    assert svc(creator).can_write_resources(editable) is True
+
+
 def test_tech_coe_assignment_read_only_when_draft_locked():
     case = uuid4()
     assignee = uuid4()

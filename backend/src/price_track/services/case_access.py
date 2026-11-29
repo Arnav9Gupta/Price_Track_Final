@@ -60,23 +60,31 @@ class CaseAccessService:
             TECH_COE_ASSIGNMENT_ROLE,
         )
 
+    def can_write_resources(self, ctx: CaseAccessContext) -> bool:
+        """Verified write capability for Working Draft resource mutations (no side effects)."""
+        if ctx.draft_status != 'Editable':
+            return False
+        if self._creator(ctx.created_by):
+            return True
+        if self._tech_coe_assigned(ctx):
+            return True
+        return self.access_control.user_has_permission(self.principal.user_id, PRICING_CASE_WRITE)
+
     def authorize(self, ctx: CaseAccessContext, *, write: bool) -> None:
         """Raise HTTPException when access is not authorized."""
-        if write and ctx.draft_status != 'Editable':
-            raise HTTPException(409, 'Working Draft is not editable')
+        if write and not self.can_write_resources(ctx):
+            if ctx.draft_status != 'Editable':
+                raise HTTPException(409, 'Working Draft is not editable')
+            raise HTTPException(
+                403,
+                'Case write requires the case creator or an explicit Tech COE case assignment',
+            )
 
         if self._creator(ctx.created_by):
             return
 
         if write:
-            if self._tech_coe_assigned(ctx):
-                return
-            if self.access_control.user_has_permission(self.principal.user_id, PRICING_CASE_WRITE):
-                return
-            raise HTTPException(
-                403,
-                'Case write requires the case creator or an explicit Tech COE case assignment',
-            )
+            return
 
         if self._tech_coe_assigned(ctx):
             return

@@ -71,7 +71,7 @@ export function CaseOverlay() {
 
   if (!ui.open || !open || !ui.work) return null;
   const { case: c, version: v } = open;
-  const editable = canEditCase(c, user, ui.open.v, mode);
+  const editable = canEditCase(c, user, ui.open.v, mode, liveCaseBundle);
   const hist = v.n !== latest(c).n;
   const t = isRenewal(c)
     ? totalsWithRenewalCola(c, v, ui.work, db)

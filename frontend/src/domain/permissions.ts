@@ -1,5 +1,6 @@
 import { AWAIT } from './constants';
 import type { AppDatabase, DemoUser, PricingCase, Version } from './types';
+import type { LiveCaseBundle } from '../context/AppDataContext';
 
 export function latest(c: PricingCase): Version {
   return c.vs[c.vs.length - 1];
@@ -32,11 +33,18 @@ export function canEditMasterCost(uid: string) {
 export function canEditLiveWorkingDraft(c: PricingCase, openVersion: number | null): boolean {
   const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? latest(c) : latest(c);
   const working = latest(c);
-  return (
-    v.n === working.n &&
-    (working.state === 'Working Draft' || working.state === 'Draft') &&
-    ['Requested', 'In Progress', 'Rework Required', 'Revision Requested'].includes(c.status)
-  );
+  return v.n === working.n && (working.state === 'Working Draft' || working.state === 'Draft');
+}
+
+export function canEditLiveResources(
+  c: PricingCase,
+  openVersion: number | null,
+  bundle: LiveCaseBundle | null | undefined,
+): boolean {
+  if (!canEditLiveWorkingDraft(c, openVersion)) return false;
+  if (bundle?.resourcesWritable !== true) return false;
+  if (bundle.draftStatus && bundle.draftStatus !== 'Editable') return false;
+  return true;
 }
 
 export function canEditCase(
@@ -44,9 +52,10 @@ export function canEditCase(
   user: DemoUser,
   openVersion: number | null,
   mode: 'preview' | 'live' = 'preview',
+  liveBundle?: LiveCaseBundle | null,
 ): boolean {
   if (mode === 'live') {
-    return user.cls === 'est' && canEditLiveWorkingDraft(c, openVersion);
+    return user.cls !== 'hr' && canEditLiveResources(c, openVersion, liveBundle);
   }
   const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? latest(c) : latest(c);
   return (
@@ -66,6 +75,9 @@ export function demoRateEditable(
   const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? latest(c) : latest(c);
   const working = latest(c);
   const draftish = mode === 'live' ? working.state === 'Working Draft' || working.state === 'Draft' : working.state === 'Draft';
+  if (mode === 'live') {
+    return v.n === working.n && draftish;
+  }
   return (
     v.n === working.n &&
     draftish &&

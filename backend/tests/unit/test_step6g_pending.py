@@ -43,6 +43,8 @@ class Repo:
         if self.fail:raise RuntimeError('injected persistence failure')
         self.state['draft'].update(saved_at='timestamp',saved_by=str(actor),saved_revision=revision)
         return {'saved_at':'timestamp','saved_by':actor,'saved_revision':revision}
+    def base_scenario(self,case_id):
+        return None
 
 
 class Scope:

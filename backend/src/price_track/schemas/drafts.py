@@ -12,6 +12,7 @@ class SaveDraftResult(BaseModel):
     saved_revision: str
     saved_at: datetime
     saved_by: UUID
+    base_scenario_captured: bool | None = None
 
 
 class DraftRevisionResult(BaseModel):

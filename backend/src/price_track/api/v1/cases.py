@@ -7,7 +7,10 @@ from price_track.db.dependencies import price_session
 from price_track.repositories.opportunities import OpportunityReader
 from price_track.repositories.cases import CaseRepository
 from price_track.schemas.cases import Opportunity, CreateCase, PricingCase
-from price_track.security.dependencies import authenticated_principal, require_role, Principal
+from price_track.security.case_permissions import PRICING_CASE_CREATE
+from price_track.security.dependencies import authenticated_principal, require_permission, Principal
+
+require_pricing_case_create = require_permission(PRICING_CASE_CREATE)
 from price_track.services.cases import CaseService
 from price_track.services.drafts import DraftSaveService
 from price_track.schemas.drafts import SaveDraftRequest, SaveDraftResult, DraftRevisionResult
@@ -35,7 +38,7 @@ def opportunity(opportunity_id: str,reader=Depends(source)):
     return reader.get(opportunity_id)
 
 @router.post('/pricing-cases',response_model=PricingCase,status_code=201)
-def create_case(payload: CreateCase,request: Request,principal: Principal=Depends(require_role('pricing:create')),session=Depends(price_session),reader=Depends(source)):
+def create_case(payload: CreateCase,request: Request,principal: Principal=Depends(require_pricing_case_create),session=Depends(price_session),reader=Depends(source)):
     result=CaseService(session,reader).create(payload,principal)
     logging.getLogger('price_track.cases').info('case_created request_id=%s',getattr(request.state,'request_id',''))
     return result

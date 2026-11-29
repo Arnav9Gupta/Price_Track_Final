@@ -86,6 +86,14 @@ export function ResourceTable({
             </tr>
           </thead>
           <tbody>
+            {!rows.length ? (
+              <tr>
+                <td colSpan={COLS[side].length + 2} className="mut" style={{ padding: 14 }}>
+                  No resource rows loaded for {side}. In Live Mode, open the case and confirm{' '}
+                  <code>/draft/resources?delivery_side={side}</code> returns data.
+                </td>
+              </tr>
+            ) : null}
             {rows.map((r, i) => (
               <tr key={r.id} id={`r-${side}-${i}`}>
                 <td className="f1 mut">{i + 1}</td>

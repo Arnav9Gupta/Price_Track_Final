@@ -1,15 +1,18 @@
 import type { PricingCase } from '../domain/types';
 import type { LiveCaseBundle } from '../context/AppDataContext';
+import { normalizeApiOpportunity, normalizeApiPricingCase } from './apiNormalize';
 import {
   fetchAdditionalCosts,
   fetchAgreementStatus,
   fetchApprovalHistory,
   fetchApprovalReadiness,
   fetchFinancialSummary,
+  fetchOpportunity,
   fetchPricingCase,
   fetchDraftRevision,
   fetchResources,
   fetchVersions,
+  LiveApiError,
 } from '../services/liveApiAdapter';
 import type {
   ApiAdditionalCost,
@@ -17,27 +20,62 @@ import type {
   ApiOpportunity,
   ApiPricingCase,
   ApiPricingVersion,
-  ApiResource,
 } from './apiTypes';
 import { enrichCaseFromWorkspace, mapDashboardCase, parseResourceList } from './liveMappers';
+
+async function safeOptional<T>(label: string, run: () => Promise<T>): Promise<T | null> {
+  try {
+    return await run();
+  } catch {
+    return null;
+  }
+}
 
 export async function hydratePricingCase(
   caseId: string,
   oppIndex: Map<string, ApiOpportunity>,
 ): Promise<{ pricingCase: PricingCase; bundle: LiveCaseBundle }> {
-  const header = (await fetchPricingCase(caseId)) as ApiPricingCase;
-  const opp = oppIndex.get(header.opportunity_id) ?? null;
+  const headerRaw = await fetchPricingCase(caseId);
+  const header = normalizeApiPricingCase(headerRaw);
+  if (!header) {
+    throw new Error('Case header from FastAPI is missing case_id or opportunity_id');
+  }
+  let opp = oppIndex.get(header.opportunity_id) ?? null;
+  if (!opp) {
+    opp =
+      normalizeApiOpportunity(
+        await safeOptional('opportunity', () => fetchOpportunity(header.opportunity_id)),
+      ) ?? null;
+  }
   const base = mapDashboardCase(header, opp);
 
-  const [onRaw, offRaw, costsRaw, financial, versionsRaw, draftRevision, readiness, history] = await Promise.all([
-    fetchResources(caseId, 'Onshore'),
-    fetchResources(caseId, 'Offshore'),
-    fetchAdditionalCosts(caseId),
-    fetchFinancialSummary(caseId).catch(() => null),
-    fetchVersions(caseId),
-    fetchDraftRevision(caseId).catch(() => null),
-    fetchApprovalReadiness(caseId).catch(() => null),
-    fetchApprovalHistory(caseId).catch(() => null),
+  let onRaw: unknown;
+  let offRaw: unknown;
+  try {
+    [onRaw, offRaw] = await Promise.all([fetchResources(caseId, 'Onshore'), fetchResources(caseId, 'Offshore')]);
+  } catch (e) {
+    if (e instanceof LiveApiError && (e.status === 401 || e.status === 403)) {
+      throw new Error(
+        `${e.status === 401 ? 'Session expired' : 'Case access denied'} — cannot load draft resources. Sign in again or confirm Tech COE assignment.`,
+      );
+    }
+    throw e;
+  }
+
+  const [
+    costsRaw,
+    financial,
+    versionsRaw,
+    draftRevision,
+    readiness,
+    history,
+  ] = await Promise.all([
+    safeOptional('additional costs', () => fetchAdditionalCosts(caseId)),
+    safeOptional('financial summary', () => fetchFinancialSummary(caseId)),
+    safeOptional('versions', () => fetchVersions(caseId)),
+    safeOptional('draft revision', () => fetchDraftRevision(caseId)),
+    safeOptional('approval readiness', () => fetchApprovalReadiness(caseId)),
+    safeOptional('approval history', () => fetchApprovalHistory(caseId)),
   ]);
 
   const on = parseResourceList(onRaw);
@@ -58,10 +96,9 @@ export async function hydratePricingCase(
   let agreementStatus: Record<string, unknown> | null = null;
   const topVersion = versions[0];
   if (topVersion?.version_id) {
-    agreementStatus = (await fetchAgreementStatus(caseId, topVersion.version_id).catch(() => null)) as Record<
-      string,
-      unknown
-    > | null;
+    agreementStatus = (await safeOptional('agreement status', () =>
+      fetchAgreementStatus(caseId, topVersion.version_id),
+    )) as Record<string, unknown> | null;
   }
 
   const draft = draftRevision as {
@@ -81,7 +118,7 @@ export async function hydratePricingCase(
       financial: fin as Record<string, unknown> | null,
       approvalReadiness: (readiness ?? null) as Record<string, unknown> | null,
       approvalHistory: historyRows,
-      agreementStatus,
+      agreementStatus: agreementStatus as Record<string, unknown> | null,
       versions,
     },
   };

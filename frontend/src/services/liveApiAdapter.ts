@@ -90,7 +90,11 @@ export async function loadOpportunities(): Promise<unknown[]> {
 }
 
 export async function fetchPricingCase(caseId: string) {
-  return api(`/pricing-cases/${caseId}`);
+  return api(`/pricing-cases/${encodeURIComponent(caseId)}`);
+}
+
+export async function fetchOpportunity(opportunityId: string) {
+  return api(`/opportunities/${encodeURIComponent(opportunityId)}`);
 }
 
 export async function fetchDraftRevision(caseId: string) {

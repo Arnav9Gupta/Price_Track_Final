@@ -123,22 +123,23 @@ function workingDraftVersion(
 }
 
 export function mapOpportunityIndex(opps: ApiOpportunity[]): Map<string, ApiOpportunity> {
-  return new Map(opps.map((o) => [o.opportunity_id, o]));
+  return new Map(opps.map((o) => [String(o.opportunity_id).trim(), o]));
 }
 
 export function mapDashboardCase(row: ApiPricingCase, opp?: ApiOpportunity | null): PricingCase {
   const created = row.created_at ?? '';
+  const proposal = row.proposal_number ?? opp?.proposal_number ?? null;
   return {
     id: row.case_id,
-    opp: opp?.name?.trim() || row.opportunity_id,
+    opp: opp?.name?.trim() || `Opportunity ${row.opportunity_id}`,
     oppId: row.opportunity_id,
-    prop: row.proposal_number ?? UNAVAIL,
+    prop: proposal ?? UNAVAIL,
     acc: UNAVAIL,
     bu: UNAVAIL,
     cap: UNAVAIL,
     model: UNAVAIL,
-    cur: UNAVAIL,
-    stage: opp?.stage ?? UNAVAIL,
+    cur: 'USD',
+    stage: opp?.stage?.trim() || UNAVAIL,
     est: UNAVAIL,
     cp: UNAVAIL,
     bur: UNAVAIL,

@@ -69,7 +69,21 @@ export function CaseOverlay() {
     if (ui.caseScrollAnchor) el.scrollTop = ui.caseScrollAnchor;
   }, [open, ui.work, ui.open?.id, ui.open?.v, ui.open?.an, ui.caseScrollAnchor, setUi, ui.open]);
 
-  if (!ui.open || !open || !ui.work) return null;
+  if (!ui.open || !open) return null;
+  if (!ui.work) {
+    if (mode === 'live' && liveCaseLoading) {
+      return (
+        <div id="ov" className="on" role="dialog" aria-modal="true" aria-busy="true" aria-label="Loading pricing case">
+          <div className="win">
+            <div className="note i" style={{ margin: 24 }}>
+              Loading case and resources from FastAPI…
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return null;
+  }
   const { case: c, version: v } = open;
   const editable = canEditCase(c, user, ui.open.v, mode, liveCaseBundle);
   const hist = v.n !== latest(c).n;
@@ -266,11 +280,17 @@ export function CaseOverlay() {
     </div>
   );
 
+  const resourceCount = (ui.work?.on.length ?? 0) + (ui.work?.off.length ?? 0);
   const liveIntegrationNote =
     mode === 'live' ? (
       <div className="note i" role="status" style={{ margin: '8px 12px' }}>
-        Live FastAPI · SQL Server-backed draft. Approval and agreement writes remain server-blocked until contracts are
-        verified.
+        Live FastAPI · SQL Server-backed draft. Working draft: <b>{resourceCount}</b> resource row(s) in the UI.
+        {resourceCount === 0 && !liveCaseLoading ? (
+          <>
+            {' '}
+            If you expected rows, check Network for <code>/draft/resources</code> (403 = assignment; 500 = API/schema).
+          </>
+        ) : null}
         {liveCaseLoading ? ' · Refreshing case…' : ''}
         {liveCaseBundle?.financial && (liveCaseBundle.financial as { blockers?: string[] }).blockers?.length ? (
           <>

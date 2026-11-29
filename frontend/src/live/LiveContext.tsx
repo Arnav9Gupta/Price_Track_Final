@@ -20,6 +20,7 @@ import {
 import { removePersistedResource, syncResourceWork } from './liveResourceSync';
 import type { WorkCopy } from '../domain/types';
 import type { ApiOpportunity, ApiPricingCase } from './apiTypes';
+import { normalizeOpportunityList, normalizePricingCaseList } from './apiNormalize';
 import { emptyLiveDatabase, mapDashboardCase, mapOpportunityIndex } from './liveMappers';
 import { hydratePricingCase } from './hydrateCase';
 type ToastFn = AppDataContextValue['toast'];
@@ -68,15 +69,27 @@ export function LiveProvider({
   }, []);
 
   const reloadDashboard = useCallback(async () => {
-    const [caseRows, oppRows] = await Promise.all([
-      loadPricingCases() as Promise<ApiPricingCase[]>,
-      loadOpportunities() as Promise<ApiOpportunity[]>,
-    ]);
+    const rawCases = await loadPricingCases();
+    const caseRows = normalizePricingCaseList(rawCases);
+    if (!caseRows.length) {
+      if (!Array.isArray(rawCases) || rawCases.length === 0) {
+        throw new Error(
+          'No pricing cases in API response — confirm PriceTrack_Dev has rows and GET /pricing-cases?limit=100 after sign-in.',
+        );
+      }
+      throw new Error('Pricing cases response could not be parsed — expected case_id and opportunity_id on each row.');
+    }
+    let oppRows: ApiOpportunity[] = [];
+    try {
+      oppRows = normalizeOpportunityList(await loadOpportunities());
+    } catch (e) {
+      toast(`Opportunity names unavailable (cases still load): ${liveApiErrorMessage(e)}`);
+    }
     const opps = mapOpportunityIndex(oppRows);
     oppIndexRef.current = opps;
     const cases = caseRows.map((row) => mapDashboardCase(row, opps.get(row.opportunity_id)));
     setDbState(emptyLiveDatabase(cases));
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     (async () => {
@@ -151,6 +164,16 @@ export function LiveProvider({
 
   const openCaseHydrated = useCallback(
     async (id: string, anchor?: string) => {
+      const stub = findCase(db, id);
+      if (stub) {
+        const stubV = viewVersion(stub, { id, v: stub.vs[stub.vs.length - 1]?.n ?? 1 });
+        setUi((prev) => ({
+          ...prev,
+          open: { id, v: stubV.n, an: anchor },
+          work: openCaseWork(stub, stubV),
+          dirty: false,
+        }));
+      }
       setLiveCaseLoading(true);
       try {
         const { pricingCase, bundle } = await hydratePricingCase(id, oppIndexRef.current);
@@ -176,7 +199,7 @@ export function LiveProvider({
         setLiveCaseLoading(false);
       }
     },
-    [setUi, snapshotNav, toast],
+    [db, setUi, snapshotNav, toast],
   );
 
   const openCase = useCallback(

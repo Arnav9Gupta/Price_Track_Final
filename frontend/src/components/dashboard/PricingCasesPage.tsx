@@ -11,7 +11,7 @@ import { KpiIcon, kpiSubLabel, VIEW_CARD_ICON, VIEW_TABLE_ICON } from './homepag
 const PAGE_SIZE = 6;
 
 export function PricingCasesPage() {
-  const { db, ui, setUi, user, openCase, deckBack } = usePreview();
+  const { db, ui, setUi, user, openCase, deckBack, mode } = usePreview();
   const K = kpiDefs(user);
   const all = db.cases;
   const L = sortCases(filteredCases(all, ui.f, user), ui.sortBy ?? 'updated');
@@ -24,6 +24,13 @@ export function PricingCasesPage() {
 
   return (
     <>
+      {mode === 'live' && all.length > 0 && (
+        <div className="note i" style={{ marginBottom: 10 }}>
+          Loaded <b>{all.length}</b> pricing case(s) from SQL Server. Names and status come from the API; Account, BU, and
+          assignments show <span className="mut">—</span> until those fields are added to the backend.{' '}
+          <b>Open a case</b> to load Onshore/Offshore resources.
+        </div>
+      )}
       {ui.navStack.length > 0 && (
         <button type="button" className="btn deck-back" title="Return to previous screen" onClick={() => deckBack()}>
           ← Back
@@ -108,12 +115,24 @@ export function PricingCasesPage() {
         <section className="ctr">
           {!L.length ? (
             <div className="note">
-              {all.length ? 'No cases match the current filters.' : 'No tasks assigned to you. (A legitimate empty queue — not a system failure.)'}
+              {all.length
+                ? 'No cases match the current filters.'
+                : mode === 'live'
+                  ? 'No pricing cases returned from FastAPI. Confirm sign-in, /pricing-cases?limit=100, and PriceTrack_Dev data on the API host.'
+                  : 'No tasks assigned to you. (A legitimate empty queue — not a system failure.)'}
             </div>
           ) : ui.view === 'cards' ? (
             <div className="grid">
               {slice.map((c) => (
-                <CaseCard key={c.id} c={c} user={user} db={db} onOpen={() => openCase(c.id)} onClientCard={() => setUi({ clientCardId: c.id })} />
+                <CaseCard
+                  key={c.id}
+                  c={c}
+                  user={user}
+                  db={db}
+                  mode={mode}
+                  onOpen={() => openCase(c.id)}
+                  onClientCard={() => setUi({ clientCardId: c.id })}
+                />
               ))}
             </div>
           ) : (
@@ -185,12 +204,14 @@ function CaseCard({
   c,
   user,
   db,
+  mode,
   onOpen,
   onClientCard,
 }: {
   c: import('../../domain/types').PricingCase;
   user: import('../../domain/types').DemoUser;
   db: import('../../domain/types').AppDatabase;
+  mode: import('../../context/AppDataContext').AppDataMode;
   onOpen: () => void;
   onClientCard: () => void;
 }) {
@@ -236,46 +257,73 @@ function CaseCard({
           ) : null}
           <span className={`bd ${stCls(c.status)}`}>{esc(c.status)}</span>
         </div>
-        <div className="compact-account-line">
-          <b title={c.acc}>{esc(c.acc)}</b>
-          <strong>{money(c.src)}</strong>
-        </div>
-        <div className="compact-facts">
-          <div>
-            <span className="lb">Model</span>
-            <span>{esc(c.model)}</span>
+        {mode === 'live' ? (
+          <div className="compact-facts">
+            <div>
+              <span className="lb">Stage</span>
+              <span>{esc(c.stage)}</span>
+            </div>
+            <div>
+              <span className="lb">Case status</span>
+              <span>{esc(c.status)}</span>
+            </div>
+            <div>
+              <span className="lb">Opportunity ID</span>
+              <span>{esc(c.oppId)}</span>
+            </div>
+            <div>
+              <span className="lb">Draft resources</span>
+              <span>
+                {v.on.length + v.off.length
+                  ? `${v.on.length} onshore · ${v.off.length} offshore (cached)`
+                  : 'Open case to load from SQL Server'}
+              </span>
+            </div>
           </div>
-          <div>
-            <span className="lb">BU / Capability</span>
-            <span>
-              {esc(c.bu)} · {esc(c.cap)}
-            </span>
-          </div>
-          <div>
-            <span className="lb">Client Partner</span>
-            <span>
-              <i className="compact-avatar">{initials(c.cp)}</i>
-              {esc(c.cp)}
-            </span>
-          </div>
-          <div>
-            <span className="lb">Tech COE estimator</span>
-            <span>
-              <i className="compact-avatar">{initials(c.est)}</i>
-              {esc(c.est)}
-            </span>
-          </div>
-        </div>
-        <div className="compact-commercial">
-          <div>
-            <span className="lb">Calculated revenue</span>
-            <b>{calcRevTxt(c, user, db)}</b>
-          </div>
-          <div>
-            <span className="lb">Approved quote</span>
-            <b>{quoteTxt(c, user)}</b>
-          </div>
-        </div>
+        ) : (
+          <>
+            <div className="compact-account-line">
+              <b title={c.acc}>{esc(c.acc)}</b>
+              <strong>{money(c.src)}</strong>
+            </div>
+            <div className="compact-facts">
+              <div>
+                <span className="lb">Model</span>
+                <span>{esc(c.model)}</span>
+              </div>
+              <div>
+                <span className="lb">BU / Capability</span>
+                <span>
+                  {esc(c.bu)} · {esc(c.cap)}
+                </span>
+              </div>
+              <div>
+                <span className="lb">Client Partner</span>
+                <span>
+                  <i className="compact-avatar">{initials(c.cp)}</i>
+                  {esc(c.cp)}
+                </span>
+              </div>
+              <div>
+                <span className="lb">Tech COE estimator</span>
+                <span>
+                  <i className="compact-avatar">{initials(c.est)}</i>
+                  {esc(c.est)}
+                </span>
+              </div>
+            </div>
+            <div className="compact-commercial">
+              <div>
+                <span className="lb">Calculated revenue</span>
+                <b>{calcRevTxt(c, user, db)}</b>
+              </div>
+              <div>
+                <span className="lb">Approved quote</span>
+                <b>{quoteTxt(c, user)}</b>
+              </div>
+            </div>
+          </>
+        )}
       </div>
       <div className="compact-card-footer">
         <span className="mut" title="Latest case update">

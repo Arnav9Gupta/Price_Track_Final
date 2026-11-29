@@ -1,0 +1,44 @@
+/**
+ * Offline Additional Costs payload checks — run: npx tsx src/live/liveAdditionalCostPayload.selfcheck.ts
+ */
+import assert from 'node:assert/strict';
+import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
+import type { OdcRow } from '../domain/types';
+import { LiveApiError, liveApiErrorMessage } from '../services/liveApiAdapter';
+
+const row = (patch: Partial<OdcRow>): OdcRow => ({
+  item: 'Leadership Oversight',
+  quantity: '',
+  unitCost: '',
+  months: '',
+  notes: '',
+  costTypeId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  ...patch,
+});
+
+assert.equal(validateAndBuildAdditionalCosts([row({})]).costs.length, 0);
+assert.equal(
+  validateAndBuildAdditionalCosts([row({ quantity: '2', unitCost: '100', months: '3' })]).error,
+  null,
+);
+const built = validateAndBuildAdditionalCosts([row({ quantity: '2', unitCost: '100', months: '3' })]);
+assert.equal(built.costs[0]?.quantity, '2');
+assert.equal(built.costs[0]?.unit_cost, '100');
+assert.equal(built.costs[0]?.months, '3');
+
+assert.match(
+  validateAndBuildAdditionalCosts([row({ quantity: '1', unitCost: '', months: '2' })]).error ?? '',
+  /incomplete/i,
+);
+
+assert.equal(
+  validateAndBuildAdditionalCosts([
+    row({ quantity: '1', unitCost: '1', months: '1', costTypeId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }),
+    row({ quantity: '2', unitCost: '2', months: '2', costTypeId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }),
+  ]).error,
+  'Duplicate Additional Cost type in save payload.',
+);
+
+assert.equal(liveApiErrorMessage(new LiveApiError(409, 'Working Draft changed')), 'Working Draft changed');
+
+console.log('liveAdditionalCostPayload.selfcheck: ok');

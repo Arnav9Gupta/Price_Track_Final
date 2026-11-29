@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { AppDatabase, UiState, WorkCopy } from '../domain/types';
+import type { AppDatabase, OdcRow, UiState, WorkCopy } from '../domain/types';
 import type { DemoUser } from '../domain/types';
 import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
 
@@ -19,6 +19,7 @@ export type LiveCaseBundle = {
 export type LiveCaseActions = {
   saveDraft: () => Promise<void>;
   saveResourceChanges: (work: WorkCopy) => Promise<void>;
+  saveAdditionalCosts: (staged: OdcRow[]) => Promise<void>;
   deleteResourceRow: (resourceId: string) => Promise<void>;
   reloadOpenCase: () => Promise<void>;
   submitForApproval: () => Promise<void>;

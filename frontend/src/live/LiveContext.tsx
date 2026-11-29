@@ -5,7 +5,7 @@ import {
   type LiveCaseActions,
   type LiveCaseBundle,
 } from '../context/AppDataContext';
-import type { AppDatabase, NavEntry, UiState } from '../domain/types';
+import type { AppDatabase, NavEntry, OdcRow, UiState } from '../domain/types';
 import { defaultUiState } from '../state/defaultUi';
 import { latest } from '../domain/permissions';
 import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
@@ -16,8 +16,10 @@ import {
   loadPricingCases,
   logout,
   postApprovalSubmit,
+  putAdditionalCosts,
   saveDraftRevision,
 } from '../services/liveApiAdapter';
+import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
 import { removePersistedResource, syncResourceWork } from './liveResourceSync';
 import type { WorkCopy } from '../domain/types';
 import type { ApiOpportunity, ApiPricingCase } from './apiTypes';
@@ -51,6 +53,7 @@ export function LiveProvider({
   const [liveCaseLoading, setLiveCaseLoading] = useState(false);
   const oppIndexRef = useRef(new Map<string, ApiOpportunity>());
   const dialogResolver = useRef<((v: string) => void) | null>(null);
+  const additionalSaveInFlight = useRef(false);
 
   const [sessionUserId, setSessionUserId] = useState('');
 
@@ -275,6 +278,31 @@ export function LiveProvider({
           toast('Resource changes saved');
         } catch (e) {
           toast(liveApiErrorMessage(e));
+        }
+      },
+      saveAdditionalCosts: async (staged: OdcRow[]) => {
+        const caseId = ui.open?.id;
+        const rev = liveCaseBundle?.draftRevision;
+        if (!caseId) return;
+        if (!rev) {
+          toast('Working draft revision unavailable — reload the case and try again');
+          return;
+        }
+        if (additionalSaveInFlight.current) return;
+        const { costs, error } = validateAndBuildAdditionalCosts(staged);
+        if (error) {
+          toast(error);
+          return;
+        }
+        additionalSaveInFlight.current = true;
+        try {
+          await putAdditionalCosts(caseId, { expected_revision: rev, costs });
+          await openCaseHydrated(caseId);
+          toast('Additional Costs saved');
+        } catch (e) {
+          toast(liveApiErrorMessage(e));
+        } finally {
+          additionalSaveInFlight.current = false;
         }
       },
       deleteResourceRow: async (resourceId: string) => {

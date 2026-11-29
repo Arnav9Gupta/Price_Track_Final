@@ -55,6 +55,7 @@ export function CaseOverlay() {
   const { ui, setUi, user, db, setDb, toast, closeCase, deckBack, ask, mode, liveActions, liveCaseBundle, liveCaseLoading } =
     usePreview();
   const csRef = useRef<HTMLDivElement>(null);
+  const [additionalSaving, setAdditionalSaving] = useState(false);
   const open = useOpenCase();
 
   useEffect(() => {
@@ -534,7 +535,15 @@ export function CaseOverlay() {
                       (draft[index] as Record<string, string>)[key] = value;
                       setUi({ additionalDraft: draft });
                     }}
+                    mode={mode}
+                    saving={additionalSaving}
                     onSave={() => {
+                      if (mode === 'live' && liveActions) {
+                        if (additionalSaving) return;
+                        setAdditionalSaving(true);
+                        void liveActions.saveAdditionalCosts(staged).finally(() => setAdditionalSaving(false));
+                        return;
+                      }
                       const err = saveAdditionalCosts(db, { ...ui, additionalDraft: staged }, setUi, persist);
                       if (err) toast(err);
                       else toast('Additional Costs Saved (Preview Only)');

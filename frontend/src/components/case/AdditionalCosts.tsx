@@ -1,6 +1,7 @@
 import { money } from '../../domain/format';
 import { additionalNote, odcNumber, odcResult, rHasInput } from '../../domain/odc';
 import { costOk } from '../../domain/permissions';
+import type { AppDataMode } from '../../context/AppDataContext';
 import type { AppDatabase, DemoUser, OdcRow } from '../../domain/types';
 
 export function AdditionalCosts({
@@ -14,6 +15,8 @@ export function AdditionalCosts({
   onToggle,
   onField,
   onSave,
+  mode = 'preview',
+  saving = false,
 }: {
   rows: OdcRow[];
   staged: OdcRow[];
@@ -25,9 +28,11 @@ export function AdditionalCosts({
   onToggle: () => void;
   onField: (index: number, key: keyof OdcRow, value: string) => void;
   onSave: () => void;
+  mode?: AppDataMode;
+  saving?: boolean;
 }) {
   const result = odcResult(staged);
-  const visible = costOk(user, db);
+  const visible = costOk(user, db, mode);
   const restricted = <span className="rs">Restricted</span>;
 
   const field = (i: number, key: 'quantity' | 'unitCost' | 'months', label: string) =>
@@ -110,12 +115,14 @@ export function AdditionalCosts({
           </div>
           {editable && (
             <div className="additional-actions">
-              <button type="button" className="btn p sm" disabled={!pending} onClick={onSave}>
+              <button type="button" className="btn p sm" disabled={!pending || saving} onClick={onSave}>
                 Save
               </button>
               {pending && <span className="bd wa" role="status">Unsaved Changes</span>}
               <span className="mut" style={{ fontSize: 11 }}>
-                Explicit Save commits Additional Costs (Preview Only).
+                {mode === 'live'
+                  ? 'Explicit Save commits Additional Costs to the Working Draft via FastAPI.'
+                  : 'Explicit Save commits Additional Costs (Preview Only).'}
               </span>
             </div>
           )}

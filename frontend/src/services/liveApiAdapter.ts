@@ -156,6 +156,22 @@ export async function fetchAdditionalCosts(caseId: string) {
   return api(`/pricing-cases/${caseId}/draft/additional-costs`);
 }
 
+export type AdditionalCostsSaveResponse = {
+  draft_id: string;
+  current_revision: string;
+  saved_cost_types: string[];
+};
+
+export async function putAdditionalCosts(
+  caseId: string,
+  body: import('../live/liveAdditionalCostPayload').AdditionalCostsPutBody,
+): Promise<AdditionalCostsSaveResponse> {
+  return api(`/pricing-cases/${caseId}/draft/additional-costs`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  }) as Promise<AdditionalCostsSaveResponse>;
+}
+
 export async function fetchFinancialSummary(caseId: string) {
   return api(`/pricing-cases/${caseId}/draft/financial-summary`);
 }

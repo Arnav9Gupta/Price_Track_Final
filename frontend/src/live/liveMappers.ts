@@ -69,6 +69,7 @@ function mapAdditionalCosts(rows: ApiAdditionalCost[]): OdcRow[] {
       ...d,
       item: row.cost_item_name ?? d.item,
       category: row.cost_code,
+      costTypeId: row.cost_type_id,
       quantity: row.quantity ?? '',
       unitCost: row.unit_cost ?? '',
       months: row.months ?? '',

@@ -37,6 +37,8 @@ export type OdcRow = {
   months: string | number;
   notes: string;
   category?: string;
+  /** PT5B catalog cost_type_id from GET /draft/additional-costs (Live Mode save). */
+  costTypeId?: string;
 };
 
 export type Version = {

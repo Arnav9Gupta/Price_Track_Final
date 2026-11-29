@@ -58,4 +58,27 @@ assert.equal(v.off.length, 1);
 assert.equal(v.on[0].role, 'Fictional Data Science');
 assert.equal(v.state, 'Working Draft');
 
+const withCosts = enrichCaseFromWorkspace(base, {
+  on: [onshore],
+  off: [offshore],
+  costs: [
+    {
+      cost_type_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      cost_code: 'PT5B_1',
+      cost_item_name: 'Leadership Oversight',
+      fixed_notes: 'Leadership hours/month',
+      quantity: '2',
+      unit_cost: '500',
+      months: '6',
+      committed_total_cost: '6000',
+      saved_by: null,
+      saved_at: null,
+    },
+  ],
+  versions: [{ version_id: 'v1', version_number: 1, version_status: 'Approved', approved_at: null, source_draft_id: null, captured_draft_revision: null }],
+  financial: null,
+});
+assert.equal(latest(withCosts).odc[0]?.costTypeId, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee');
+assert.equal(latest(withCosts).odc[0]?.quantity, '2');
+
 console.log('liveMappers.selfcheck: ok');

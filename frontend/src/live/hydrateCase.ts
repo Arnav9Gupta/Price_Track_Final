@@ -19,11 +19,7 @@ import type {
   ApiPricingVersion,
   ApiResource,
 } from './apiTypes';
-import { enrichCaseFromWorkspace, mapDashboardCase } from './liveMappers';
-
-async function asList<T>(value: unknown): Promise<T[]> {
-  return Array.isArray(value) ? (value as T[]) : [];
-}
+import { enrichCaseFromWorkspace, mapDashboardCase, parseResourceList } from './liveMappers';
 
 export async function hydratePricingCase(
   caseId: string,
@@ -33,16 +29,21 @@ export async function hydratePricingCase(
   const opp = oppIndex.get(header.opportunity_id) ?? null;
   const base = mapDashboardCase(header, opp);
 
-  const [on, off, costs, financial, versions, draftRevision, readiness, history] = await Promise.all([
-    asList<ApiResource>(await fetchResources(caseId, 'Onshore')),
-    asList<ApiResource>(await fetchResources(caseId, 'Offshore')),
-    asList<ApiAdditionalCost>(await fetchAdditionalCosts(caseId)),
+  const [onRaw, offRaw, costsRaw, financial, versionsRaw, draftRevision, readiness, history] = await Promise.all([
+    fetchResources(caseId, 'Onshore'),
+    fetchResources(caseId, 'Offshore'),
+    fetchAdditionalCosts(caseId),
     fetchFinancialSummary(caseId).catch(() => null),
-    asList<ApiPricingVersion>(await fetchVersions(caseId)),
+    fetchVersions(caseId),
     fetchDraftRevision(caseId).catch(() => null),
     fetchApprovalReadiness(caseId).catch(() => null),
     fetchApprovalHistory(caseId).catch(() => null),
   ]);
+
+  const on = parseResourceList(onRaw);
+  const off = parseResourceList(offRaw);
+  const costs = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];
+  const versions = Array.isArray(versionsRaw) ? (versionsRaw as ApiPricingVersion[]) : [];
 
   const fin = (financial ?? null) as ApiFinancialPreview | null;
   const pricingCase = enrichCaseFromWorkspace(base, {

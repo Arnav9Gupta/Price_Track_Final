@@ -24,9 +24,9 @@ export type ApiResource = {
   role_ref: string;
   experience_snapshot: string | null;
   location_type: string | null;
-  people: string;
-  months: string;
-  billability_pct: string;
+  people: string | number;
+  months: string | number;
+  billability_pct: string | number;
   unused_capacity_covered: boolean;
   effective_cost_rate: string | null;
   effective_price_rate: string | null;

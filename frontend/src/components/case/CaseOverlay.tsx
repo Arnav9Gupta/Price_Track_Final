@@ -4,6 +4,7 @@ import { clone, esc, fT, money, pc } from '../../domain/format';
 import {
   activeStep,
   canEditCase,
+  liveEditBlockReason,
   canViewClientCard,
   costOk,
   demoRateEditable,
@@ -545,7 +546,9 @@ export function CaseOverlay() {
             <section className="sec" id="sec-fin">
               <div className="cardh">
                 <b>Financial Summary</b>
-                <span className="bd wa">Demonstration calculation — not Finance-approved</span>
+                <span className="bd wa">
+                  {mode === 'live' ? 'FastAPI provisional financial-summary' : 'Demonstration calculation — not Finance-approved'}
+                </span>
               </div>
               <div className="in2" id="fs">
                 {user.cls === 'hr' ? (
@@ -557,6 +560,8 @@ export function CaseOverlay() {
                     work={ui.work}
                     user={user}
                     db={db}
+                    mode={mode}
+                    apiFinancial={liveCaseBundle?.financial ?? null}
                     editable={editable}
                     onBench={(bench) => setUi({ work: { ...ui.work!, bench }, dirty: true })}
                     onOpenSimulation={openSimulation}
@@ -641,6 +646,8 @@ export function CaseOverlay() {
             ui={ui}
             mode={mode}
             editable={editable}
+            liveCaseBundle={liveCaseBundle}
+            openVersion={ui.open.v}
             blockers={blockers}
             onSaveResources={() => {
               if (mode === 'live' && liveActions && ui.work) void liveActions.saveResourceChanges(ui.work);
@@ -1115,6 +1122,8 @@ function ActionBar({
   ui,
   mode,
   editable,
+  liveCaseBundle,
+  openVersion,
   blockers,
   onSaveResources,
   onSave,
@@ -1130,6 +1139,8 @@ function ActionBar({
   ui: import('../../domain/types').UiState;
   mode: import('../../context/AppDataContext').AppDataMode;
   editable: boolean;
+  liveCaseBundle?: import('../../context/AppDataContext').LiveCaseBundle | null;
+  openVersion: number;
   blockers: ReturnType<typeof runCaseChecks>;
   onSaveResources: () => void;
   onSave: () => void;
@@ -1245,9 +1256,17 @@ function ActionBar({
       </>
     );
   }
+  const readOnlyMsg =
+    mode === 'live'
+      ? user.cls === 'hr'
+        ? 'HR SPOC: respond in Review & History. No commercial actions.'
+        : liveEditBlockReason(c, openVersion, liveCaseBundle)
+      : user.cls === 'hr'
+        ? 'HR SPOC: respond in Review & History. No commercial actions.'
+        : 'Read-only for your identity.';
   return (
     <>
-      <span className="mut">{user.cls === 'hr' ? 'HR SPOC: respond in Review & History. No commercial actions.' : 'Read-only for your identity.'}</span>
+      <span className="mut">{readOnlyMsg}</span>
       <span className="sp" style={{ flex: 1 }} />
       <button type="button" className="btn" onClick={onClose}>
         Close

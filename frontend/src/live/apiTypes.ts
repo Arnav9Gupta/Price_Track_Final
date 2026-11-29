@@ -70,6 +70,7 @@ export type ApiFinancialPreview = {
   provisional_total_cost: string | null;
   provisional_total_revenue: string | null;
   provisional_overall_cm_pct: string | null;
+  provisional_bench_cost?: string | null;
 };
 
 export type ApiDraftRevision = {

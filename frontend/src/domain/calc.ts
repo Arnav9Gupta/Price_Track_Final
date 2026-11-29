@@ -42,6 +42,27 @@ export type CalcRowResult = {
   coveragePending?: boolean;
 };
 
+function sqlBackedResourceRow(r: ResourceRow): boolean {
+  const role = (r.role || r.roleLabel || '').trim();
+  return !!role && !r.cat;
+}
+
+function ratesFromSnapshot(r: ResourceRow, side: 'Onshore' | 'Offshore') {
+  const snap = r.rateSnapshot;
+  if (!snap) return null;
+  const cost = Number.isFinite(snap.cost) ? snap.cost : null;
+  const price = Number.isFinite(snap.price) ? snap.price : null;
+  if (cost == null || price == null) return null;
+  const on = side === 'Onshore';
+  return {
+    cost,
+    price,
+    v: on
+      ? { c1: cost, ctc: Math.round(cost * 2080), rph: price }
+      : { c1: price, ctc: Math.round(cost * 2080), rph: cost },
+  };
+}
+
 export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDatabase): CalcRowResult {
   if (r.demoRateOverride && r.demoRateInputs && ['cost', 'price'].some((k) => r.demoRateInputs![k as 'cost' | 'price'] == null)) {
     return { err: 'rate', m: r.rateSnapshot ?? null };
@@ -49,8 +70,12 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
 
   let m = r.scenarioPinnedRate && r.rateSnapshot ? r.rateSnapshot : null;
   if (!m) {
-    const base = lookup(side, r.cat, r.role, r.exp, db);
-    m = base;
+    if (sqlBackedResourceRow(r)) {
+      m = ratesFromSnapshot(r, side);
+    } else {
+      const base = lookup(side, r.cat, r.role, r.exp, db);
+      m = base;
+    }
   } else {
     m = { cost: m.cost, price: m.price, v: m.v ?? {} };
   }
@@ -59,7 +84,13 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
     [r.ppl, r.mo, r.bill].some((x) => x === '' || x == null || isNaN(+x) || +x < 0) ||
     +r.bill > 100 ||
     !Number.isInteger(+r.ppl);
-  if (!r.cat || !r.role || !r.exp) return { err: 'select', m };
+
+  const role = (r.role || r.roleLabel || '').trim();
+  if (!sqlBackedResourceRow(r)) {
+    if (!r.cat || !r.role || !r.exp) return { err: 'select', m };
+  } else if (!role) {
+    return { err: 'select', m };
+  }
   if (!m) return { err: 'rate', m };
   if (bad) return { err: 'input', m };
 

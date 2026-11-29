@@ -75,10 +75,18 @@ export async function logout(): Promise<void> {
   liveState.authenticated = false;
 }
 
-export async function fetchSession(): Promise<void> {
-  const session = (await api('/auth/session')) as { csrf_token: string };
+export type LiveSessionInfo = {
+  csrf_token: string;
+  email?: string;
+  user_id?: string;
+  expires_at?: number;
+};
+
+export async function fetchSession(): Promise<LiveSessionInfo> {
+  const session = (await api('/auth/session')) as LiveSessionInfo;
   liveState.csrf = session.csrf_token;
   liveState.authenticated = true;
+  return session;
 }
 
 export async function loadPricingCases(): Promise<unknown[]> {

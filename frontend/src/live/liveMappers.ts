@@ -51,8 +51,7 @@ function mapResourceRow(row: ApiResource): ResourceRow {
           : row.original_price_rate != null
             ? Number(row.original_price_rate)
             : null;
-      if (cost == null || price == null) return undefined;
-      if (!Number.isFinite(cost) || !Number.isFinite(price)) return undefined;
+      if (cost == null || price == null || !Number.isFinite(cost) || !Number.isFinite(price)) return undefined;
       return { cost, price };
     })(),
   };

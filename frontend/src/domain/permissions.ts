@@ -47,6 +47,24 @@ export function canEditLiveResources(
   return true;
 }
 
+export function liveEditBlockReason(
+  c: PricingCase,
+  openVersion: number | null,
+  bundle: LiveCaseBundle | null | undefined,
+): string {
+  if (!canEditLiveWorkingDraft(c, openVersion)) return 'Viewing a historical version or non-working draft';
+  if (bundle?.draftStatus && bundle.draftStatus !== 'Editable') {
+    return `Working Draft is ${bundle.draftStatus} (server)`;
+  }
+  if (bundle?.resourcesWritable === false) {
+    return 'Server denied resource writes — assign Tech COE or use a user with pricing:case:write';
+  }
+  if (bundle?.resourcesWritable == null) {
+    return 'Resource write capability not loaded — check GET /draft/revision (draft_status, resources_writable)';
+  }
+  return 'Read-only for your identity';
+}
+
 export function canEditCase(
   c: PricingCase,
   user: DemoUser,
@@ -85,7 +103,8 @@ export function demoRateEditable(
   );
 }
 
-export function costOk(user: DemoUser, db: AppDatabase): boolean {
+export function costOk(user: DemoUser, db: AppDatabase, mode: 'preview' | 'live' = 'preview'): boolean {
+  if (mode === 'live') return user.cls !== 'hr';
   return user.cls !== 'hr' && !!db.costPerm[user.id];
 }
 

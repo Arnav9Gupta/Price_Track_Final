@@ -6,6 +6,8 @@ import { totalsWithRenewalCola } from '../../domain/renewalCola';
 import { fT, money, pc } from '../../domain/format';
 import { costOk, revOk } from '../../domain/permissions';
 import { workSig } from '../../domain/scenario';
+import type { AppDataMode } from '../../context/AppDataContext';
+import { formatLiveCm, formatLiveMoney, parseLiveFinancial } from '../../live/liveFinancial';
 import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../../domain/types';
 
 const SIMULATION_ICON = (
@@ -31,6 +33,8 @@ export function FinancialSummary({
   user,
   db,
   editable,
+  mode = 'preview',
+  apiFinancial,
   onBench,
   onOpenSimulation,
 }: {
@@ -40,13 +44,16 @@ export function FinancialSummary({
   user: DemoUser;
   db: AppDatabase;
   editable: boolean;
+  mode?: AppDataMode;
+  apiFinancial?: Record<string, unknown> | null;
   onBench: (v: string) => void;
   onOpenSimulation: () => void;
 }) {
+  const liveFin = mode === 'live' ? parseLiveFinancial(apiFinancial ?? null) : null;
   const t = isRenewal(c)
     ? totalsWithRenewalCola(c, v, work, db)
     : totals(work.on, work.off, work.bench, work.odc, work.legacyODC, work.legacyAdditionalCost, db);
-  const cost = costOk(user, db);
+  const cost = costOk(user, db, mode);
   const why = t.rows ? 'Complete all rows and resolve missing rates' : 'Add resource rows';
   const stale = v.savedSig != null && workSig(work) !== versionSig({ on: work.on, off: work.off, bench: work.bench, odc: work.odc });
   const restricted = <span className="rs">Restricted</span>;
@@ -55,11 +62,24 @@ export function FinancialSummary({
   const coveragePending = [...work.on, ...work.off].some(
     (r) => r.bill !== '' && r.bill != null && Number(r.bill) < 100 && !['Yes', 'No'].includes(r.covered || ''),
   );
-  const savedText = v.savedRes
-    ? v.savedRes.rev == null
-      ? 'Saved with incomplete inputs (unavailable)'
-      : `Revenue ${money(v.savedRes.rev)}${cost && v.savedRes.cm != null ? ` · CM ${pc(v.savedRes.cm)}` : ''} · saved ${fT(v.savedRes.ts)}`
-    : 'Not saved yet';
+  const savedText =
+    mode === 'live' && liveFin
+      ? liveFin.blockers.length
+        ? `Backend blocked: ${liveFin.blockers.slice(0, 2).join(' · ')}`
+        : `SQL provisional revenue ${formatLiveMoney(liveFin.provisionalRevenue)}${
+            liveFin.provisionalCm != null ? ` · CM ${formatLiveCm(liveFin.provisionalCm)}` : ''
+          }`
+      : v.savedRes
+        ? v.savedRes.rev == null
+          ? 'Saved with incomplete inputs (unavailable)'
+          : `Revenue ${money(v.savedRes.rev)}${cost && v.savedRes.cm != null ? ` · CM ${pc(v.savedRes.cm)}` : ''} · saved ${fT(v.savedRes.ts)}`
+        : 'Not saved yet';
+  const heroRevenue =
+    mode === 'live' && liveFin ? formatLiveMoney(liveFin.provisionalRevenue ?? liveFin.totalRevenue) : t.rev == null ? 'Not calculated' : money(t.rev);
+  const heroCost =
+    mode === 'live' && liveFin ? formatLiveMoney(liveFin.provisionalCost ?? liveFin.totalCost) : cost ? (t.cost == null ? 'Not calculated' : money(t.cost)) : 'Restricted';
+  const heroCm =
+    mode === 'live' && liveFin ? formatLiveCm(liveFin.provisionalCm ?? liveFin.cm) : cost ? pc(t.cm) : 'Restricted';
 
   const row = (a: [string, ReactNode], b: [string, ReactNode], c2: [string, ReactNode]) => (
     <tr key={a[0] + b[0] + c2[0]}>
@@ -90,6 +110,16 @@ export function FinancialSummary({
 
   return (
     <>
+      {mode === 'live' && liveFin?.blockers.length ? (
+        <div className="note e" role="status" style={{ marginBottom: 6 }}>
+          Financial Summary (FastAPI): {liveFin.blockers.join(' · ')}
+        </div>
+      ) : null}
+      {mode === 'live' && liveFin?.warnings.length ? (
+        <div className="note i" role="status" style={{ marginBottom: 6 }}>
+          {liveFin.warnings.join(' · ')}
+        </div>
+      ) : null}
       {coveragePending && (
         <div className="note i unused-pending" role="status">
           Resource cost is provisional until Unused Capacity Covered in the Project is selected for every applicable row.{' '}
@@ -108,19 +138,19 @@ export function FinancialSummary({
       )}
       <div className="finhero">
         <div>
-          <small>TOTAL REVENUE · ESTIMATE</small>
-          <b>{t.rev == null ? 'Not calculated' : money(t.rev)}</b>
-          <small>Based on resource requirements</small>
+          <small>TOTAL REVENUE · {mode === 'live' ? 'FASTAPI PROVISIONAL' : 'ESTIMATE'}</small>
+          <b>{heroRevenue}</b>
+          <small>{mode === 'live' ? 'From GET /draft/financial-summary' : 'Based on resource requirements'}</small>
         </div>
         <div>
           <small>TOTAL COST · INCLUDING BENCH</small>
-          <b>{cost ? (t.cost == null ? 'Not calculated' : money(t.cost)) : 'Restricted'}</b>
+          <b>{heroCost}</b>
           <small>Onshore and offshore combined</small>
         </div>
         <div>
           <small>CONTRIBUTION MARGIN</small>
-          <b>{cost ? pc(t.cm) : 'Restricted'}</b>
-          <small>{t.cm == null ? 'Complete resource inputs' : 'Approval policy pending confirmation'}</small>
+          <b>{heroCm}</b>
+          <small>{mode === 'live' ? 'Backend provisional CM' : t.cm == null ? 'Complete resource inputs' : 'Approval policy pending confirmation'}</small>
         </div>
       </div>
       <table className="fin">

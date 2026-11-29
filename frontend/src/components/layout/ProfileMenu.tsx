@@ -73,7 +73,16 @@ export function ProfileMenu() {
           <div style={{ padding: '4px 6px' }}>
             <b>{user.name}</b>
             <br />
-            <span className="mut">FastAPI session — no demo identity switching.</span>
+            <small className="mut">
+              User ID: {user.id}
+              <br />
+              {user.role}
+            </small>
+            <br />
+            <span className="mut">
+              Live Mode uses your real FastAPI session only. Preview demo identity switching is not available. Use
+              separate configured test accounts for other personas.
+            </span>
           </div>
           <div style={{ padding: '4px 6px' }}>
             <button type="button" className="btn" onClick={() => void signOut?.()}>

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { odcDefaults } from '../domain/odc';
 import type { LiveCaseBundle } from '../context/AppDataContext';
 import type { PricingCase } from '../domain/types';
-import { canEditCase, canEditLiveResources, canEditLiveWorkingDraft } from './permissions';
+import { canEditCase, canEditLiveResources, canEditLiveWorkingDraft, liveEditBlockReason } from './permissions';
 
 const bundle = (writable: boolean | null, status: string | null = 'Editable'): LiveCaseBundle => ({
   draftRevision: 'a'.repeat(64),
@@ -66,5 +66,7 @@ assert.equal(canEditLiveResources(c, 3, bundle(true, 'Locked')), false, 'Non-edi
 assert.equal(canEditCase(c, user, 3, 'live', bundle(true)), true);
 assert.equal(canEditCase(c, user, 3, 'live', bundle(false)), false);
 assert.equal(canEditCase(c, user, 3, 'preview'), false, 'Preview still needs estimator match');
+assert.match(liveEditBlockReason(c, 3, bundle(false)), /denied resource writes/);
+assert.match(liveEditBlockReason(c, 3, bundle(null)), /not loaded/);
 
 console.log('permissions.live.selfcheck: ok');

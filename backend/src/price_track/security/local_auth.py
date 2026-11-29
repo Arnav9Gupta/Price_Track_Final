@@ -109,7 +109,13 @@ def login(payload: LoginRequest, request: Request, response: Response):
 @router.get('/session')
 def session_info(request: Request):
     claims = session_claims(request)
-    return {'signed_in': True, 'csrf_token': claims['csrf'], 'expires_at': claims['exp']}
+    return {
+        'signed_in': True,
+        'csrf_token': claims['csrf'],
+        'expires_at': claims['exp'],
+        'user_id': claims['sub'],
+        'email': claims['email'],
+    }
 
 
 @router.post('/logout')

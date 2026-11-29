@@ -70,8 +70,8 @@ export function Header() {
         </button>
         <div className="user-meta">
           <b>{user.name}</b>
-          <span title="Demo identity ID">
-            {user.id} · {user.role}
+          <span title={mode === 'live' ? 'Authenticated SQL user' : 'Demo identity ID'}>
+            {mode === 'live' ? `${user.id} · ${user.role}` : `${user.id} · ${user.role}`}
           </span>
         </div>
         <button

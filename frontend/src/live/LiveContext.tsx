@@ -10,6 +10,7 @@ import { defaultUiState } from '../state/defaultUi';
 import { latest } from '../domain/permissions';
 import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
 import {
+  fetchSession,
   liveApiErrorMessage,
   loadOpportunities,
   loadPricingCases,
@@ -51,15 +52,30 @@ export function LiveProvider({
   const oppIndexRef = useRef(new Map<string, ApiOpportunity>());
   const dialogResolver = useRef<((v: string) => void) | null>(null);
 
+  const [sessionUserId, setSessionUserId] = useState('');
+
+  useEffect(() => {
+    void fetchSession()
+      .then((s) => {
+        if (s.user_id) setSessionUserId(s.user_id);
+      })
+      .catch(() => undefined);
+  }, []);
+
   const user = useMemo(
     () => ({
-      id: 'live-session',
+      id: sessionUserId || 'authenticated',
       name: sessionEmail,
-      role: 'Live session',
+      role:
+        liveCaseBundle?.resourcesWritable === true
+          ? 'Tech COE workspace write (server-verified)'
+          : liveCaseBundle?.resourcesWritable === false
+            ? 'Signed in · read-only on this draft'
+            : 'Signed in · FastAPI session (RBAC enforced on save)',
       cls: 'est' as const,
-      cost: false,
+      cost: true,
     }),
-    [sessionEmail],
+    [liveCaseBundle?.resourcesWritable, sessionEmail, sessionUserId],
   );
 
   const persist = useCallback(() => undefined, []);

@@ -17,8 +17,9 @@ export function LiveApp() {
   let cancelled = false;
     (async () => {
       try {
-        await fetchSession();
+        const session = await fetchSession();
         if (!cancelled) {
+          if (session.email) setSessionEmail(session.email);
           setAuthReady(true);
         }
       } catch {

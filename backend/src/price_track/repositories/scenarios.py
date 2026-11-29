@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from sqlalchemy import text
 from price_track.repositories.resources import COLUMNS as DRAFT_RESOURCE_COLUMNS
+from price_track.uuid_canonical import coerce_uuid, uuid_key
 
 HEADER=('scenario_id','case_id','draft_id','scenario_name','scenario_kind','input_fingerprint',
         'created_by','created_at','deleted_at','captured_draft_revision','snapshot_contract_version')
@@ -61,7 +62,10 @@ class ScenarioRepository:
         catalog=[dict(r) for r in self.execute('SELECT cost_type_id,cost_code,cost_item_name,fixed_notes,display_order,active FROM pt.additional_cost_type WITH (HOLDLOCK) ORDER BY cost_type_id',{}).mappings()]
         return dict(draft=draft,resources=resources,costs=costs,catalog=catalog)
     def allowed_costs(self):
-        return set(str(x) for x in self.execute("SELECT cost_type_id FROM pt.additional_cost_type WHERE active=1 AND cost_code IN ('PT5B_1','PT5B_2','PT5B_3','PT5B_4')",{}).scalars())
+        return {coerce_uuid(x) for x in self.execute(
+            "SELECT cost_type_id FROM pt.additional_cost_type WHERE active=1 AND cost_code IN ('PT5B_1','PT5B_2','PT5B_3','PT5B_4')",
+            {},
+        ).scalars()}
     def insert(self,row,assumptions,resources,costs):
         cols=[x for x in HEADER if x!='deleted_at']
         self.execute('INSERT INTO pt.pricing_scenario ('+','.join(cols)+') VALUES ('+','.join(':'+x for x in cols)+')',row)
@@ -102,16 +106,18 @@ class ScenarioRepository:
             else:
                 self.execute('INSERT INTO pt.draft_resource ('+','.join(DRAFT_RESOURCE_COLUMNS)+') VALUES ('+','.join(':'+c for c in DRAFT_RESOURCE_COLUMNS)+')',row)
     def apply_costs(self,draft_id,existing,costs,eligible,actor):
-        by_type={str(row['cost_type_id']):row for row in existing}
-        chosen={str(row['cost_type_id']):row for row in costs}
+        by_type={uuid_key(row['cost_type_id']):row for row in existing}
+        chosen={uuid_key(row['cost_type_id']):row for row in costs}
         now=datetime.now(timezone.utc).replace(tzinfo=None)
-        for key in eligible:
+        normalized_eligible={coerce_uuid(x) for x in eligible}
+        for uid in normalized_eligible:
+            key=uuid_key(uid)
             previous=by_type.get(key);selected=chosen.get(key)
             if selected is None:
                 if previous is not None:
                     self.execute('UPDATE pt.draft_additional_cost SET committed_quantity=NULL,committed_unit_cost=NULL,committed_months=NULL,committed_total_cost=NULL,saved_by=NULL,saved_at=NULL,updated_at=:now WHERE draft_id=:d AND draft_cost_id=:id',{'d':str(draft_id),'id':str(previous['draft_cost_id']),'now':now})
                 continue
-            params=dict(d=str(draft_id),cost_type_id=key,quantity=selected['quantity'],unit_cost=selected['unit_cost'],months=selected['months'],total=selected['total'],actor=str(actor),now=now)
+            params=dict(d=str(draft_id),cost_type_id=uuid_key(selected.get('cost_type_id',uid)),quantity=selected['quantity'],unit_cost=selected['unit_cost'],months=selected['months'],total=selected['total'],actor=str(actor),now=now)
             if previous is None:
                 params['id']=str(uuid4())
                 self.execute('INSERT INTO pt.draft_additional_cost (draft_cost_id,draft_id,cost_type_id,committed_quantity,committed_unit_cost,committed_months,committed_total_cost,saved_by,saved_at,updated_at) VALUES (:id,:d,:cost_type_id,:quantity,:unit_cost,:months,:total,:actor,:now,:now)',params)

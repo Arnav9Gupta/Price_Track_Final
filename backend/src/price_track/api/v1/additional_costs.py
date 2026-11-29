@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from price_track.schemas.scenarios import ScenarioCost
 from price_track.repositories.scenarios import ScenarioRepository
 from price_track.services.scenarios import current_revision, cost_total
+from price_track.uuid_canonical import coerce_uuid
 from price_track.db.dependencies import price_session
 from price_track.security.dependencies import authenticated_principal
 from price_track.services.resources import ResourceService
@@ -44,11 +45,14 @@ def save_additional_costs(case_id:UUID,payload:CostSave,principal=Depends(authen
         if current_revision(state)!=payload.expected_revision:
             raise HTTPException(409,'Working Draft changed before Additional Costs save')
         eligible=repo.allowed_costs()
-        keys=[str(cost.cost_type_id) for cost in payload.costs]
+        try:
+            keys=[coerce_uuid(cost.cost_type_id) for cost in payload.costs]
+        except ValueError:
+            raise HTTPException(422,'Duplicate or unavailable Additional Cost type') from None
         if len(set(keys))!=len(keys) or not set(keys)<=eligible:
             raise HTTPException(422,'Duplicate or unavailable Additional Cost type')
         rows=[dict(cost.model_dump(),total=cost_total(cost.model_dump())) for cost in payload.costs]
         repo.apply_costs(draft_id,state['costs'],rows,eligible,principal.user_id)
         after=repo.current_state(draft_id)
         return {'draft_id':str(draft_id),'current_revision':current_revision(after),
-                'saved_cost_types':keys}
+                'saved_cost_types':[str(key) for key in keys]}

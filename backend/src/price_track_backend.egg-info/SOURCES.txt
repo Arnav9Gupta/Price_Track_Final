@@ -4,6 +4,7 @@ src/price_track/config.py
 src/price_track/errors.py
 src/price_track/main.py
 src/price_track/observability.py
+src/price_track/uuid_canonical.py
 src/price_track/api/__init__.py
 src/price_track/api/v1/__init__.py
 src/price_track/api/v1/additional_costs.py
@@ -28,9 +29,11 @@ src/price_track/db/transactions.py
 src/price_track/integrations/__init__.py
 src/price_track/notifications/__init__.py
 src/price_track/repositories/__init__.py
+src/price_track/repositories/access_control.py
 src/price_track/repositories/additional_costs.py
 src/price_track/repositories/agreements.py
 src/price_track/repositories/approvals.py
+src/price_track/repositories/case_assignments.py
 src/price_track/repositories/cases.py
 src/price_track/repositories/governance.py
 src/price_track/repositories/opportunities.py
@@ -45,6 +48,7 @@ src/price_track/schemas/financial.py
 src/price_track/schemas/resources.py
 src/price_track/schemas/scenarios.py
 src/price_track/security/__init__.py
+src/price_track/security/case_permissions.py
 src/price_track/security/dependencies.py
 src/price_track/security/local_auth.py
 src/price_track/services/__init__.py
@@ -53,6 +57,7 @@ src/price_track/services/agreements.py
 src/price_track/services/approval_commands.py
 src/price_track/services/approval_workflow.py
 src/price_track/services/approvals.py
+src/price_track/services/case_access.py
 src/price_track/services/cases.py
 src/price_track/services/drafts.py
 src/price_track/services/financial.py

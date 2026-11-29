@@ -15,6 +15,7 @@ from price_track.services.financial import preview_inputs
 from price_track.calculations.approved_core import BENCH_RATE
 from price_track.calculations.saved_additional_costs import aggregate_saved_costs, APPROVED_COST_CODES
 from price_track.schemas.scenarios import ScenarioCost, ScenarioLine
+from price_track.uuid_canonical import coerce_uuid
 
 SNAPSHOT_CONTRACT_VERSION=1
 IMMUTABLE=('source_draft_resource_id','original_cost_rate','original_price_rate','rate_source_ref')
@@ -378,11 +379,14 @@ class ScenarioService:
                     for item in payload.additional_costs
                 ]
     
-                keys = [
-                    item["cost_type_id"]
-                    for item in costs
-                ]
-    
+                try:
+                    keys = [coerce_uuid(item["cost_type_id"]) for item in costs]
+                except ValueError:
+                    raise HTTPException(
+                        422,
+                        "Duplicate or unsupported Additional Cost type",
+                    ) from None
+
                 if (
                     len(set(keys)) != len(keys)
                     or not set(keys) <= self.repo.allowed_costs()
@@ -472,7 +476,11 @@ class ScenarioService:
                     used.add(identifier)
                     row={key:line.get(key) for key in DRAFT_RESOURCE_COLUMNS if key not in ('draft_resource_id','draft_id')}
                     row.update(draft_resource_id=identifier,draft_id=str(draft));rows.append(row)
-                eligible=self.repo.allowed_costs();keys={str(x['cost_type_id']) for x in c}
+                eligible=self.repo.allowed_costs()
+                try:
+                    keys={coerce_uuid(x['cost_type_id']) for x in c}
+                except ValueError:
+                    raise HTTPException(409,'Scenario contains an unavailable Additional Cost type') from None
                 if not keys<=eligible:raise HTTPException(409,'Scenario contains an unavailable Additional Cost type')
                 costs=[dict(cost,total=cost_total(cost)) for cost in c]
                 self.repo.apply_resources(draft,state['resources'],rows)

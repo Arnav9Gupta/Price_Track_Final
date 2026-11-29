@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from price_track.schemas.scenarios import ScenarioCreate, ScenarioSave, ScenarioLine
 from price_track.services.scenarios import ScenarioService, current_revision, revision
 from price_track.calculations.saved_additional_costs import APPROVED_COST_CODES
+from price_track.uuid_canonical import coerce_uuid, uuid_key
 
 class Store:
     def __init__(self):
@@ -64,7 +65,8 @@ class Repo:
     def result(self,id):return deepcopy(self.s.assumptions.get(str(id)))
     def modified(self,case,id):
         return datetime(2026,1,1) if any(str(row[1])==str(id) and row[3]!='ScenarioApplied' for row in self.s.events) else None
-    def allowed_costs(self):return {r['cost_type_id'] for r in self.s.state['catalog'] if r['active'] and r['cost_code'] in APPROVED_COST_CODES}
+    def allowed_costs(self):
+        return {coerce_uuid(r['cost_type_id']) for r in self.s.state['catalog'] if r['active'] and r['cost_code'] in APPROVED_COST_CODES}
     def insert(self,row,a,r,c):
         self.s.headers[row['scenario_id']]=dict(row,deleted_at=None)
         self.s.lines[row['scenario_id']]=deepcopy(r);self.s.costs[row['scenario_id']]=deepcopy(c)
@@ -79,15 +81,16 @@ class Repo:
     def soft_delete(self,case,id):self.s.headers[str(id)]['deleted_at']=datetime.now()
     def apply_resources(self,draft,existing,rows):self.s.state['resources']=deepcopy(rows)
     def apply_costs(self,draft,existing,costs,eligible,actor):
-        chosen={r['cost_type_id']:r for r in costs}
+        eligible_ids={coerce_uuid(x) for x in eligible}
+        chosen={uuid_key(r['cost_type_id']):r for r in costs}
         for old in self.s.state['costs']:
-            if old['cost_type_id'] not in eligible:continue
-            selected=chosen.pop(old['cost_type_id'],None)
+            if coerce_uuid(old['cost_type_id']) not in eligible_ids:continue
+            selected=chosen.pop(uuid_key(old['cost_type_id']),None)
             for key in ('quantity','unit_cost','months'):old['committed_'+key]=selected[key] if selected else None
             old['committed_total_cost']=selected['total'] if selected else None
             old['saved_by']=str(actor) if selected else None;old['saved_at']=datetime(2026,1,2) if selected else None
-        for key,row in chosen.items():
-            self.s.state['costs'].append(dict(draft_cost_id=str(uuid4()),draft_id=str(draft),cost_type_id=key,
+        for _key,row in chosen.items():
+            self.s.state['costs'].append(dict(draft_cost_id=str(uuid4()),draft_id=str(draft),cost_type_id=row['cost_type_id'],
                 staged_quantity=None,staged_unit_cost=None,staged_months=None,
                 committed_quantity=row['quantity'],committed_unit_cost=row['unit_cost'],committed_months=row['months'],
                 committed_total_cost=row['total'],saved_by=str(actor),saved_at=datetime(2026,1,2),updated_at=None))

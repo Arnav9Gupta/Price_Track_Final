@@ -11,11 +11,21 @@ export default defineConfig(({ mode }) => ({
     port: 5173,
     proxy:
       mode === 'live'
-        ? {
-            '/auth': { target: 'http://127.0.0.1:8000', changeOrigin: true },
-            '/pricing-cases': { target: 'http://127.0.0.1:8000', changeOrigin: true },
-            '/opportunities': { target: 'http://127.0.0.1:8000', changeOrigin: true },
-          }
+        ? (() => {
+            // Live UI calls relative URLs (same browser origin). Forward to FastAPI on loopback
+            // without changeOrigin so Host stays localhost:5173 and matches the browser Origin header
+            // for FastAPI _same_origin() — do not rewrite Origin or trust X-Forwarded-* for auth.
+            const liveBackend = {
+              target: 'http://127.0.0.1:8000',
+              changeOrigin: false,
+            } as const;
+            return {
+              '/auth': liveBackend,
+              '/pricing-cases': liveBackend,
+              '/opportunities': liveBackend,
+              '/health': liveBackend,
+            };
+          })()
         : undefined,
   },
 }));

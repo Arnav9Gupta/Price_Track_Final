@@ -1,6 +1,10 @@
 /**
  * FastAPI live-mode adapter (preserved from legacy frontend/app.js).
  * Not used in Preview Mode. Live UI imports this module only when __LIVE_MODE__ is true.
+ *
+ * All paths are relative to the Vite dev server (`npm run dev:live`) so auth cookies,
+ * SameSite=strict, and CSRF stay same-origin; Vite proxies to loopback FastAPI without
+ * rewriting Origin (see vite.config.ts).
  */
 
 export type LiveState = {

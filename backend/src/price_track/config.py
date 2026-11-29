@@ -4,8 +4,10 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from price_track.policies.base_scenario_policy import parse_rollout_utc
 
 
 class Settings(BaseSettings):
@@ -65,6 +67,20 @@ class Settings(BaseSettings):
     dev_auth_email: str | None = None
     dev_auth_password_hash: SecretStr | None = None
     dev_session_signing_key: SecretStr | None = None
+
+    # ISO-8601 UTC instant (Z or explicit offset). Unset disables automatic Base Scenario capture.
+    base_capture_eligible_since_utc: str | None = Field(default=None, max_length=64)
+
+    @field_validator('base_capture_eligible_since_utc', mode='before')
+    @classmethod
+    def validate_base_capture_rollout(cls, value):
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        parse_rollout_utc(text)
+        return text
 
     @model_validator(mode="after")
     def validate_development_boundary(self):

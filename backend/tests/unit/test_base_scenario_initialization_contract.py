@@ -12,7 +12,13 @@ def test_create_always_persists_saved_kind_only():
 
 
 def test_no_service_method_captures_base_snapshot():
-    """There is no approved Base capture API on ScenarioService today."""
+    """Base capture is invoked from Save Draft, not ScenarioService.create."""
     public = [name for name in dir(ScenarioService) if not name.startswith("_")]
     capture_names = [name for name in public if "base" in name.lower() and "create" in name.lower()]
     assert capture_names == []
+
+
+def test_rollout_not_hardcoded_in_policy_module():
+    from price_track.policies import base_scenario_policy as policy
+
+    assert not hasattr(policy, 'BASE_CAPTURE_ELIGIBLE_SINCE')

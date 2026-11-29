@@ -301,7 +301,7 @@ export function decide(
 }
 
 export function addResourceRow(work: WorkCopy, side: 'Onshore' | 'Offshore'): WorkCopy {
-  const row = { id: newRowId(), cat: '', role: '', exp: '', ppl: '', mo: '', bill: '100', notes: '' };
+  const row = { id: newRowId(), cat: '', role: '', exp: '', ppl: '', mo: '', bill: '100', covered: 'No', notes: '' };
   return side === 'Onshore' ? { ...work, on: [...work.on, row] } : { ...work, off: [...work.off, row] };
 }
 

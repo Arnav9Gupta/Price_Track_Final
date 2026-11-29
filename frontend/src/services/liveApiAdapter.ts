@@ -27,6 +27,15 @@ export const liveState: LiveState = {
   error: '',
 };
 
+export class LiveApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+    this.name = 'LiveApiError';
+  }
+}
+
 export async function api(path: string, options: RequestInit = {}): Promise<unknown> {
   const method = (options.method || 'GET').toUpperCase();
   const response = await fetch(path, {
@@ -46,9 +55,9 @@ export async function api(path: string, options: RequestInit = {}): Promise<unkn
       liveState.csrf = null;
     }
     const detail = (body as { detail?: unknown })?.detail;
-    throw new Error(
-      typeof detail === 'string' ? detail : JSON.stringify(detail || body || `HTTP ${response.status}`),
-    );
+    const message =
+      typeof detail === 'string' ? detail : JSON.stringify(detail || body || `HTTP ${response.status}`);
+    throw new LiveApiError(response.status, message);
   }
   return body;
 }
@@ -98,6 +107,37 @@ export async function saveDraftRevision(caseId: string, expectedRevision: string
 export async function fetchResources(caseId: string, deliverySide: 'Onshore' | 'Offshore') {
   const q = deliverySide ? `?delivery_side=${encodeURIComponent(deliverySide)}` : '';
   return api(`/pricing-cases/${caseId}/draft/resources${q}`);
+}
+
+export function liveApiErrorMessage(error: unknown): string {
+  if (error instanceof LiveApiError) {
+    if (error.status === 401) return 'Session expired — sign in again';
+    if (error.status === 403) return 'Resource access denied';
+    if (error.status === 404) return 'Resource or working draft not found';
+    if (error.status === 409) return error.message || 'Draft conflict or non-editable state';
+    if (error.status === 422) return `Invalid resource input: ${error.message}`;
+    if (error.status >= 500) return 'Backend or database unavailable';
+    return error.message;
+  }
+  return formatApiError(error);
+}
+
+export async function createResource(caseId: string, body: Record<string, unknown>) {
+  return api(`/pricing-cases/${caseId}/draft/resources`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function patchResource(caseId: string, resourceId: string, body: Record<string, unknown>) {
+  return api(`/pricing-cases/${caseId}/draft/resources/${resourceId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deleteResource(caseId: string, resourceId: string) {
+  return api(`/pricing-cases/${caseId}/draft/resources/${resourceId}`, { method: 'DELETE' });
 }
 
 export async function fetchAdditionalCosts(caseId: string) {

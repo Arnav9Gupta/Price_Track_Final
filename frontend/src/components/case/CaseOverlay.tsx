@@ -48,6 +48,7 @@ import { InlineHrPrice } from './InlineHrPrice';
 import { FinancialSummary } from './FinancialSummary';
 import { RenewalWorkspace } from './RenewalWorkspace';
 import { valueRoleLabel } from '../../domain/valueApproval';
+import { isPersistedResourceId } from '../../live/liveResourcePayload';
 
 export function CaseOverlay() {
   const { ui, setUi, user, db, setDb, toast, closeCase, deckBack, ask, mode, liveActions, liveCaseBundle, liveCaseLoading } =
@@ -70,7 +71,7 @@ export function CaseOverlay() {
 
   if (!ui.open || !open || !ui.work) return null;
   const { case: c, version: v } = open;
-  const editable = canEditCase(c, user, ui.open.v);
+  const editable = canEditCase(c, user, ui.open.v, mode);
   const hist = v.n !== latest(c).n;
   const t = isRenewal(c)
     ? totalsWithRenewalCola(c, v, ui.work, db)
@@ -153,12 +154,30 @@ export function CaseOverlay() {
     if (err) toast(err);
     else toast('HR response validated (Preview Only)');
   };
-  const blockers = runCaseChecks(c, v, ui.work, ui.dirty, db).filter((x) => !x[0]);
+  const blockers = runCaseChecks(c, v, ui.work, ui.dirty, db, mode === 'live').filter((x) => !x[0]);
   const longestMo = Math.max(0, ...ui.work.on.concat(ui.work.off).map((r) => +r.mo || 0));
 
-  const removeRow = (side: 'Onshore' | 'Offshore', index: number) => {
+  const removeRow = async (side: 'Onshore' | 'Offshore', index: number) => {
     const arr = side === 'Onshore' ? ui.work!.on : ui.work!.off;
     const row = clone(arr[index]);
+    if (mode === 'live' && liveActions && isPersistedResourceId(row.id)) {
+      const ok = await ask(
+        'Remove resource',
+        `Remove ${side} row ${index + 1} from the working draft? This cannot be undone after the server confirms deletion.`,
+        [
+          { label: 'Cancel', value: 'n' },
+          { label: 'Remove', value: 'y', className: 'd' },
+        ],
+      );
+      if (ok !== 'y') return;
+      try {
+        await liveActions.deleteResourceRow(row.id);
+        toast('Resource removed');
+      } catch {
+        /* error surfaced by liveActions */
+      }
+      return;
+    }
     const work = {
       ...ui.work!,
       on: side === 'Onshore' ? ui.work!.on.filter((_, j) => j !== index) : [...ui.work!.on],
@@ -166,7 +185,7 @@ export function CaseOverlay() {
     };
     const undoPayload = { side, index, row };
     setUi({ work, dirty: true, undoRow: undoPayload });
-    toast('Row removed', {
+    toast(mode === 'live' ? 'Unsaved row removed' : 'Row removed', {
       label: 'Undo',
       onClick: () => {
         setUi((prev) => {
@@ -177,7 +196,7 @@ export function CaseOverlay() {
           list.splice(undoPayload.index, 0, undoPayload.row);
           return { work: restore, undoRow: null, dirty: true };
         });
-        toast('Row restored (Preview Only)');
+        toast(mode === 'live' ? 'Row restored' : 'Row restored (Preview Only)');
       },
     });
   };
@@ -444,9 +463,10 @@ export function CaseOverlay() {
                   rows={ui.work.on}
                   work={ui.work}
                   editable={user.cls !== 'hr' && editable}
+                  liveRoleText={mode === 'live'}
                   user={user}
                   db={db}
-                  demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v)}
+                  demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v, mode)}
                   onChange={editRow}
                   onAdd={() => setUi({ work: addResourceRow(ui.work!, 'Onshore'), dirty: true })}
                   onDup={(i) => {
@@ -454,7 +474,7 @@ export function CaseOverlay() {
                     work.on.splice(i + 1, 0, { ...clone(work.on[i]), id: 'dup' + i });
                     setUi({ work, dirty: true });
                   }}
-                  onDel={(i) => removeRow('Onshore', i)}
+                  onDel={(i) => void removeRow('Onshore', i)}
                 />
               </div>
               <div id="tb-Offshore">
@@ -463,9 +483,10 @@ export function CaseOverlay() {
                   rows={ui.work.off}
                   work={ui.work}
                   editable={user.cls !== 'hr' && editable}
+                  liveRoleText={mode === 'live'}
                   user={user}
                   db={db}
-                  demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v)}
+                  demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v, mode)}
                   onChange={editRow}
                   onAdd={() => setUi({ work: addResourceRow(ui.work!, 'Offshore'), dirty: true })}
                   onDup={(i) => {
@@ -473,7 +494,7 @@ export function CaseOverlay() {
                     work.off.splice(i + 1, 0, { ...clone(work.off[i]), id: 'dup' + i });
                     setUi({ work, dirty: true });
                   }}
-                  onDel={(i) => removeRow('Offshore', i)}
+                  onDel={(i) => void removeRow('Offshore', i)}
                 />
               </div>
               {user.cls !== 'hr' && (
@@ -577,6 +598,7 @@ export function CaseOverlay() {
               user={user}
               db={db}
               dirty={ui.dirty}
+              liveMode={mode === 'live'}
               collapsed={ui.checksCollapsed}
               onToggle={() => setUi({ checksCollapsed: !ui.checksCollapsed })}
             />
@@ -597,8 +619,12 @@ export function CaseOverlay() {
             v={v}
             user={user}
             ui={ui}
+            mode={mode}
             editable={editable}
             blockers={blockers}
+            onSaveResources={() => {
+              if (mode === 'live' && liveActions && ui.work) void liveActions.saveResourceChanges(ui.work);
+            }}
             onSave={() => {
               if (mode === 'live' && liveActions) {
                 void liveActions.saveDraft();
@@ -1008,6 +1034,7 @@ function ChecksRail({
   user,
   db,
   dirty,
+  liveMode,
   collapsed,
   onToggle,
 }: {
@@ -1017,10 +1044,11 @@ function ChecksRail({
   user: import('../../domain/types').DemoUser;
   db: import('../../domain/types').AppDatabase;
   dirty: boolean;
+  liveMode?: boolean;
   collapsed: boolean;
   onToggle: () => void;
 }) {
-  const checks = runCaseChecks(c, v, work, dirty, db);
+  const checks = runCaseChecks(c, v, work, dirty, db, liveMode);
   const fails = checks.filter((x) => !x[0]).length;
   return (
     <section className={`rc compact-checks ${collapsed ? 'is-collapsed' : ''}`}>
@@ -1065,8 +1093,10 @@ function ActionBar({
   v,
   user,
   ui,
+  mode,
   editable,
   blockers,
+  onSaveResources,
   onSave,
   onSubmit,
   onClose,
@@ -1078,8 +1108,10 @@ function ActionBar({
   v: import('../../domain/types').Version;
   user: import('../../domain/types').DemoUser;
   ui: import('../../domain/types').UiState;
+  mode: import('../../context/AppDataContext').AppDataMode;
   editable: boolean;
   blockers: ReturnType<typeof runCaseChecks>;
+  onSaveResources: () => void;
   onSave: () => void;
   onSubmit: () => void;
   onClose: () => void;
@@ -1107,6 +1139,42 @@ function ActionBar({
   }
 
   if (editable) {
+    if (mode === 'live') {
+      const dirtyTitle = ui.dirty ? 'Save resource changes first' : 'Submit for approval';
+      return (
+        <>
+          <span className="mut">{ui.dirty ? '● Unsaved resource changes' : '✔ Resources match server'}</span>
+          <span className="sp" style={{ flex: 1 }} />
+          <button type="button" className="btn" disabled={!ui.dirty} onClick={onSaveResources}>
+            Save resource changes
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={ui.dirty}
+            title={ui.dirty ? 'Save resource rows before capturing draft revision' : 'Capture working draft revision'}
+            onClick={onSave}
+          >
+            Save draft revision
+          </button>
+          <button
+            type="button"
+            className="btn p"
+            disabled={ui.dirty || blockers.length > 0}
+            title={blockers[0]?.[1] || dirtyTitle}
+            onClick={onSubmit}
+          >
+            Submit for approval
+          </button>
+          {blockers.length > 0 && (
+            <span className="scenario-submit-reason" role="status">
+              Submit unavailable: {blockers[0][1]}
+              {blockers.length > 1 ? ` · ${blockers.length - 1} more check(s)` : ''}
+            </span>
+          )}
+        </>
+      );
+    }
     return (
       <>
         <span className="mut">{ui.dirty ? '● Unsaved changes' : '✔ Draft saved'}</span>

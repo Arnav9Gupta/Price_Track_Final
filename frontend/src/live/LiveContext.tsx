@@ -10,13 +10,15 @@ import { defaultUiState } from '../state/defaultUi';
 import { latest } from '../domain/permissions';
 import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
 import {
-  formatApiError,
+  liveApiErrorMessage,
   loadOpportunities,
   loadPricingCases,
   logout,
   postApprovalSubmit,
   saveDraftRevision,
 } from '../services/liveApiAdapter';
+import { removePersistedResource, syncResourceWork } from './liveResourceSync';
+import type { WorkCopy } from '../domain/types';
 import type { ApiOpportunity, ApiPricingCase } from './apiTypes';
 import { emptyLiveDatabase, mapDashboardCase, mapOpportunityIndex } from './liveMappers';
 import { hydratePricingCase } from './hydrateCase';
@@ -81,7 +83,7 @@ export function LiveProvider({
       try {
         await reloadDashboard();
       } catch (e) {
-        setBootstrapError(formatApiError(e));
+        setBootstrapError(liveApiErrorMessage(e));
       } finally {
         setLoading(false);
       }
@@ -108,7 +110,7 @@ export function LiveProvider({
   }, [setUi]);
 
   const resetAll = useCallback(() => {
-    void reloadDashboard().then(() => toast('Pricing cases refreshed from FastAPI')).catch((e) => toast(formatApiError(e)));
+    void reloadDashboard().then(() => toast('Pricing cases refreshed from FastAPI')).catch((e) => toast(liveApiErrorMessage(e)));
   }, [reloadDashboard, toast]);
 
   const snapshotNav = useCallback((prev: UiState): NavEntry => {
@@ -169,7 +171,7 @@ export function LiveProvider({
           overlayExpanded: false,
         }));
       } catch (e) {
-        toast(formatApiError(e));
+        toast(liveApiErrorMessage(e));
       } finally {
         setLiveCaseLoading(false);
       }
@@ -219,11 +221,38 @@ export function LiveProvider({
         }
         try {
           await saveDraftRevision(caseId, rev);
-          toast('Draft saved (SQL Server)');
+          toast('Working draft revision saved');
           await openCaseHydrated(caseId);
         } catch (e) {
-          toast(formatApiError(e));
+          toast(liveApiErrorMessage(e));
         }
+      },
+      saveResourceChanges: async (work: WorkCopy) => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        try {
+          await syncResourceWork(caseId, work);
+          await openCaseHydrated(caseId);
+          toast('Resource changes saved');
+        } catch (e) {
+          toast(liveApiErrorMessage(e));
+        }
+      },
+      deleteResourceRow: async (resourceId: string) => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        try {
+          await removePersistedResource(caseId, resourceId);
+          await openCaseHydrated(caseId);
+        } catch (e) {
+          toast(liveApiErrorMessage(e));
+          throw e;
+        }
+      },
+      reloadOpenCase: async () => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        await openCaseHydrated(caseId);
       },
       submitForApproval: async () => {
         const caseId = ui.open?.id;
@@ -231,7 +260,7 @@ export function LiveProvider({
         try {
           await postApprovalSubmit(caseId);
         } catch (e) {
-          toast(`Approval submit blocked: ${formatApiError(e)}`);
+          toast(`Approval submit blocked: ${liveApiErrorMessage(e)}`);
         }
       },
       recordApprovalDecision: async () => {

@@ -29,7 +29,25 @@ export function canEditMasterCost(uid: string) {
   return uid === 'asha' || uid === 'evpfinance';
 }
 
-export function canEditCase(c: PricingCase, user: DemoUser, openVersion: number | null): boolean {
+export function canEditLiveWorkingDraft(c: PricingCase, openVersion: number | null): boolean {
+  const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? latest(c) : latest(c);
+  const working = latest(c);
+  return (
+    v.n === working.n &&
+    (working.state === 'Working Draft' || working.state === 'Draft') &&
+    ['Requested', 'In Progress', 'Rework Required', 'Revision Requested'].includes(c.status)
+  );
+}
+
+export function canEditCase(
+  c: PricingCase,
+  user: DemoUser,
+  openVersion: number | null,
+  mode: 'preview' | 'live' = 'preview',
+): boolean {
+  if (mode === 'live') {
+    return user.cls === 'est' && canEditLiveWorkingDraft(c, openVersion);
+  }
   const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? latest(c) : latest(c);
   return (
     user.cls === 'est' &&
@@ -40,11 +58,17 @@ export function canEditCase(c: PricingCase, user: DemoUser, openVersion: number 
   );
 }
 
-export function demoRateEditable(c: PricingCase, openVersion: number | null): boolean {
+export function demoRateEditable(
+  c: PricingCase,
+  openVersion: number | null,
+  mode: 'preview' | 'live' = 'preview',
+): boolean {
   const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? latest(c) : latest(c);
+  const working = latest(c);
+  const draftish = mode === 'live' ? working.state === 'Working Draft' || working.state === 'Draft' : working.state === 'Draft';
   return (
-    v.n === latest(c).n &&
-    latest(c).state === 'Draft' &&
+    v.n === working.n &&
+    draftish &&
     ['Requested', 'In Progress', 'Rework Required', 'Revision Requested'].includes(c.status)
   );
 }

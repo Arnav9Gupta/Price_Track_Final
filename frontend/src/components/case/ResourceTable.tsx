@@ -38,6 +38,7 @@ export function ResourceTable({
   onDup,
   onDel,
   demoRateEd,
+  liveRoleText,
 }: {
   side: Side;
   rows: ResourceRow[];
@@ -50,6 +51,7 @@ export function ResourceTable({
   onAdd: () => void;
   onDup: (index: number) => void;
   onDel: (index: number) => void;
+  liveRoleText?: boolean;
 }) {
   const t = totals(work.on, work.off, work.bench, work.odc, work.legacyODC, work.legacyAdditionalCost)[
     side === 'Onshore' ? 'on' : 'off'
@@ -115,16 +117,27 @@ export function ResourceTable({
                 </td>
                 <td>
                   {editable ? (
-                    <select className="ed" value={r.role} onChange={(e) => onChange(side, i, 'role', e.target.value)}>
-                      <option value="">Select role</option>
-                      {(CATS[r.cat] || []).map((role) => (
-                        <option key={role} value={role}>
-                          {role}
-                        </option>
-                      ))}
-                    </select>
+                    liveRoleText ? (
+                      <input
+                        className="ed"
+                        type="text"
+                        maxLength={128}
+                        value={r.role || r.roleLabel || ''}
+                        onChange={(e) => onChange(side, i, 'role', e.target.value)}
+                        placeholder="Role reference"
+                      />
+                    ) : (
+                      <select className="ed" value={r.role} onChange={(e) => onChange(side, i, 'role', e.target.value)}>
+                        <option value="">Select role</option>
+                        {(CATS[r.cat] || []).map((role) => (
+                          <option key={role} value={role}>
+                            {role}
+                          </option>
+                        ))}
+                      </select>
+                    )
                   ) : (
-                    esc(r.role || '—')
+                    esc(r.role || r.roleLabel || '—')
                   )}
                 </td>
                 <td>

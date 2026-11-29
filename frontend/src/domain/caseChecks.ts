@@ -5,7 +5,14 @@ import { validRegionalPct } from './renewalCola';
 
 export type CaseCheck = [ok: boolean, message: string, anchor?: string];
 
-export function runCaseChecks(c: PricingCase, v: Version, work: WorkCopy, dirty: boolean, db?: AppDatabase): CaseCheck[] {
+export function runCaseChecks(
+  c: PricingCase,
+  v: Version,
+  work: WorkCopy,
+  dirty: boolean,
+  db?: AppDatabase,
+  liveMode?: boolean,
+): CaseCheck[] {
   const out: CaseCheck[] = [];
   if (!work.on.length && !work.off.length) out.push([false, 'Add resource requirements', 'sec-eff']);
   for (const [side, rows] of [
@@ -26,7 +33,7 @@ export function runCaseChecks(c: PricingCase, v: Version, work: WorkCopy, dirty:
       }
     });
   }
-  if (dirty) out.push([false, 'Save draft first', 'sec-eff']);
+  if (dirty) out.push([false, liveMode ? 'Save resource changes first' : 'Save draft first', 'sec-eff']);
   if (isRenewal(c)) {
     if (v.mandatoryCola) {
       if (!validRegionalPct(v.colaSnapshot?.pct)) {

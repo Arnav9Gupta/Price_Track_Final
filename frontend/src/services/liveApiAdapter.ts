@@ -79,3 +79,55 @@ export async function loadPricingCases(): Promise<unknown[]> {
 export async function loadOpportunities(): Promise<unknown[]> {
   return (await api('/opportunities?limit=100')) as unknown[];
 }
+
+export async function fetchPricingCase(caseId: string) {
+  return api(`/pricing-cases/${caseId}`);
+}
+
+export async function fetchDraftRevision(caseId: string) {
+  return api(`/pricing-cases/${caseId}/draft/revision`);
+}
+
+export async function saveDraftRevision(caseId: string, expectedRevision: string) {
+  return api(`/pricing-cases/${caseId}/draft/save`, {
+    method: 'POST',
+    body: JSON.stringify({ expected_revision: expectedRevision }),
+  });
+}
+
+export async function fetchResources(caseId: string, deliverySide: 'Onshore' | 'Offshore') {
+  const q = deliverySide ? `?delivery_side=${encodeURIComponent(deliverySide)}` : '';
+  return api(`/pricing-cases/${caseId}/draft/resources${q}`);
+}
+
+export async function fetchAdditionalCosts(caseId: string) {
+  return api(`/pricing-cases/${caseId}/draft/additional-costs`);
+}
+
+export async function fetchFinancialSummary(caseId: string) {
+  return api(`/pricing-cases/${caseId}/draft/financial-summary`);
+}
+
+export async function fetchVersions(caseId: string) {
+  return api(`/pricing-cases/${caseId}/versions`);
+}
+
+export async function fetchApprovalReadiness(caseId: string) {
+  return api(`/pricing-cases/${caseId}/approvals/readiness`);
+}
+
+export async function fetchApprovalHistory(caseId: string) {
+  return api(`/pricing-cases/${caseId}/approvals/history`);
+}
+
+export async function postApprovalSubmit(caseId: string) {
+  return api(`/pricing-cases/${caseId}/approvals/submit`, { method: 'POST' });
+}
+
+export async function fetchAgreementStatus(caseId: string, versionId: string) {
+  return api(`/pricing-cases/${caseId}/versions/${versionId}/agreement/status`);
+}
+
+export function formatApiError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

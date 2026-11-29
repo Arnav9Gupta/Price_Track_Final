@@ -1,0 +1,25 @@
+"""Pricing case permission keys and assignment contract (deny-by-default).
+
+Global grants use Project Track dbo.access_* tables.
+Case-scoped grants use pt.case_assignment when columns are verified on PriceTrack_Dev.
+"""
+
+# --- Verified application permission keys (used only when dbo.access_role_permission is seeded) ---
+PRICING_CASE_CREATE = 'pricing:create'
+PRICING_CASE_READ = 'pricing:case:read'
+PRICING_CASE_WRITE = 'pricing:case:write'
+PRICING_APPROVAL_DECIDE = 'pricing:approval:decide'  # Step 6G — blocked until write contract verified
+PRICING_AGREEMENT_RECORD = 'pricing:agreement:record'  # Step 6H — blocked
+
+# --- Proposed role matrix (NOT active until SQL proposal is reviewed and applied) ---
+PROPOSED_ROLE_READ = frozenset({
+    'tech_coe',
+    'client_partner',
+    'sales',
+    'hr',
+    'reviewer',
+    'bu_head',
+    'admin',
+})
+PROPOSED_ROLE_WRITE = frozenset({'tech_coe', 'sales'})  # Requires confirmation before live activation
+PROPOSED_ROLE_APPROVE = frozenset({'reviewer', 'bu_head'})  # 6G blocked separately

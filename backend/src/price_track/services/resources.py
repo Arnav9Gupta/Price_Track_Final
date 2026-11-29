@@ -1,20 +1,27 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from price_track.db.transactions import price_transaction
 from price_track.repositories.resources import ResourceRepository, COLUMNS
+from price_track.services.case_access import CaseAccessContext, CaseAccessService
 
 class ResourceService:
-    def __init__(self,session,principal,repository=None):
+    def __init__(self,session,principal,repository=None,case_access=None):
         self.session=session; self.principal=principal
         self.repo=repository if repository is not None else ResourceRepository(session)
+        self.case_access=case_access or CaseAccessService(session,principal)
     def scope(self,case_id,write=False):
         draft=self.repo.draft(case_id,write)
         if not draft:raise HTTPException(404,'Working Draft not found')
-        # Conservative interim boundary: only the case creator. Wider scope policy is unresolved.
-        if str(draft['created_by']).lower()!=str(self.principal.user_id).lower():
-            raise HTTPException(403,'Case access is not authorized')
-        if write and draft['draft_status']!='Editable':raise HTTPException(409,'Working Draft is not editable')
+        self.case_access.authorize(
+            CaseAccessContext(
+                case_id=UUID(str(case_id)),
+                created_by=UUID(str(draft['created_by'])),
+                draft_id=UUID(str(draft['draft_id'])),
+                draft_status=draft['draft_status'],
+            ),
+            write=write,
+        )
         return draft['draft_id']
     def list(self,case_id,side=None):return self.repo.list(self.scope(case_id),side)
     def get(self,case_id,resource_id):return self.require_resource(self.scope(case_id),resource_id)

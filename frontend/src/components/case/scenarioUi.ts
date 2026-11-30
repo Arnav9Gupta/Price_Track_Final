@@ -5,12 +5,23 @@ import { costOk, revOk } from '../../domain/permissions';
 import { ensureScenarioBase, makeScenario } from '../../domain/scenario';
 import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../../domain/types';
 
+const UUID_COMPARE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 function named(c: PricingCase, v: Version, work: WorkCopy, key: string) {
   if (key === 'base') return { name: 'Base Scenario', snapshot: ensureScenarioBase(c, v) };
   if (key === 'current') return { name: 'Current Draft', snapshot: makeScenario(c, v, work) };
+  if (UUID_COMPARE.test(key.trim())) {
+    const s = v.scenarios?.find((x) => x.apiScenarioId?.toLowerCase() === key.trim().toLowerCase());
+    return s
+      ? { name: s.scenarioName ?? 'Scenario ' + (s.scenarioId ?? ''), snapshot: s }
+      : { name: 'Current Draft', snapshot: makeScenario(c, v, work) };
+  }
   const id = Number(key.replace(/^s/, ''));
   const s = v.scenarios?.find((x) => x.scenarioId === id) ?? v.scenarios?.[id - 1];
-  return s ? { name: 'Scenario ' + (s.scenarioId ?? ''), snapshot: s } : { name: 'Current Draft', snapshot: makeScenario(c, v, work) };
+  return s
+    ? { name: s.scenarioName ?? 'Scenario ' + (s.scenarioId ?? ''), snapshot: s }
+    : { name: 'Current Draft', snapshot: makeScenario(c, v, work) };
 }
 
 export function scenarioComparable(c: PricingCase, v: Version, snap: ReturnType<typeof makeScenario>, work: WorkCopy) {

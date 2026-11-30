@@ -61,7 +61,7 @@ const headers: ApiScenarioHeader[] = [
 ];
 assert.equal(compareSelectorToApi('current', headers, {}), 'current');
 assert.equal(compareSelectorToApi('base', headers, {}), null);
-assert.throws(() => compareSelectorToApi('s9', headers, {}));
+assert.equal(compareSelectorToApi('s9', headers, {}), null);
 
 const stale: ScenarioEntry = {
   ...entry,

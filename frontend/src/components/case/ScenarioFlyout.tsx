@@ -4,6 +4,10 @@ import { esc, fT, money, pc } from '../../domain/format';
 import { costOk, canEditCase, revOk, demoRateEditable } from '../../domain/permissions';
 import { currentDraftScenarioResult, formatScenarioMetric } from '../../live/liveScenarioMappers';
 import { displayScenarioLabel } from '../../live/liveScenarioNaming';
+import {
+  normalizeScenarioCompareSelection,
+  scenarioCompareOptionValue,
+} from '../../live/liveScenarioCompareKeys';
 import { ScenarioFinancialNotice } from './ScenarioFinancialNotice';
 import {
   ensureScenarioBase,
@@ -33,31 +37,28 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   const v = open?.version;
   const simulatorOpen = Boolean(c && ui.scenarioOpen?.caseId === c.id);
   const compare = useMemo(() => {
+    const hasBaseOption =
+      mode === 'live'
+        ? !(v?.baseScenarioMissing || v?.baseScenarioDeleted)
+        : !v?.baseScenarioDeleted;
+    let state: { caseId: string; version: number; from: string; to: string };
     if (c && v && ui.scenarioCompare?.caseId === c.id && ui.scenarioCompare.version === v.n) {
-      return ui.scenarioCompare;
-    }
-    if (c && v) {
-      return {
+      state = ui.scenarioCompare;
+    } else if (c && v) {
+      state = {
         caseId: c.id,
         version: v.n,
-        from:
-          mode === 'live'
-            ? v.baseScenarioMissing || v.baseScenarioDeleted
-              ? 'current'
-              : 'base'
-            : v.baseScenarioDeleted
-              ? 'current'
-              : 'base',
+        from: hasBaseOption ? 'base' : 'current',
         to: 'current',
       };
+    } else {
+      return { caseId: '', version: 0, from: 'current', to: 'current' };
     }
-    return { caseId: '', version: 0, from: 'current', to: 'current' };
+    return v ? normalizeScenarioCompareSelection(state, v, hasBaseOption) : state;
   }, [
     c?.id,
-    v?.n,
-    v?.baseScenarioMissing,
-    v?.baseScenarioDeleted,
     mode,
+    v,
     ui.scenarioCompare?.caseId,
     ui.scenarioCompare?.version,
     ui.scenarioCompare?.from,
@@ -321,7 +322,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     {base ? <option value="base">Base Scenario</option> : null}
                     <option value="current">Current Draft</option>
                     {(v.scenarios || []).map((s) => (
-                      <option key={s.scenarioId} value={'s' + s.scenarioId}>
+                      <option key={scenarioCompareOptionValue(s)} value={scenarioCompareOptionValue(s)}>
                         {displayScenarioLabel(s.scenarioName, s.scenarioId ?? 0)}
                       </option>
                     ))}

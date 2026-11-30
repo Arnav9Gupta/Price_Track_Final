@@ -16,6 +16,8 @@ class Principal:
 
     user_id: UUID
     roles: frozenset[str]
+    email: str = ''
+    actor_user_id: UUID | None = None
 
 
 def authenticated_principal(request: Request) -> Principal:
@@ -27,7 +29,13 @@ def authenticated_principal(request: Request) -> Principal:
     if active != 1:
         raise HTTPException(401, 'Synthetic source identity is no longer active')
     # No approval or case-creation role is inferred from an active account.
-    return Principal(UUID(claims['sub']), frozenset())
+    actor = claims.get('actor_sub')
+    return Principal(
+        UUID(claims['sub']),
+        frozenset(),
+        email=str(claims.get('email', '')),
+        actor_user_id=UUID(actor) if actor else None,
+    )
 
 
 def require_role(role: str):

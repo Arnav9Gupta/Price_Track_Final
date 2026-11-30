@@ -4,6 +4,8 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
+from price_track.config import get_settings
+from price_track.policies.local_dev_nine_personas import dev_persona_shared_case_read_enabled, is_nine_persona_email
 from price_track.repositories.access_control import AccessControlRepository
 from price_track.repositories.case_assignments import CaseAssignmentRepository
 from price_track.security.case_permissions import (
@@ -90,4 +92,11 @@ class CaseAccessService:
             return
         if self.access_control.user_has_permission(self.principal.user_id, PRICING_CASE_READ):
             return
+        email = getattr(self.principal, 'email', None)
+        if email and is_nine_persona_email(email):
+            try:
+                if dev_persona_shared_case_read_enabled(get_settings(), email):
+                    return
+            except Exception:
+                pass
         raise HTTPException(403, 'Case access is not authorized')

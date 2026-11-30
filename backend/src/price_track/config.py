@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     # SQL Server configuration
     sql_server_host: str = Field(min_length=1)
     sql_server_instance: str = ""
+    # Explicit opt-in for Azure SQL or other remote hosts (see .env.example).
+    allow_remote_sql_server: bool = False
 
     price_track_database: str = "PriceTrack_Dev"
     project_track_database: str = "sandbox_project-track"
@@ -67,6 +69,10 @@ class Settings(BaseSettings):
     dev_auth_email: str | None = None
     dev_auth_password_hash: SecretStr | None = None
     dev_session_signing_key: SecretStr | None = None
+    # Multi-account PriceTrack_Dev login against dbo.auth_password_credentials (@example.com roster).
+    dev_multi_account_auth_enabled: bool = False
+    # When false, rely on dbo.access_role_permission pricing:case:read grants (SQL script).
+    local_dev_nine_personas_case_access: bool = False
 
     # ISO-8601 UTC instant (Z or explicit offset). Unset disables automatic Base Scenario capture.
     base_capture_eligible_since_utc: str | None = Field(default=None, max_length=64)
@@ -84,37 +90,54 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_development_boundary(self):
+        if self.local_dev_nine_personas_case_access and self.app_env != 'development':
+            raise ValueError('local_dev_nine_personas_case_access is allowed only in development')
+        if self.dev_multi_account_auth_enabled:
+            if self.app_env != 'development' or self.price_track_database != 'PriceTrack_Dev':
+                raise ValueError('dev_multi_account_auth_enabled requires development and PriceTrack_Dev')
+            if not self.dev_session_signing_key or len(self.dev_session_signing_key.get_secret_value()) < 32:
+                raise ValueError('dev_multi_account_auth_enabled requires DEV_SESSION_SIGNING_KEY')
         if self.dev_auth_enabled:
-            if self.app_env != 'development' or not self.dev_auth_email or not self.dev_auth_email.endswith('@example.invalid'):
-                raise ValueError('Development authentication requires an explicit synthetic email')
-            if not self.dev_auth_password_hash or not self.dev_session_signing_key:
-                raise ValueError('Development authentication requires a password hash and signing key')
-            if len(self.dev_session_signing_key.get_secret_value()) < 32:
-                raise ValueError('Development session signing key is too short')
+            if self.app_env != 'development':
+                raise ValueError('Development authentication requires app_env=development')
+            if not self.dev_session_signing_key or len(self.dev_session_signing_key.get_secret_value()) < 32:
+                raise ValueError('Development authentication requires a session signing key')
+            if not self.dev_multi_account_auth_enabled:
+                if not self.dev_auth_email or not self.dev_auth_email.endswith('@example.invalid'):
+                    raise ValueError('Development authentication requires an explicit synthetic email')
+                if not self.dev_auth_password_hash:
+                    raise ValueError('Development authentication requires a password hash')
 
-        # Allow only approved development databases
-        if (
-            self.price_track_database != "PriceTrack_Dev"
-            or self.project_track_database != "sandbox_project-track"
-        ):
-            raise ValueError(
-                "Only the two approved local development "
-                "database names are supported"
-            )
-
-        # Restrict connections to local SQL Server
         host = self.sql_server_host.strip().lower()
+        local_hosts = ("localhost", "127.0.0.1", ".", "(local)")
 
-        if host not in (
-            "localhost",
-            "127.0.0.1",
-            ".",
-            "(local)",
-        ):
-            raise ValueError(
-                "SQL_SERVER_HOST must identify "
-                "this local development machine"
-            )
+        if not self.allow_remote_sql_server:
+            if (
+                self.price_track_database != "PriceTrack_Dev"
+                or self.project_track_database != "sandbox_project-track"
+            ):
+                raise ValueError(
+                    "Only the two approved local development "
+                    "database names are supported"
+                )
+            if host not in local_hosts:
+                raise ValueError(
+                    "SQL_SERVER_HOST must identify "
+                    "this local development machine"
+                )
+        else:
+            if host in local_hosts:
+                pass
+            elif "," in host or "." in host:
+                if self.odbc_encrypt != "yes":
+                    raise ValueError(
+                        "Remote SQL Server requires ODBC_ENCRYPT=yes"
+                    )
+            else:
+                raise ValueError(
+                    "Remote SQL_SERVER_HOST must be a hostname or "
+                    "host,port (Azure SQL)"
+                )
 
         # Validate Microsoft SQL Server ODBC driver
         if (

@@ -39,6 +39,7 @@ import { compareSelectorToApi } from './liveScenarioMappers';
 import { compareRequestKey, compareSelectorKey, shouldSkipCompareFetch } from './liveScenarioCompareLifecycle';
 import { nextScenarioName } from './liveScenarioNaming';
 import { duplicateScenarioUserMessage, parseDuplicateScenarioConflict } from './liveScenarioDuplicate';
+import { LOCAL_DEV_PERSONAS } from './localDevPersonas';
 import type { ApiScenarioComparison } from './apiTypes';
 
 const COMPARE_FAIL_COOLDOWN_MS = 12_000;
@@ -90,21 +91,22 @@ export function LiveProvider({
       .catch(() => undefined);
   }, []);
 
-  const user = useMemo(
-    () => ({
+  const user = useMemo(() => {
+    const persona = LOCAL_DEV_PERSONAS.find((p) => p.email.toLowerCase() === sessionEmail.toLowerCase());
+    return {
       id: sessionUserId || 'authenticated',
-      name: sessionEmail,
+      name: persona?.name ?? sessionEmail,
       role:
-        liveCaseBundle?.resourcesWritable === true
+        persona?.role ??
+        (liveCaseBundle?.resourcesWritable === true
           ? 'Tech COE workspace write (server-verified)'
           : liveCaseBundle?.resourcesWritable === false
             ? 'Signed in · read-only on this draft'
-            : 'Signed in · FastAPI session (RBAC enforced on save)',
+            : 'Signed in · FastAPI session (RBAC enforced on save)'),
       cls: 'est' as const,
       cost: true,
-    }),
-    [liveCaseBundle?.resourcesWritable, sessionEmail, sessionUserId],
-  );
+    };
+  }, [liveCaseBundle?.resourcesWritable, sessionEmail, sessionUserId]);
 
   const persist = useCallback(() => undefined, []);
 

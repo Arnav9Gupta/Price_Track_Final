@@ -78,6 +78,16 @@ export async function logout(): Promise<void> {
   liveState.authenticated = false;
 }
 
+export async function switchDevPersona(email: string): Promise<{ email: string; user_id: string; actor_user_id?: string }> {
+  const body = (await api('/auth/persona', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  })) as { email: string; user_id: string; actor_user_id?: string };
+  const session = (await fetchSession()) as LiveSessionInfo;
+  liveState.csrf = session.csrf_token;
+  return body;
+}
+
 export type LiveSessionInfo = {
   csrf_token: string;
   email?: string;

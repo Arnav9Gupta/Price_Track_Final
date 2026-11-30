@@ -2,9 +2,11 @@ import { useEffect, useRef } from 'react';
 import { USERS } from '../../domain/constants';
 import { defaultFilters } from '../../state/defaultUi';
 import { usePreview } from '../../preview/PreviewContext';
+import { LOCAL_DEV_PERSONAS } from '../../live/localDevPersonas';
+import { switchDevPersona } from '../../services/liveApiAdapter';
 
 export function ProfileMenu() {
-  const { ui, setUi, db, setDb, user, resetAll, closeCase, openCase, mode, signOut } = usePreview();
+  const { ui, setUi, db, setDb, user, resetAll, closeCase, openCase, mode, signOut, liveSessionEmail } = usePreview();
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -66,24 +68,48 @@ export function ProfileMenu() {
   }
 
   if (mode === 'live') {
+    const activeEmail = liveSessionEmail?.toLowerCase() ?? null;
     return (
       <div id="menu" ref={menuRef}>
         <div className="mn">
           <h4>Signed in (development)</h4>
           <div style={{ padding: '4px 6px' }}>
-            <b>{user.name}</b>
+            <b>{activeEmail ?? user.name}</b>
             <br />
             <small className="mut">
               User ID: {user.id}
               <br />
               {user.role}
             </small>
-            <br />
-            <span className="mut">
-              Live Mode uses your real FastAPI session only. Preview demo identity switching is not available. Use
-              separate configured test accounts for other personas.
-            </span>
           </div>
+          <h4>Development persona</h4>
+          {LOCAL_DEV_PERSONAS.map((p) => (
+            <button
+              key={p.email}
+              type="button"
+              className={`mi ${activeEmail === p.email.toLowerCase() ? 'on' : ''}`}
+              onClick={() => {
+                if (activeEmail === p.email.toLowerCase()) return;
+                void switchDevPersona(p.email)
+                  .then(() => {
+                    closeCase();
+                    window.location.reload();
+                  })
+                  .catch(() => {
+                    window.location.reload();
+                  });
+              }}
+            >
+              <span>
+                <b>{p.name}</b>
+                <small>{p.role}</small>
+              </span>
+            </button>
+          ))}
+          <p className="mut" style={{ padding: '4px 6px', fontSize: 11 }}>
+            Persona switch updates the selected FastAPI session identity. The authenticated actor is preserved in the
+            session when switching between development accounts.
+          </p>
           <div style={{ padding: '4px 6px' }}>
             <button type="button" className="btn" onClick={() => void signOut?.()}>
               Sign out

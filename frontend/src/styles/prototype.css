@@ -288,6 +288,10 @@ input[type=checkbox]:disabled{cursor:default;opacity:.65}.pt-access-chip{display
 .scenario-detail .cardh>b,.scenario-odc>b,
 .scenario-table td:first-child>b,
 .scenario-detail .tot b{color:#000}
+.scenario-flyout .scenario-compare-result .tw{overflow-x:auto;max-width:100%}
+.scenario-flyout .scenario-table th:nth-child(n+2),.scenario-flyout .scenario-table td.scenario-metric-cell{min-width:7.5rem;max-width:11rem}
+.scenario-metric-blocker{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:11rem}
+.scenario-table td.scenario-metric-cell{vertical-align:top}
 .odc-table .odc-fixed-note{min-width:155px}
 /* Homepage: three opportunity cards per row beside the attention panel; centered pagination. */
 @media (min-width: 1201px){.lay:has(> .ap) .ctr .grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}}

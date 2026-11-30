@@ -36,6 +36,16 @@ import {
   runScenarioCompare,
 } from './liveScenarioSync';
 import { compareSelectorToApi } from './liveScenarioMappers';
+import {
+  compareRequestKey,
+  compareSelectorKey,
+  financialPreviewFingerprint,
+  shouldSkipCompareFetch,
+} from './liveScenarioCompareLifecycle';
+import type { ApiScenarioComparison } from './apiTypes';
+
+const COMPARE_FAIL_COOLDOWN_MS = 12_000;
+
 type ToastFn = AppDataContextValue['toast'];
 
 function upsertCase(cases: AppDatabase['cases'], row: AppDatabase['cases'][number]) {
@@ -65,6 +75,11 @@ export function LiveProvider({
   const dialogResolver = useRef<((v: string) => void) | null>(null);
   const additionalSaveInFlight = useRef(false);
   const scenarioInFlight = useRef(false);
+  const liveCaseBundleRef = useRef<LiveCaseBundle | null>(null);
+  liveCaseBundleRef.current = liveCaseBundle;
+  const compareInFlightRef = useRef<string | null>(null);
+  const compareFailedAtRef = useRef<Map<string, number>>(new Map());
+  const compareErrorToastedRef = useRef<Set<string>>(new Set());
 
   const [sessionUserId, setSessionUserId] = useState('');
 
@@ -196,7 +211,11 @@ export function LiveProvider({
   const refreshScenariosForCase = useCallback(async (caseId: string) => {
     const catalog = await fetchScenarioCatalog(caseId);
     setDbState((d) => mergeScenariosIntoCase(d, caseId, catalog));
-    setLiveCaseBundle((b) => (b ? { ...b, scenarios: catalog } : b));
+    setLiveCaseBundle((b) => (b ? { ...b, scenarios: { ...catalog, compare: null, compareKey: null } } : b));
+    for (const key of [...compareFailedAtRef.current.keys()]) {
+      if (key.startsWith(`${caseId}|`)) compareFailedAtRef.current.delete(key);
+    }
+    compareErrorToastedRef.current.clear();
   }, []);
 
   const openCaseHydrated = useCallback(
@@ -270,6 +289,77 @@ export function LiveProvider({
       return restoreOpen(n, { ...prev, navStack });
     });
   }, [restoreOpen]);
+
+  const compareScenariosApi = useCallback(
+    async (fromKey: string, toKey: string) => {
+      const caseId = ui.open?.id;
+      if (!caseId) return;
+      const scenarios = liveCaseBundleRef.current?.scenarios;
+      if (!scenarios) return;
+      if (fromKey !== 'current' && toKey !== 'current' && !scenarios.headers.length) return;
+
+      const selectorKey = compareSelectorKey(fromKey, toKey);
+      const requestKey = compareRequestKey(caseId, fromKey, toKey);
+      const now = Date.now();
+      if (
+        shouldSkipCompareFetch({
+          requestKey,
+          selectorKey,
+          cachedSelectorKey: scenarios.compareKey,
+          inFlightKey: compareInFlightRef.current,
+          failedAt: compareFailedAtRef.current.get(requestKey),
+          now,
+          failCooldownMs: COMPARE_FAIL_COOLDOWN_MS,
+        })
+      ) {
+        return;
+      }
+      if (scenarios.compareKey === selectorKey && scenarios.compare) return;
+
+      const left = compareSelectorToApi(fromKey, scenarios.headers, scenarios.viewsById);
+      const right = compareSelectorToApi(toKey, scenarios.headers, scenarios.viewsById);
+      if (!left || !right) {
+        if (fromKey === 'base' || toKey === 'base') return;
+        return;
+      }
+
+      compareInFlightRef.current = requestKey;
+      try {
+        const result = (await runScenarioCompare(caseId, left, right)) as ApiScenarioComparison;
+        const currentSide =
+          fromKey === 'current' ? result.left : toKey === 'current' ? result.right : null;
+        const preview =
+          currentSide && typeof currentSide === 'object'
+            ? ((currentSide as { financial_preview?: Record<string, unknown> }).financial_preview ?? null)
+            : null;
+
+        setLiveCaseBundle((b) => {
+          if (!b?.scenarios) return b;
+          const nextFin =
+            preview && financialPreviewFingerprint(preview) !== financialPreviewFingerprint(b.financial)
+              ? preview
+              : b.financial;
+          return {
+            ...b,
+            financial: nextFin,
+            scenarios: { ...b.scenarios, compare: result, compareKey: selectorKey },
+          };
+        });
+        compareFailedAtRef.current.delete(requestKey);
+        compareErrorToastedRef.current.delete(requestKey);
+      } catch (e) {
+        compareFailedAtRef.current.set(requestKey, now);
+        const msg = liveApiErrorMessage(e);
+        if (!compareErrorToastedRef.current.has(requestKey)) {
+          compareErrorToastedRef.current.add(requestKey);
+          toast(msg);
+        }
+      } finally {
+        if (compareInFlightRef.current === requestKey) compareInFlightRef.current = null;
+      }
+    },
+    [toast, ui.open?.id],
+  );
 
   const liveActions: LiveCaseActions = useMemo(
     () => ({
@@ -372,7 +462,7 @@ export function LiveProvider({
         const committed = ui.work;
         if (!caseId || !committed) return;
         if (scenarioInFlight.current) return;
-        const headers = liveCaseBundle?.scenarios?.headers ?? [];
+        const headers = liveCaseBundleRef.current?.scenarios?.headers ?? [];
         const savedCount = headers.filter((h) => h.scenario_kind === 'Saved').length;
         scenarioInFlight.current = true;
         try {
@@ -420,43 +510,18 @@ export function LiveProvider({
           scenarioInFlight.current = false;
         }
       },
-      compareScenariosApi: async (fromKey: string, toKey: string) => {
-        const caseId = ui.open?.id;
-        const scenarios = liveCaseBundle?.scenarios;
-        if (!caseId || !scenarios) return;
-        if (fromKey !== 'current' && toKey !== 'current' && !scenarios.headers.length) return;
-        try {
-          const left = compareSelectorToApi(fromKey, scenarios.headers, scenarios.viewsById);
-          const right = compareSelectorToApi(toKey, scenarios.headers, scenarios.viewsById);
-          if (!left || !right) {
-            if (fromKey === 'base' || toKey === 'base') return;
-            throw new Error('Saved scenario not found — refresh the simulator');
-          }
-          const result = (await runScenarioCompare(caseId, left, right)) as import('./apiTypes').ApiScenarioComparison;
-          const currentSide =
-            fromKey === 'current'
-              ? result.left
-              : toKey === 'current'
-                ? result.right
-                : null;
-          const preview =
-            currentSide && typeof currentSide === 'object'
-              ? ((currentSide as { financial_preview?: Record<string, unknown> }).financial_preview ?? null)
-              : null;
-          setLiveCaseBundle((b) => {
-            if (!b?.scenarios) return b;
-            return {
-              ...b,
-              financial: preview ?? b.financial,
-              scenarios: { ...b.scenarios, compare: result, compareKey: `${fromKey}|${toKey}` },
-            };
-          });
-        } catch (e) {
-          toast(liveApiErrorMessage(e));
-        }
-      },
+      compareScenariosApi,
     }),
-    [liveCaseBundle?.draftRevision, liveCaseBundle?.scenarios, openCaseHydrated, refreshScenariosForCase, setUi, toast, ui.open?.id, ui.work],
+    [
+      compareScenariosApi,
+      liveCaseBundle?.draftRevision,
+      openCaseHydrated,
+      refreshScenariosForCase,
+      setUi,
+      toast,
+      ui.open?.id,
+      ui.work,
+    ],
   );
 
   const signOut = useCallback(async () => {

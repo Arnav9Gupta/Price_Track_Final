@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { VALUE_POLICY } from '../../domain/constants';
 import { esc, fT, money, pc } from '../../domain/format';
 import { costOk, canEditCase, revOk, demoRateEditable } from '../../domain/permissions';
@@ -34,34 +34,59 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   const open = useOpenCase();
   const c = open?.case;
   const v = open?.version;
-  const compare =
-    c && v && ui.scenarioCompare?.caseId === c.id && ui.scenarioCompare.version === v.n
-      ? ui.scenarioCompare
-      : c && v
-        ? {
-            caseId: c.id,
-            version: v.n,
-            from:
-              mode === 'live'
-                ? v.baseScenarioMissing || v.baseScenarioDeleted
-                  ? 'current'
-                  : 'base'
-                : v.baseScenarioDeleted
-                  ? 'current'
-                  : 'base',
-            to: 'current',
-          }
-        : { caseId: '', version: 0, from: 'current', to: 'current' };
+  const simulatorOpen = Boolean(c && ui.scenarioOpen?.caseId === c.id);
+  const compare = useMemo(() => {
+    if (c && v && ui.scenarioCompare?.caseId === c.id && ui.scenarioCompare.version === v.n) {
+      return ui.scenarioCompare;
+    }
+    if (c && v) {
+      return {
+        caseId: c.id,
+        version: v.n,
+        from:
+          mode === 'live'
+            ? v.baseScenarioMissing || v.baseScenarioDeleted
+              ? 'current'
+              : 'base'
+            : v.baseScenarioDeleted
+              ? 'current'
+              : 'base',
+        to: 'current',
+      };
+    }
+    return { caseId: '', version: 0, from: 'current', to: 'current' };
+  }, [
+    c?.id,
+    v?.n,
+    v?.baseScenarioMissing,
+    v?.baseScenarioDeleted,
+    mode,
+    ui.scenarioCompare?.caseId,
+    ui.scenarioCompare?.version,
+    ui.scenarioCompare?.from,
+    ui.scenarioCompare?.to,
+  ]);
+
+  const scenarioRefreshRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (mode !== 'live' || !liveActions || !c || ui.scenarioOpen?.caseId !== c.id) return;
+    if (!simulatorOpen || mode !== 'live' || !liveActions || !c) return;
+    const token = c.id;
+    if (scenarioRefreshRef.current === token) return;
+    scenarioRefreshRef.current = token;
     void liveActions.refreshScenarios();
-  }, [c?.id, liveActions, mode, ui.scenarioOpen?.caseId]);
+  }, [c?.id, liveActions, mode, simulatorOpen]);
 
   useEffect(() => {
-    if (mode !== 'live' || !liveActions || !c) return;
+    if (!simulatorOpen) {
+      scenarioRefreshRef.current = null;
+    }
+  }, [simulatorOpen]);
+
+  useEffect(() => {
+    if (!simulatorOpen || mode !== 'live' || !liveActions || !c) return;
     void liveActions.compareScenariosApi(compare.from, compare.to);
-  }, [c?.id, compare.from, compare.to, liveActions, mode]);
+  }, [c?.id, compare.from, compare.to, liveActions, mode, simulatorOpen]);
 
   if (!open || !ui.work || !c || !v) return null;
   const editable = canEditCase(c, user, ui.open!.v, mode, liveCaseBundle);
@@ -171,14 +196,14 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
             {snap.created ? ` · ${fT(snap.created)}` : ''}
           </small>
         </td>
-        <td className="r">
-          {formatScenarioMetric(snap, 'cost', (val, kind) => cell(val, kind, user, db, mode))}
+        <td className="r scenario-metric-cell">
+          {metricCell(snap, 'cost', user, db, mode)}
         </td>
-        <td className="r">
-          {formatScenarioMetric(snap, 'rev', (val, kind) => cell(val, kind, user, db, mode))}
+        <td className="r scenario-metric-cell">
+          {metricCell(snap, 'rev', user, db, mode)}
         </td>
-        <td className="r">
-          {formatScenarioMetric(snap, 'cm', (val, kind) => cell(val, kind, user, db, mode))}
+        <td className="r scenario-metric-cell">
+          {metricCell(snap, 'cm', user, db, mode)}
         </td>
         <td className="r">{scenarioGm(VALUE_POLICY.onshoreExpectedGM)}</td>
         <td className="r">{scenarioGm(VALUE_POLICY.offshoreExpectedGM)}</td>
@@ -517,6 +542,22 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
         </div>
       </div>
     </aside>
+  );
+}
+
+function metricCell(
+  entry: ScenarioEntry,
+  kind: 'cost' | 'rev' | 'cm',
+  user: DemoUser,
+  db: AppDatabase,
+  mode: import('../../context/AppDataContext').AppDataMode,
+) {
+  const raw = formatScenarioMetric(entry, kind, (val, field) => cell(val, field, user, db, mode));
+  const title = entry.financialBlockers?.length ? entry.financialBlockers.join(' · ') : undefined;
+  return (
+    <span className="scenario-metric-blocker" title={title && raw !== title ? title : undefined}>
+      {raw}
+    </span>
   );
 }
 

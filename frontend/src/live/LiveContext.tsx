@@ -38,6 +38,7 @@ import {
 import { compareSelectorToApi } from './liveScenarioMappers';
 import { compareRequestKey, compareSelectorKey, shouldSkipCompareFetch } from './liveScenarioCompareLifecycle';
 import { nextScenarioName } from './liveScenarioNaming';
+import { duplicateScenarioUserMessage, parseDuplicateScenarioConflict } from './liveScenarioDuplicate';
 import type { ApiScenarioComparison } from './apiTypes';
 
 const COMPARE_FAIL_COOLDOWN_MS = 12_000;
@@ -472,7 +473,12 @@ export function LiveProvider({
           setUi({ scenarioStagingWork: null });
           toast('Scenario saved · Working Draft unchanged');
         } catch (e) {
-          toast(liveApiErrorMessage(e));
+          const duplicate = parseDuplicateScenarioConflict(e);
+          if (duplicate) {
+            toast(duplicateScenarioUserMessage(duplicate, headers, undefined));
+          } else {
+            toast(liveApiErrorMessage(e));
+          }
         } finally {
           scenarioInFlight.current = false;
         }

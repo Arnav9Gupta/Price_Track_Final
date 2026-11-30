@@ -29,9 +29,12 @@ export const liveState: LiveState = {
 
 export class LiveApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** FastAPI `detail` payload when JSON (e.g. duplicate scenario conflict). */
+  detail: unknown;
+  constructor(status: number, message: string, detail?: unknown) {
     super(message);
     this.status = status;
+    this.detail = detail;
     this.name = 'LiveApiError';
   }
 }
@@ -57,7 +60,7 @@ export async function api(path: string, options: RequestInit = {}): Promise<unkn
     const detail = (body as { detail?: unknown })?.detail;
     const message =
       typeof detail === 'string' ? detail : JSON.stringify(detail || body || `HTTP ${response.status}`);
-    throw new LiveApiError(response.status, message);
+    throw new LiveApiError(response.status, message, detail);
   }
   return body;
 }

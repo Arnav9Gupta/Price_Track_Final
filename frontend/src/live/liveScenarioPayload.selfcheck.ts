@@ -26,6 +26,24 @@ const staging: WorkCopy = { ...committed, on: [row({ ppl: '3' })] };
 const overrides = buildResourceOverrides(committed, staging);
 assert.equal(overrides[id]?.people, '3');
 
+const rateCommitted: WorkCopy = {
+  ...committed,
+  on: [row({ rateSnapshot: { cost: 50, price: 100 } })],
+};
+const rateStaging: WorkCopy = {
+  ...rateCommitted,
+  on: [row({ rateSnapshot: { cost: 55, price: 100 } })],
+};
+const rateOverrides = buildResourceOverrides(rateCommitted, rateStaging);
+assert.equal(rateOverrides[id]?.effective_cost_rate, '55');
+
+const demoStaging: WorkCopy = {
+  ...committed,
+  on: [row({ demoRateInputs: { cost: 60, price: 100 } })],
+};
+const demoOverrides = buildResourceOverrides(committed, demoStaging);
+assert.equal(demoOverrides[id]?.effective_cost_rate, '60');
+
 const headersWithBase: ApiScenarioHeader[] = [
   {
     scenario_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',

@@ -8,40 +8,45 @@ const icon = (paths: ReactNode) => (
 );
 
 export function HostNav() {
-  const { db, ui } = usePreview();
+  const { db, ui, mode } = usePreview();
   const caseCount = db.cases.length;
+  const activeTitle = mode === 'live' ? 'Pricing Track' : 'Price Tracker';
 
   return (
-    <div className="nav" role="tablist">
+    <div className={`nav ${mode === 'live' ? 'pt-live-hostnav' : ''}`} role="tablist">
       <div className="hostbar">
-        <span className="pt-tab pt-placeholder" title="Not part of this wireframe">
-          {icon(
-            <>
-              <circle cx="9" cy="8" r="3" />
-              <path d="M3 21v-3a6 6 0 0 1 12 0v3M17 5a3 3 0 0 1 0 6m1 4a5 5 0 0 1 3 4" />
-            </>,
-          )}
-          PL Assignment <i className="pt-count amber">17</i>
-        </span>
-        <span className="pt-tab pt-placeholder" title="Not part of this wireframe">
-          {icon(
-            <>
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8M8 16h5" />
-            </>,
-          )}
-          Create Project <i className="pt-count blue">4</i>
-        </span>
-        <span className="pt-tab pt-placeholder" title="Not part of this wireframe">
-          {icon(<path d="M3 7V5h6l2 3h10l-3 12H3V7h18" />)}
-          Projects <i className="pt-count green">17</i>
-        </span>
+        {mode === 'live' ? null : (
+          <>
+            <span className="pt-tab pt-placeholder" title="Not part of this wireframe">
+              {icon(
+                <>
+                  <circle cx="9" cy="8" r="3" />
+                  <path d="M3 21v-3a6 6 0 0 1 12 0v3M17 5a3 3 0 0 1 0 6m1 4a5 5 0 0 1 3 4" />
+                </>,
+              )}
+              PL Assignment <i className="pt-count amber">17</i>
+            </span>
+            <span className="pt-tab pt-placeholder" title="Not part of this wireframe">
+              {icon(
+                <>
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8M8 16h5" />
+                </>,
+              )}
+              Create Project <i className="pt-count blue">4</i>
+            </span>
+            <span className="pt-tab pt-placeholder" title="Not part of this wireframe">
+              {icon(<path d="M3 7V5h6l2 3h10l-3 12H3V7h18" />)}
+              Projects <i className="pt-count green">17</i>
+            </span>
+          </>
+        )}
         <b className="pt-tab pt-active">
           {icon(
             <>
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8M8 16h5" />
             </>,
           )}
-          Price Tracker <i className="pt-count violet">{caseCount}</i>
+          {activeTitle} <i className="pt-count violet">{caseCount}</i>
         </b>
       </div>
       <div className="pt-tabtools">

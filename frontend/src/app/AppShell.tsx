@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Header } from '../components/layout/Header';
 import { Rail } from '../components/layout/Rail';
 import { ProfileMenu } from '../components/layout/ProfileMenu';
@@ -10,12 +10,23 @@ import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { useAppData } from '../context/AppDataContext';
 
 export function AppShell({ children }: { children?: ReactNode }) {
+  const { mode } = useAppData();
+  const live = mode === 'live';
+
+  useEffect(() => {
+    if (!live) return;
+    document.body.classList.add('pt-live-app');
+    return () => document.body.classList.remove('pt-live-app');
+  }, [live]);
+
   return (
     <>
       <Header />
-      <div id="wrap">
-        <Rail />
-        <main id="main">{children ?? <AppMain />}</main>
+      <div id="wrap" className={live ? 'pt-live-shell' : undefined}>
+        {!live ? <Rail /> : null}
+        <main id="main" className={live ? 'pt-live-main' : undefined}>
+          {children ?? <AppMain />}
+        </main>
       </div>
       <ProfileMenu />
       <CaseOverlay />

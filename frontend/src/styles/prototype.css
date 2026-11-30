@@ -318,3 +318,10 @@ input[type=checkbox]:disabled{cursor:default;opacity:.65}.pt-access-chip{display
 .mn-live-note{margin:10px 0 0;font-size:11px;line-height:1.45}
 .mn-live-foot{padding:10px 8px 4px;border-top:1px solid var(--bd2);margin-top:6px}
 
+/* Live Mode shell — no ProjectTrack rail; full-width workspace. */
+body.pt-live-app #wrap.pt-live-shell{display:flex;width:100%;min-width:0}
+body.pt-live-app #wrap.pt-live-shell #main.pt-live-main{flex:1;min-width:0}
+body.pt-live-app .nav.pt-live-hostnav,body.pt-live-app .nav{left:24px;right:24px}
+@media(max-width:760px){body.pt-live-app .nav.pt-live-hostnav,body.pt-live-app .nav{left:10px;right:8px}}
+body.pt-live-app #hd .brand strong{border-left:0;padding-left:0}
+

@@ -66,6 +66,7 @@ export type AppDataContextValue = {
   liveCaseLoading?: boolean;
   liveActions?: LiveCaseActions;
   signOut?: () => Promise<void>;
+  switchDevPersona?: (email: string) => Promise<void>;
 };
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);

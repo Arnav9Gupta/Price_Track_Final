@@ -7,7 +7,7 @@ import {
 } from '../context/AppDataContext';
 import type { AppDatabase, NavEntry, OdcRow, UiState } from '../domain/types';
 import { defaultUiState } from '../state/defaultUi';
-import { latest } from '../domain/permissions';
+import { adminAreas, latest } from '../domain/permissions';
 import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
 import {
   fetchSession,
@@ -15,6 +15,7 @@ import {
   loadOpportunities,
   loadPricingCases,
   logout,
+  switchDevPersona,
   postApprovalSubmit,
   putAdditionalCosts,
   saveDraftRevision,
@@ -39,7 +40,8 @@ import { compareSelectorToApi } from './liveScenarioMappers';
 import { compareRequestKey, compareSelectorKey, shouldSkipCompareFetch } from './liveScenarioCompareLifecycle';
 import { nextScenarioName } from './liveScenarioNaming';
 import { duplicateScenarioUserMessage, parseDuplicateScenarioConflict } from './liveScenarioDuplicate';
-import { LOCAL_DEV_PERSONAS } from './localDevPersonas';
+import { demoUserForSessionEmail, LOCAL_DEV_PERSONAS, personaUidForEmail } from './localDevPersonas';
+import { defaultFilters } from '../state/defaultUi';
 import type { ApiScenarioComparison } from './apiTypes';
 
 const COMPARE_FAIL_COOLDOWN_MS = 12_000;
@@ -82,31 +84,35 @@ export function LiveProvider({
   const compareErrorToastedRef = useRef<Set<string>>(new Set());
 
   const [sessionUserId, setSessionUserId] = useState('');
+  const [activeSessionEmail, setActiveSessionEmail] = useState(sessionEmail);
+
+  useEffect(() => {
+    setActiveSessionEmail(sessionEmail);
+  }, [sessionEmail]);
 
   useEffect(() => {
     void fetchSession()
       .then((s) => {
+        if (s.email) setActiveSessionEmail(s.email);
         if (s.user_id) setSessionUserId(s.user_id);
+        const uid = s.email ? personaUidForEmail(s.email) : undefined;
+        if (uid) {
+          setUiState((prev) => (prev.uid === uid ? prev : { ...prev, uid }));
+        }
       })
       .catch(() => undefined);
   }, []);
 
   const user = useMemo(() => {
-    const persona = LOCAL_DEV_PERSONAS.find((p) => p.email.toLowerCase() === sessionEmail.toLowerCase());
-    return {
-      id: sessionUserId || 'authenticated',
-      name: persona?.name ?? sessionEmail,
-      role:
-        persona?.role ??
-        (liveCaseBundle?.resourcesWritable === true
-          ? 'Tech COE workspace write (server-verified)'
-          : liveCaseBundle?.resourcesWritable === false
-            ? 'Signed in · read-only on this draft'
-            : 'Signed in · FastAPI session (RBAC enforced on save)'),
-      cls: 'est' as const,
-      cost: true,
-    };
-  }, [liveCaseBundle?.resourcesWritable, sessionEmail, sessionUserId]);
+    const mapped = demoUserForSessionEmail(activeSessionEmail, sessionUserId);
+    if (liveCaseBundle?.resourcesWritable === false && mapped.cls === 'est') {
+      return {
+        ...mapped,
+        role: mapped.role || 'Signed in · read-only on this draft',
+      };
+    }
+    return mapped;
+  }, [activeSessionEmail, liveCaseBundle?.resourcesWritable, sessionUserId]);
 
   const persist = useCallback(() => undefined, []);
 
@@ -536,6 +542,54 @@ export function LiveProvider({
     window.location.reload();
   }, []);
 
+  const switchDevPersonaLive = useCallback(
+    async (email: string) => {
+      const normalized = email.trim().toLowerCase();
+      if (normalized === activeSessionEmail.trim().toLowerCase()) return;
+      const persona = LOCAL_DEV_PERSONAS.find((p) => p.email.toLowerCase() === normalized);
+      try {
+        const result = await switchDevPersona(email);
+        const session = await fetchSession();
+        const nextEmail = (session.email ?? result.email ?? email).trim();
+        const nextUserId = session.user_id ?? result.user_id ?? '';
+        const uid = personaUidForEmail(nextEmail) ?? personaUidForEmail(email);
+        setActiveSessionEmail(nextEmail);
+        setSessionUserId(nextUserId);
+        setLiveCaseBundle(null);
+        compareInFlightRef.current = null;
+        compareFailedAtRef.current.clear();
+        compareErrorToastedRef.current.clear();
+        setUiState((prev) => {
+          const page = prev.page === 'admin' && uid && !adminAreas(uid).length ? 'cases' : prev.page;
+          return {
+            ...prev,
+            uid: uid ?? prev.uid,
+            page,
+            menu: null,
+            open: null,
+            work: null,
+            dirty: false,
+            navStack: [],
+            adm: null,
+            f: defaultFilters(),
+            pg: 0,
+            scenarioOpen: null,
+            scenarioStagingWork: null,
+            additionalDraft: null,
+            overlayExpanded: false,
+            caseScrollAnchor: 0,
+          };
+        });
+        await reloadDashboard();
+        toast(`Switched to ${persona?.name ?? nextEmail}`);
+      } catch (e) {
+        toast(`Identity switch failed: ${liveApiErrorMessage(e)}`);
+        throw e;
+      }
+    },
+    [activeSessionEmail, reloadDashboard, toast],
+  );
+
   const value = useMemo<AppDataContextValue>(
     () => ({
       mode: 'live',
@@ -553,11 +607,12 @@ export function LiveProvider({
       deckBack,
       ask,
       resolveDialog,
-      liveSessionEmail: sessionEmail,
+      liveSessionEmail: activeSessionEmail,
       liveCaseBundle,
       liveCaseLoading,
       liveActions,
       signOut,
+      switchDevPersona: switchDevPersonaLive,
     }),
     [
       db,
@@ -574,11 +629,12 @@ export function LiveProvider({
       deckBack,
       ask,
       resolveDialog,
-      sessionEmail,
+      activeSessionEmail,
       liveCaseBundle,
       liveCaseLoading,
       liveActions,
       signOut,
+      switchDevPersonaLive,
     ],
   );
 

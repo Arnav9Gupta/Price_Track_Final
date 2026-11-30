@@ -3,10 +3,10 @@ import { USERS } from '../../domain/constants';
 import { defaultFilters } from '../../state/defaultUi';
 import { usePreview } from '../../preview/PreviewContext';
 import { LOCAL_DEV_PERSONAS } from '../../live/localDevPersonas';
-import { switchDevPersona } from '../../services/liveApiAdapter';
 
 export function ProfileMenu() {
-  const { ui, setUi, db, setDb, user, resetAll, closeCase, openCase, mode, signOut, liveSessionEmail } = usePreview();
+  const { ui, setUi, db, setDb, user, resetAll, closeCase, openCase, mode, signOut, liveSessionEmail, switchDevPersona } =
+    usePreview();
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -76,15 +76,11 @@ export function ProfileMenu() {
         setUi({ menu: null });
         return;
       }
+      if (!switchDevPersona) {
+        return;
+      }
       setUi({ menu: null });
-      void switchDevPersona(email)
-        .then(() => {
-          closeCase();
-          window.location.reload();
-        })
-        .catch(() => {
-          window.location.reload();
-        });
+      void switchDevPersona(email).catch(() => undefined);
     };
 
     return (

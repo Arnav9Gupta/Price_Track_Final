@@ -10,6 +10,7 @@ import {
   viewScenario,
 } from '../services/liveApiAdapter';
 import { scenarioViewToEntry } from './liveScenarioMappers';
+import { parseScenarioDisplayNumber } from './liveScenarioNaming';
 import { findCase } from '../preview/previewActions';
 import { latest } from '../domain/permissions';
 
@@ -48,7 +49,25 @@ export function mergeScenariosIntoCase(db: AppDatabase, caseId: string, state: L
   }
   version.scenarios = savedHeaders.map((h, i) => {
     const view = state.viewsById[h.scenario_id];
-    return view ? scenarioViewToEntry(view, i + 1) : scenarioViewToEntry({ ...h, revision: '', resources: [], additional_costs: [], last_modified_at: null, snapshot_contract: 'legacy-unverified', financial_preview: null, financial_blockers: [], stored_result: {}, current_draft_revision: '', stale: true } as ApiScenarioView, i + 1);
+    const displayId = parseScenarioDisplayNumber(h.scenario_name, i + 1);
+    return view
+      ? scenarioViewToEntry(view, displayId)
+      : scenarioViewToEntry(
+          {
+            ...h,
+            revision: '',
+            resources: [],
+            additional_costs: [],
+            last_modified_at: null,
+            snapshot_contract: 'legacy-unverified',
+            financial_preview: null,
+            financial_blockers: [],
+            stored_result: {},
+            current_draft_revision: '',
+            stale: true,
+          } as ApiScenarioView,
+          displayId,
+        );
   });
   version.scenarioNext = (version.scenarios?.length ?? 0) + 1;
   if (idx >= 0) nextCase.vs[idx] = version;

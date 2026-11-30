@@ -20,12 +20,12 @@ const blockedView = {
   additional_costs: [],
   financial_preview: null,
   financial_blockers: ['Legacy/incomplete snapshot cannot be edited, applied or independently recalculated'],
-  stale: true,
+  stale: false,
 } as unknown as ApiScenarioView;
 
 const entry = scenarioViewToEntry(blockedView, 1);
 assert.equal(entry.result.cost, null);
-assert.match(formatScenarioMetric(entry, 'cost', (v) => String(v)), /Legacy\/incomplete/);
+assert.equal(formatScenarioMetric(entry, 'cost', (v) => String(v)), 'Unavailable');
 
 const preview = {
   provisional_total_cost: '712580',
@@ -71,6 +71,6 @@ const stale: ScenarioEntry = {
   scenarioId: 1,
   inputs: entry.inputs,
 };
-assert.match(formatScenarioMetric(stale, 'rev', (v) => String(v)), /Stale snapshot/);
+assert.equal(formatScenarioMetric(stale, 'rev', (v) => String(v)), 'Stale snapshot');
 
 console.log('liveScenarioFinancial.selfcheck: ok');

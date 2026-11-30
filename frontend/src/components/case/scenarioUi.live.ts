@@ -32,8 +32,7 @@ export function liveCompareSourceNote(
     return 'Comparison metrics use the scenario engine on saved snapshot inputs (GET /scenarios/compare).';
   }
   return (
-    'Compare “Current Draft” uses the scenario compare path (scenario engine + committed Additional Costs at request time). ' +
-    'The scenario table may show GET /draft/financial-summary until compare finishes — provisional totals can differ when draft assumptions (e.g. bench %) differ from the fixed 5% Step 6E bench in financial-summary, or when the draft changed between loads.'
+    'Compare uses GET /scenarios/compare (scenario engine). Current Draft row totals use GET /draft/financial-summary only — contracts may differ; totals are not auto-synchronized.'
   );
 }
 

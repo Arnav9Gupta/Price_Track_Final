@@ -36,12 +36,8 @@ import {
   runScenarioCompare,
 } from './liveScenarioSync';
 import { compareSelectorToApi } from './liveScenarioMappers';
-import {
-  compareRequestKey,
-  compareSelectorKey,
-  financialPreviewFingerprint,
-  shouldSkipCompareFetch,
-} from './liveScenarioCompareLifecycle';
+import { compareRequestKey, compareSelectorKey, shouldSkipCompareFetch } from './liveScenarioCompareLifecycle';
+import { nextScenarioName } from './liveScenarioNaming';
 import type { ApiScenarioComparison } from './apiTypes';
 
 const COMPARE_FAIL_COOLDOWN_MS = 12_000;
@@ -326,22 +322,11 @@ export function LiveProvider({
       compareInFlightRef.current = requestKey;
       try {
         const result = (await runScenarioCompare(caseId, left, right)) as ApiScenarioComparison;
-        const currentSide =
-          fromKey === 'current' ? result.left : toKey === 'current' ? result.right : null;
-        const preview =
-          currentSide && typeof currentSide === 'object'
-            ? ((currentSide as { financial_preview?: Record<string, unknown> }).financial_preview ?? null)
-            : null;
 
         setLiveCaseBundle((b) => {
           if (!b?.scenarios) return b;
-          const nextFin =
-            preview && financialPreviewFingerprint(preview) !== financialPreviewFingerprint(b.financial)
-              ? preview
-              : b.financial;
           return {
             ...b,
-            financial: nextFin,
             scenarios: { ...b.scenarios, compare: result, compareKey: selectorKey },
           };
         });
@@ -463,11 +448,10 @@ export function LiveProvider({
         if (!caseId || !committed) return;
         if (scenarioInFlight.current) return;
         const headers = liveCaseBundleRef.current?.scenarios?.headers ?? [];
-        const savedCount = headers.filter((h) => h.scenario_kind === 'Saved').length;
         scenarioInFlight.current = true;
         try {
           const overrides = buildResourceOverrides(committed, staging);
-          const body = overridesToCreateBody(`Scenario ${savedCount + 1}`, overrides);
+          const body = overridesToCreateBody(nextScenarioName(headers), overrides);
           await runCreateScenario(caseId, body);
           await refreshScenariosForCase(caseId);
           setUi({ scenarioStagingWork: null });
@@ -478,7 +462,7 @@ export function LiveProvider({
           scenarioInFlight.current = false;
         }
       },
-      applyScenarioApi: async (scenarioId: string, revision: string) => {
+      applyScenarioApi: async (scenarioId: string, revision: string, scenarioLabel: string) => {
         const caseId = ui.open?.id;
         if (!caseId) return;
         if (scenarioInFlight.current) return;
@@ -488,7 +472,7 @@ export function LiveProvider({
           await openCaseHydrated(caseId);
           await refreshScenariosForCase(caseId);
           setUi({ scenarioStagingWork: null, dirty: false, additionalDraft: null });
-          toast('Scenario applied to Working Draft');
+          toast(`${scenarioLabel} applied to Working Draft`);
         } catch (e) {
           toast(liveApiErrorMessage(e));
         } finally {

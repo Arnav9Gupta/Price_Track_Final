@@ -12,6 +12,7 @@ import {
 } from './liveScenarioMappers';
 import type { ApiScenarioHeader, ApiScenarioView } from './apiTypes';
 import type { ScenarioEntry } from '../domain/types';
+import { BENCH_BLOCKER, describeSnapshotFinancialUnavailable } from './liveScenarioFinancial';
 
 const blockedView = {
   scenario_id: '00000000-0000-4000-8000-000000000001',
@@ -72,5 +73,8 @@ const stale: ScenarioEntry = {
   inputs: entry.inputs,
 };
 assert.equal(formatScenarioMetric(stale, 'rev', (v) => String(v)), 'Stale snapshot');
+
+assert.match(describeSnapshotFinancialUnavailable([BENCH_BLOCKER]), /10\.00%/);
+assert.match(describeSnapshotFinancialUnavailable([BENCH_BLOCKER]), /5%/);
 
 console.log('liveScenarioFinancial.selfcheck: ok');

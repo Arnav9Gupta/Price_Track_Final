@@ -25,6 +25,7 @@ import {
 import type { AppDatabase, DemoUser, ScenarioEntry } from '../../domain/types';
 import { scenarioComparisonRows } from './scenarioUi';
 import { liveCompareSourceNote, liveScenarioComparisonRows } from './scenarioUi.live';
+import { describeSnapshotFinancialUnavailable } from '../../live/liveScenarioFinancial';
 import { ResourceTable } from './ResourceTable';
 import { AdditionalCosts } from './AdditionalCosts';
 import { clone } from '../../domain/format';
@@ -285,9 +286,16 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     );
   };
 
+  const comparePayload = liveCaseBundle?.scenarios?.compare;
+  const compareBlockers = comparePayload?.comparison_blockers ?? [];
+  const compareFinancialNote =
+    mode === 'live' && compareBlockers.length
+      ? describeSnapshotFinancialUnavailable(compareBlockers)
+      : '';
+
   const rows =
-    mode === 'live' && liveCaseBundle?.scenarios?.compare
-      ? liveScenarioComparisonRows(liveCaseBundle.scenarios.compare, user, db, mode)
+    mode === 'live' && comparePayload
+      ? liveScenarioComparisonRows(comparePayload, user, db, mode)
       : scenarioComparisonRows(c, v, work, compare, user, db);
 
   return (
@@ -334,9 +342,17 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
           {mode === 'live' && (
             <>
               <ScenarioFinancialNotice blockers={draftFinancialBlockers} warnings={draftFinancialWarnings} />
+              {compareBlockers.length ? (
+                <ScenarioFinancialNotice blockers={compareBlockers} warnings={[]} />
+              ) : null}
               <p className="mut" style={{ fontSize: 12, margin: '4px 0 8px' }}>
-                {liveCompareSourceNote(compare, !!liveCaseBundle?.scenarios?.compare)}
+                {liveCompareSourceNote(compare, !!comparePayload)}
               </p>
+              {compareFinancialNote ? (
+                <p className="mut" style={{ fontSize: 12, margin: '0 0 8px' }}>
+                  {compareFinancialNote}
+                </p>
+              ) : null}
             </>
           )}
           <div className="scenario-compare-result" id="scenario-compare-result">

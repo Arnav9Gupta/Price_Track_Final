@@ -28,12 +28,20 @@ export function buildResourceOverrides(
       const covered = row.covered === 'Yes' || bill === 1;
       const baseCovered = base.covered === 'Yes' || baseBill === 1;
       if (covered !== baseCovered) patch.unused_capacity_covered = covered;
-      const cost = row.rateSnapshot?.cost;
-      const baseCost = base.rateSnapshot?.cost;
-      if (cost != null && cost !== baseCost) patch.effective_cost_rate = String(cost);
-      const price = row.rateSnapshot?.price;
-      const basePrice = base.rateSnapshot?.price;
-      if (price != null && price !== basePrice) patch.effective_price_rate = String(price);
+      const cost = row.rateSnapshot?.cost ?? row.demoRateInputs?.cost;
+      const baseCost = base.rateSnapshot?.cost ?? base.demoRateInputs?.cost;
+      if (cost != null && baseCost != null && Number(cost) !== Number(baseCost)) {
+        patch.effective_cost_rate = String(cost);
+      } else if (cost != null && baseCost == null && Number.isFinite(Number(cost))) {
+        patch.effective_cost_rate = String(cost);
+      }
+      const price = row.rateSnapshot?.price ?? row.demoRateInputs?.price;
+      const basePrice = base.rateSnapshot?.price ?? base.demoRateInputs?.price;
+      if (price != null && basePrice != null && Number(price) !== Number(basePrice)) {
+        patch.effective_price_rate = String(price);
+      } else if (price != null && basePrice == null && Number.isFinite(Number(price))) {
+        patch.effective_price_rate = String(price);
+      }
       if ((row.notes || '') !== (base.notes || '')) patch.notes = row.notes?.trim() || null;
       if ((row.location || '') !== (base.location || '')) patch.location_type = row.location?.trim() || null;
       if (Object.keys(patch).length) {
@@ -43,6 +51,10 @@ export function buildResourceOverrides(
     }
   }
   return overrides;
+}
+
+export function stagingOverrideCount(committed: WorkCopy, staging: WorkCopy): number {
+  return Object.keys(buildResourceOverrides(committed, staging)).length;
 }
 
 export function overridesToCreateBody(

@@ -11,8 +11,15 @@ const METRICS: Array<{ key: keyof NonNullable<ApiScenarioComparison['financial_d
   { key: 'saved_additional_cost', label: 'Additional Costs in total (saved)', kind: 'money' },
 ];
 
-function fmtNum(val: unknown, kind: 'money' | 'cm', user: DemoUser, db: AppDatabase, mode: AppDataMode) {
-  if (val == null) return '—';
+function fmtNum(
+  val: unknown,
+  kind: 'money' | 'cm',
+  user: DemoUser,
+  db: AppDatabase,
+  mode: AppDataMode,
+  blocked: boolean,
+) {
+  if (val == null) return blocked ? 'Unavailable' : '—';
   const n = Number(val);
   if (!Number.isFinite(n)) return '—';
   const visible = costOk(user, db, mode);
@@ -58,6 +65,7 @@ export function liveScenarioComparisonRows(
   mode: AppDataMode,
 ) {
   const financials = compare?.financial_differences;
+  const previewBlocked = Boolean(compare?.comparison_blockers?.length);
   const peopleDiff = compare?.resources?.length
     ? compare.resources.filter((r) => r.change === 'matched' && r.differences && Object.values(r.differences as Record<string, unknown>).some((d) => d != null && Number(d) !== 0)).length
     : 0;
@@ -102,11 +110,13 @@ export function liveScenarioComparisonRows(
     if (diffVal != null && Number.isFinite(Number(diffVal))) {
       const d = Number(diffVal);
       diff = d === 0 ? 'No change' : (d > 0 ? '↑ ' : '↓ ') + (kind === 'cm' ? Math.abs(d * 100).toFixed(1) + ' pp' : money(Math.abs(d)));
+    } else if (previewBlocked && leftVal == null && rightVal == null) {
+      diff = compare.comparison_blockers?.[0] ?? 'Blocked by financial governance';
     }
     return {
       label,
-      left: fmtNum(leftVal, kind, user, db, mode),
-      right: fmtNum(rightVal, kind, user, db, mode),
+      left: fmtNum(leftVal, kind, user, db, mode, previewBlocked),
+      right: fmtNum(rightVal, kind, user, db, mode, previewBlocked),
       diff,
     };
   });

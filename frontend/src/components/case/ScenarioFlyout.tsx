@@ -2,12 +2,9 @@ import { useEffect, useMemo, useRef } from 'react';
 import { VALUE_POLICY } from '../../domain/constants';
 import { esc, fT, money, pc } from '../../domain/format';
 import { costOk, canEditCase, revOk, demoRateEditable } from '../../domain/permissions';
-import {
-  currentDraftScenarioResult,
-  financialToResult,
-  formatScenarioMetric,
-  scenarioPreviewFromCompareSide,
-} from '../../live/liveScenarioMappers';
+import { currentDraftScenarioResult, formatScenarioMetric } from '../../live/liveScenarioMappers';
+import { displayScenarioLabel } from '../../live/liveScenarioNaming';
+import { ScenarioFinancialNotice } from './ScenarioFinancialNotice';
 import {
   ensureScenarioBase,
   makeScenario,
@@ -100,35 +97,31 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
         : ensureScenarioBase(c, v);
   const shown = ui.scenarioShown?.caseId === c.id && ui.scenarioShown.version === v.n ? ui.scenarioShown.index : null;
   const work = ui.work;
-  const stagingWork = ui.scenarioStagingWork ?? work;
+  const editingCurrentDraft = shown === -2;
+  const stagingWork =
+    mode === 'live' && editingCurrentDraft ? (ui.scenarioStagingWork ?? work) : work;
   const current =
     mode === 'live'
-      ? (() => {
-          const cmp = liveCaseBundle?.scenarios?.compare;
-          const useCompare =
-            cmp &&
-            (compare.from === 'current' || compare.to === 'current') &&
-            liveCaseBundle?.scenarios?.compareKey === `${compare.from}|${compare.to}`;
-          const fromCompare = useCompare
-            ? financialToResult(
-                scenarioPreviewFromCompareSide(
-                  compare.from === 'current'
-                    ? (cmp.left as Record<string, unknown>)
-                    : (cmp.right as Record<string, unknown>),
-                ),
-              )
-            : null;
-          return fromCompare ?? currentDraftScenarioResult(liveCaseBundle?.financial ?? null);
-        })()
+      ? currentDraftScenarioResult(liveCaseBundle?.financial ?? null)
       : scenarioResult(c, v, work);
-  const currentMetricsSource =
-    mode === 'live' && liveCaseBundle?.scenarios?.compareKey === `${compare.from}|${compare.to}` && (compare.from === 'current' || compare.to === 'current')
-      ? 'compare'
-      : 'financial-summary';
-  const fpCurrent = scenarioFingerprint(makeScenario(c, v, stagingWork).inputs);
+  const fpBasis = editingCurrentDraft && mode === 'live' ? stagingWork : work;
+  const fpCurrent = scenarioFingerprint(makeScenario(c, v, fpBasis).inputs);
+  const draftFinancialBlockers =
+    mode === 'live' && liveCaseBundle?.financial
+      ? (Array.isArray((liveCaseBundle.financial as { blockers?: unknown }).blockers)
+          ? ((liveCaseBundle.financial as { blockers: string[] }).blockers ?? [])
+          : [])
+      : [];
+  const draftFinancialWarnings =
+    mode === 'live' && liveCaseBundle?.financial
+      ? (Array.isArray((liveCaseBundle.financial as { warnings?: unknown }).warnings)
+          ? ((liveCaseBundle.financial as { warnings: string[] }).warnings ?? [])
+          : [])
+      : [];
 
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
-    const base = mode === 'live' ? stagingWork : work;
+    if (mode === 'live' && !editingCurrentDraft) return;
+    const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
     const next = { ...base, on: [...base.on], off: [...base.off] };
     const arr = side === 'Onshore' ? next.on : next.off;
     const row = { ...arr[index], [field]: value } as (typeof arr)[0];
@@ -144,6 +137,10 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
 
   const save = () => {
     if (mode === 'live' && liveActions) {
+      if (!editingCurrentDraft) {
+        toast('Open Current Draft to capture a new saved scenario');
+        return;
+      }
       if (scenarioBusy.current) return;
       scenarioBusy.current = true;
       void liveActions.saveScenarioCapture(stagingWork).finally(() => {
@@ -168,10 +165,25 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
         toast('Scenario revision unavailable — reload the simulator');
         return;
       }
+      const label =
+        index === -1
+          ? 'Base Scenario'
+          : displayScenarioLabel(snap.scenarioName, snap.scenarioId ?? index + 1);
+      if (
+        (await ask(
+          'Apply scenario',
+          `Apply ${label} to the Working Draft? Save is separate — resource rows change only after Apply.`,
+          [
+            { label: 'Cancel', value: 'n' },
+            { label: 'Apply', value: 'y', className: 'p' },
+          ],
+        )) !== 'y'
+      )
+        return;
       if (scenarioBusy.current) return;
       scenarioBusy.current = true;
       void liveActions
-        .applyScenarioApi(snap.apiScenarioId, snap.revision)
+        .applyScenarioApi(snap.apiScenarioId, snap.revision, label)
         .finally(() => {
           scenarioBusy.current = false;
         });
@@ -208,7 +220,16 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
         <td className="r">{scenarioGm(VALUE_POLICY.onshoreExpectedGM)}</td>
         <td className="r">{scenarioGm(VALUE_POLICY.offshoreExpectedGM)}</td>
         <td>
-          <button type="button" className="btn sm" onClick={() => setUi({ scenarioShown: shown === index ? null : { caseId: c.id, version: v.n, index } })}>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() =>
+              setUi({
+                scenarioShown: shown === index ? null : { caseId: c.id, version: v.n, index },
+                ...(mode === 'live' && index >= 0 ? { scenarioStagingWork: null } : {}),
+              })
+            }
+          >
             {shown === index ? '▾' : '▸'} View
           </button>{' '}
           {editable && index >= 0 && (
@@ -255,7 +276,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
               </button>
             </>
           )}
-          {editable && index === -1 && base && (
+          {editable && index === -1 && base && mode !== 'live' && (
             <>{active ? <span className="bd ok">Applied</span> : <button type="button" className="btn sm" onClick={() => applyIndex(-1)}>Apply</button>}</>
           )}
         </td>
@@ -301,7 +322,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     <option value="current">Current Draft</option>
                     {(v.scenarios || []).map((s) => (
                       <option key={s.scenarioId} value={'s' + s.scenarioId}>
-                        Scenario {s.scenarioId}
+                        {displayScenarioLabel(s.scenarioName, s.scenarioId ?? 0)}
                       </option>
                     ))}
                   </select>
@@ -310,9 +331,12 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
             </div>
           </div>
           {mode === 'live' && (
-            <p className="mut" style={{ fontSize: 12, margin: '4px 0 8px' }}>
-              {liveCompareSourceNote(compare, !!liveCaseBundle?.scenarios?.compare)}
-            </p>
+            <>
+              <ScenarioFinancialNotice blockers={draftFinancialBlockers} warnings={draftFinancialWarnings} />
+              <p className="mut" style={{ fontSize: 12, margin: '4px 0 8px' }}>
+                {liveCompareSourceNote(compare, !!liveCaseBundle?.scenarios?.compare)}
+              </p>
+            </>
           )}
           <div className="scenario-compare-result" id="scenario-compare-result">
             <div className="tw scenario-scroll">
@@ -369,7 +393,9 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       </td>
                     </tr>
                   ) : null}
-                {(v.scenarios || []).map((s, i) => rowLine('Scenario ' + s.scenarioId, s, i, 'Read-only'))}
+                {(v.scenarios || []).map((s, i) =>
+                  rowLine(displayScenarioLabel(s.scenarioName, s.scenarioId ?? i + 1), s, i, 'Read-only snapshot'),
+                )}
                 <tr className={`scenario-working ${shown === -2 ? 'scenario-active' : ''}`}>
                   <td>
                     <b>Current Draft</b>
@@ -378,11 +404,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       {mode === 'live' && liveCaseBundle?.draftRevision
                         ? ` · rev ${liveCaseBundle.draftRevision.slice(0, 8)}…`
                         : ''}
-                      {mode === 'live'
-                        ? currentMetricsSource === 'compare'
-                          ? ' · totals aligned with Compare (scenario engine)'
-                          : ' · totals from financial-summary'
-                        : ''}
+                      {mode === 'live' ? ' · financial-summary (Working Draft)' : ''}
                     </small>
                   </td>
                   <td className="r">{cell(current.cost, 'cost', user, db, mode)}</td>
@@ -398,7 +420,9 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                         const opening = shown !== -2;
                         setUi({
                           scenarioShown: opening ? { caseId: c.id, version: v.n, index: -2 } : null,
-                          ...(opening && mode === 'live' ? { scenarioStagingWork: clone(work) } : {}),
+                          ...(opening && mode === 'live'
+                            ? { scenarioStagingWork: ui.scenarioStagingWork ?? clone(work) }
+                            : { scenarioStagingWork: null }),
                         });
                       }}
                     >
@@ -553,12 +577,7 @@ function metricCell(
   mode: import('../../context/AppDataContext').AppDataMode,
 ) {
   const raw = formatScenarioMetric(entry, kind, (val, field) => cell(val, field, user, db, mode));
-  const title = entry.financialBlockers?.length ? entry.financialBlockers.join(' · ') : undefined;
-  return (
-    <span className="scenario-metric-blocker" title={title && raw !== title ? title : undefined}>
-      {raw}
-    </span>
-  );
+  return <span className="scenario-metric-blocker">{raw}</span>;
 }
 
 function cell(
@@ -602,11 +621,7 @@ function ScenarioReadonlyDetail({
         </b>
         <span className="bd mu">Read-only</span>
       </div>
-      {entry.financialBlockers?.length ? (
-        <p className="note wa" style={{ fontSize: 12, margin: '6px 0' }}>
-          {entry.financialBlockers.join(' · ')}
-        </p>
-      ) : null}
+      <ScenarioFinancialNotice blockers={entry.financialBlockers} />
       <div className="scenario-metrics fin" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, margin: '8px 0', fontSize: 12 }}>
         <span>
           <small className="mut">Total cost</small>

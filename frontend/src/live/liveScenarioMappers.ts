@@ -76,8 +76,7 @@ export function formatScenarioMetric(
 ): string {
   const val = entry.result[field];
   if (val != null && Number.isFinite(val)) return render(val, field);
-  if (entry.financialBlockers?.length) return entry.financialBlockers.join(' · ');
-  if (entry.stale) return 'Stale snapshot — reload scenario';
+  if (entry.stale) return 'Stale snapshot';
   return 'Unavailable';
 }
 

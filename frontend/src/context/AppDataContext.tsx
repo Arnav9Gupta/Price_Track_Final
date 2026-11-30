@@ -36,7 +36,7 @@ export type LiveCaseActions = {
   finalizeAgreement: () => Promise<void>;
   refreshScenarios: () => Promise<void>;
   saveScenarioCapture: (staging: WorkCopy) => Promise<void>;
-  applyScenarioApi: (scenarioId: string, revision: string) => Promise<void>;
+  applyScenarioApi: (scenarioId: string, revision: string, scenarioLabel: string) => Promise<void>;
   deleteScenarioApi: (scenarioId: string, revision: string) => Promise<void>;
   compareScenariosApi: (fromKey: string, toKey: string) => Promise<void>;
 };

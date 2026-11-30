@@ -14,13 +14,34 @@ import { parseScenarioDisplayNumber } from './liveScenarioNaming';
 import { findCase } from '../preview/previewActions';
 import { latest } from '../domain/permissions';
 
+function stubScenarioView(header: ApiScenarioHeader): ApiScenarioView {
+  return {
+    ...header,
+    revision: '',
+    resources: [],
+    additional_costs: [],
+    last_modified_at: null,
+    snapshot_contract: 'legacy-unverified',
+    financial_preview: null,
+    financial_blockers: [],
+    stored_result: {},
+    current_draft_revision: '',
+    stale: true,
+  } as ApiScenarioView;
+}
+
 export async function fetchScenarioCatalog(caseId: string): Promise<LiveScenarioState> {
   const headers = (await listScenarios(caseId)) as ApiScenarioHeader[];
   const viewsById: Record<string, ApiScenarioView> = {};
-  const loadIds = headers.map((h) => h.scenario_id);
-  for (const id of loadIds) {
-    viewsById[id] = (await viewScenario(caseId, id)) as ApiScenarioView;
-  }
+  await Promise.all(
+    headers.map(async (h) => {
+      try {
+        viewsById[h.scenario_id] = (await viewScenario(caseId, h.scenario_id)) as ApiScenarioView;
+      } catch {
+        viewsById[h.scenario_id] = stubScenarioView(h);
+      }
+    }),
+  );
   return {
     headers,
     viewsById,
@@ -29,10 +50,16 @@ export async function fetchScenarioCatalog(caseId: string): Promise<LiveScenario
   };
 }
 
-export function mergeScenariosIntoCase(db: AppDatabase, caseId: string, state: LiveScenarioState): AppDatabase {
+export function mergeScenariosIntoCase(
+  db: AppDatabase,
+  caseId: string,
+  state: LiveScenarioState,
+  versionN?: number,
+): AppDatabase {
   const c = findCase(db, caseId);
   if (!c) return db;
-  const v = latest(c);
+  const v =
+    versionN != null ? c.vs.find((x) => x.n === versionN) ?? latest(c) : latest(c);
   const baseHeader = state.headers.find((h) => h.scenario_kind === 'Base');
   const savedHeaders = state.headers.filter((h) => h.scenario_kind === 'Saved');
   const nextCase: PricingCase = { ...c, vs: [...c.vs] };

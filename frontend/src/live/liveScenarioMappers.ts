@@ -1,4 +1,5 @@
 import { odcDefaults } from '../domain/odc';
+import { parseScenarioDisplayNumber } from './liveScenarioNaming';
 import { mapAdditionalCosts } from './liveMappers';
 import type { OdcRow, ResourceRow, ScenarioEntry, ScenarioResult, WorkCopy } from '../domain/types';
 import type {
@@ -134,21 +135,31 @@ export function scenarioViewToEntry(
   };
 }
 
+const UUID_KEY =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export function compareSelectorToApi(
   key: string,
   headers: ApiScenarioHeader[],
-  viewsById: Record<string, ApiScenarioView>,
+  _viewsById: Record<string, ApiScenarioView>,
 ): string | null {
   if (key === 'current') return 'current';
   if (key === 'base') {
     const base = headers.find((h) => h.scenario_kind === 'Base');
     return base ? base.scenario_id : null;
   }
-  const id = Number(String(key).replace(/^s/, ''));
   const saved = headers.filter((h) => h.scenario_kind === 'Saved');
-  const header = saved[id - 1];
-  if (!header) throw new Error('Saved scenario not found');
-  return header.scenario_id;
+  const normalized = key.trim();
+  if (UUID_KEY.test(normalized)) {
+    const byUuid = saved.find((h) => h.scenario_id.toLowerCase() === normalized.toLowerCase());
+    return byUuid ? byUuid.scenario_id : null;
+  }
+  const legacyNum = Number(String(normalized).replace(/^s/, ''));
+  if (Number.isFinite(legacyNum) && legacyNum > 0) {
+    const byName = saved.find((h, i) => parseScenarioDisplayNumber(h.scenario_name, i + 1) === legacyNum);
+    if (byName) return byName.scenario_id;
+  }
+  return null;
 }
 
 export function currentDraftScenarioResult(financial: Record<string, unknown> | null | undefined): ScenarioResult {

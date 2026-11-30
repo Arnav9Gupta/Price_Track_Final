@@ -73,6 +73,8 @@ export function LiveProvider({
   const scenarioInFlight = useRef(false);
   const liveCaseBundleRef = useRef<LiveCaseBundle | null>(null);
   liveCaseBundleRef.current = liveCaseBundle;
+  const uiRef = useRef(ui);
+  uiRef.current = ui;
   const compareInFlightRef = useRef<string | null>(null);
   const compareFailedAtRef = useRef<Map<string, number>>(new Map());
   const compareErrorToastedRef = useRef<Set<string>>(new Set());
@@ -204,15 +206,24 @@ export function LiveProvider({
     [db],
   );
 
-  const refreshScenariosForCase = useCallback(async (caseId: string) => {
-    const catalog = await fetchScenarioCatalog(caseId);
-    setDbState((d) => mergeScenariosIntoCase(d, caseId, catalog));
-    setLiveCaseBundle((b) => (b ? { ...b, scenarios: { ...catalog, compare: null, compareKey: null } } : b));
-    for (const key of [...compareFailedAtRef.current.keys()]) {
-      if (key.startsWith(`${caseId}|`)) compareFailedAtRef.current.delete(key);
-    }
-    compareErrorToastedRef.current.clear();
-  }, []);
+  const refreshScenariosForCase = useCallback(
+    async (caseId: string, versionN?: number) => {
+      try {
+        const catalog = await fetchScenarioCatalog(caseId);
+        const targetVersion = versionN ?? uiRef.current.open?.v;
+        setDbState((d) => mergeScenariosIntoCase(d, caseId, catalog, targetVersion));
+        setLiveCaseBundle((b) => (b ? { ...b, scenarios: { ...catalog, compare: null, compareKey: null } } : b));
+        for (const key of [...compareFailedAtRef.current.keys()]) {
+          if (key.startsWith(`${caseId}|`)) compareFailedAtRef.current.delete(key);
+        }
+        compareErrorToastedRef.current.clear();
+      } catch (e) {
+        toast(`Scenario list refresh failed: ${liveApiErrorMessage(e)}. Showing last loaded catalog.`);
+        throw e;
+      }
+    },
+    [toast],
+  );
 
   const openCaseHydrated = useCallback(
     async (id: string, anchor?: string) => {
@@ -316,6 +327,10 @@ export function LiveProvider({
       const right = compareSelectorToApi(toKey, scenarios.headers, scenarios.viewsById);
       if (!left || !right) {
         if (fromKey === 'base' || toKey === 'base') return;
+        if (!compareErrorToastedRef.current.has(requestKey)) {
+          compareErrorToastedRef.current.add(requestKey);
+          toast('Compare unavailable — reload the scenario catalog or reselect saved scenarios.');
+        }
         return;
       }
 
@@ -437,9 +452,9 @@ export function LiveProvider({
         const caseId = ui.open?.id;
         if (!caseId) return;
         try {
-          await refreshScenariosForCase(caseId);
-        } catch (e) {
-          toast(liveApiErrorMessage(e));
+          await refreshScenariosForCase(caseId, ui.open?.v);
+        } catch {
+          /* toast shown in refreshScenariosForCase */
         }
       },
       saveScenarioCapture: async (staging: WorkCopy) => {
@@ -453,7 +468,7 @@ export function LiveProvider({
           const overrides = buildResourceOverrides(committed, staging);
           const body = overridesToCreateBody(nextScenarioName(headers), overrides);
           await runCreateScenario(caseId, body);
-          await refreshScenariosForCase(caseId);
+          await refreshScenariosForCase(caseId, uiRef.current.open?.v);
           setUi({ scenarioStagingWork: null });
           toast('Scenario saved · Working Draft unchanged');
         } catch (e) {
@@ -470,7 +485,7 @@ export function LiveProvider({
         try {
           await runApplyScenario(caseId, scenarioId, revision);
           await openCaseHydrated(caseId);
-          await refreshScenariosForCase(caseId);
+          await refreshScenariosForCase(caseId, uiRef.current.open?.v);
           setUi({ scenarioStagingWork: null, dirty: false, additionalDraft: null });
           toast(`${scenarioLabel} applied to Working Draft`);
         } catch (e) {
@@ -486,7 +501,7 @@ export function LiveProvider({
         scenarioInFlight.current = true;
         try {
           await runDeleteScenario(caseId, scenarioId, revision);
-          await refreshScenariosForCase(caseId);
+          await refreshScenariosForCase(caseId, uiRef.current.open?.v);
           toast('Scenario deleted');
         } catch (e) {
           toast(liveApiErrorMessage(e));

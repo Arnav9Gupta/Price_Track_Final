@@ -29,6 +29,7 @@ import { describeSnapshotFinancialUnavailable } from '../../live/liveScenarioFin
 import { ResourceTable } from './ResourceTable';
 import { AdditionalCosts } from './AdditionalCosts';
 import { clone } from '../../domain/format';
+import { caseUserLabel } from '../../domain/caseDisplay';
 
 export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   const { db, ui, setUi, user, setDb, toast, ask, mode, liveActions, liveCaseBundle } = usePreview();
@@ -304,7 +305,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
         <button type="button" className="btn sm" id="scenario-back" onClick={onBack}>
           ← Back
         </button>
-        <b>Pricing Alternatives · {esc(c.id)}</b>
+        <b>Pricing Alternatives · {esc(caseUserLabel(c, mode))}</b>
         <span className="mut">V{v.n}</span>
       </div>
       <div className="scenario-flyout-content">

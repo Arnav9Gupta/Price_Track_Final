@@ -106,6 +106,8 @@ export type CaseEvent = {
 
 export type PricingCase = {
   id: string;
+  /** User-facing Case ID (e.g. PT-0001). Live Mode: from SQL case_display_id; Preview: same as id. */
+  displayId?: string;
   opp: string;
   oppId: string;
   prop: string;
@@ -134,6 +136,7 @@ export type PricingCase = {
   utilizationAlerts?: string[];
   hrSelected?: string;
   contractTerm?: string;
+  owner?: string;
   vs: Version[];
   ev: CaseEvent[];
   quote: number | null | 'rev';

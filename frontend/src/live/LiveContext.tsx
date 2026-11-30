@@ -14,7 +14,10 @@ import {
   fetchSession,
   liveApiErrorMessage,
   loadOpportunities,
+  loadOpportunitiesForPricingCases,
   loadPricingCases,
+  loadPricingCasesDashboardContext,
+  loadPricingCasesLiveSummary,
   logout,
   switchDevPersona,
   postApprovalSubmit,
@@ -25,8 +28,13 @@ import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
 import { removePersistedResource, syncResourceWork } from './liveResourceSync';
 import type { WorkCopy } from '../domain/types';
 import type { ApiOpportunity, ApiPricingCase } from './apiTypes';
-import { normalizeOpportunityList, normalizePricingCaseList } from './apiNormalize';
-import { emptyLiveDatabase, mapDashboardCase, mapOpportunityIndex } from './liveMappers';
+import {
+  normalizeDashboardContextList,
+  normalizeLiveSummaryList,
+  normalizeOpportunityList,
+  normalizePricingCaseList,
+} from './apiNormalize';
+import { emptyLiveDatabase, mapDashboardCase, mapOpportunityIndex, normalizeOpportunityKey } from './liveMappers';
 import { hydratePricingCase } from './hydrateCase';
 import { buildResourceOverrides, overridesToCreateBody } from './liveScenarioPayload';
 import {
@@ -139,25 +147,68 @@ export function LiveProvider({
   }, []);
 
   const reloadDashboard = useCallback(async () => {
-    const rawCases = await loadPricingCases();
-    const caseRows = normalizePricingCaseList(rawCases);
-    if (!caseRows.length) {
-      if (!Array.isArray(rawCases) || rawCases.length === 0) {
-        throw new Error(
-          'No pricing cases in API response — confirm PriceTrack_Dev has rows and GET /pricing-cases?limit=100 after sign-in.',
+    let caseRows: ApiPricingCase[] = [];
+    let oppRows: ApiOpportunity[] = [];
+    let ctxByCase = new Map<string, import('./apiTypes').ApiCaseDashboardContext>();
+    let usedLiveSummary = false;
+    try {
+      const summaries = normalizeLiveSummaryList(await loadPricingCasesLiveSummary());
+      if (summaries.length) {
+        usedLiveSummary = true;
+        caseRows = summaries.map((s) => s.case);
+        oppRows = summaries.flatMap((s) => (s.opportunity ? [s.opportunity] : []));
+        ctxByCase = new Map(
+          summaries.flatMap((s) =>
+            s.dashboard ? [[s.case.case_id.toLowerCase(), s.dashboard] as const] : [],
+          ),
         );
       }
-      throw new Error('Pricing cases response could not be parsed — expected case_id and opportunity_id on each row.');
-    }
-    let oppRows: ApiOpportunity[] = [];
-    try {
-      oppRows = normalizeOpportunityList(await loadOpportunities());
     } catch (e) {
-      toast(`Opportunity names unavailable (cases still load): ${liveApiErrorMessage(e)}`);
+      toast(`Live summary unavailable, using separate API calls: ${liveApiErrorMessage(e)}`);
+    }
+    if (!caseRows.length) {
+      throw new Error(
+        'No pricing cases returned — confirm FastAPI can reach PriceTrack_Dev and sandbox_project-track (GET /pricing-cases/live-summary).',
+      );
+    }
+    if (!usedLiveSummary) {
+      const rawCases = await loadPricingCases();
+      caseRows = normalizePricingCaseList(rawCases);
+      if (!caseRows.length) {
+        if (!Array.isArray(rawCases) || rawCases.length === 0) {
+          throw new Error(
+            'No pricing cases in API response — confirm PriceTrack_Dev has rows and GET /pricing-cases?limit=100 after sign-in.',
+          );
+        }
+        throw new Error(
+          'Pricing cases response could not be parsed — expected case_id and opportunity_id on each row.',
+        );
+      }
+      try {
+        oppRows = normalizeOpportunityList(await loadOpportunitiesForPricingCases());
+      } catch {
+        try {
+          oppRows = normalizeOpportunityList(await loadOpportunities());
+        } catch (err) {
+          toast(`Opportunity names unavailable (cases still load): ${liveApiErrorMessage(err)}`);
+        }
+      }
+      try {
+        const ctxRows = normalizeDashboardContextList(await loadPricingCasesDashboardContext());
+        ctxByCase = new Map(ctxRows.map((row) => [row.case_id.toLowerCase(), row]));
+      } catch (e) {
+        toast(`Dashboard details partial (assignments/versions): ${liveApiErrorMessage(e)}`);
+      }
     }
     const opps = mapOpportunityIndex(oppRows);
     oppIndexRef.current = opps;
-    const cases = caseRows.map((row) => mapDashboardCase(row, opps.get(row.opportunity_id)));
+    const cases = caseRows.map((row) =>
+      mapDashboardCase(
+        row,
+        opps.get(normalizeOpportunityKey(row.opportunity_id)),
+        ctxByCase.get(row.case_id.toLowerCase()),
+      ),
+    );
     setDbState(emptyLiveDatabase(cases));
   }, [toast]);
 

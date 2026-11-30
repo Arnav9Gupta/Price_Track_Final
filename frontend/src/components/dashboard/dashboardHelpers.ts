@@ -113,6 +113,9 @@ export function sortCases(cases: PricingCase[], sortBy: UiState['sortBy']) {
 export function calcRevTxt(c: PricingCase, user: DemoUser, db: { costPerm: Record<string, boolean> }) {
   if (!revOk(user)) return 'Not available';
   const v = latest(c);
+  if (v.savedRes?.rev != null && Number.isFinite(v.savedRes.rev)) {
+    return money(v.savedRes.rev);
+  }
   const t = totals(v.on, v.off, v.bench, v.odc, !!v.legacyODC, Number(v.legacyAdditionalCost) || 0);
   return t.rev == null ? 'Unavailable — incomplete' : money(t.rev);
 }

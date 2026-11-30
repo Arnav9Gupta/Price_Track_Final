@@ -50,6 +50,7 @@ import { FinancialSummary } from './FinancialSummary';
 import { RenewalWorkspace } from './RenewalWorkspace';
 import { valueRoleLabel } from '../../domain/valueApproval';
 import { isPersistedResourceId } from '../../live/liveResourcePayload';
+import { caseUserLabel } from '../../domain/caseDisplay';
 
 export function CaseOverlay() {
   const { ui, setUi, user, db, setDb, toast, closeCase, deckBack, ask, mode, liveActions, liveCaseBundle, liveCaseLoading } =
@@ -387,7 +388,7 @@ export function CaseOverlay() {
         <div className="mini-metrics">
           <div>
             <small>Case reference</small>
-            <b>{c.id}</b>
+            <b>{caseUserLabel(c, mode)}</b>
           </div>
           <div>
             <small>People · role requirements</small>

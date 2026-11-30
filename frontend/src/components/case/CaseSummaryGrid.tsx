@@ -1,12 +1,12 @@
 import { esc, fT, money } from '../../domain/format';
 import { latest, revOk } from '../../domain/permissions';
-import { usePreview } from '../../preview/PreviewContext';
+import { useAppData } from '../../context/AppDataContext';
 import type { PricingCase, Version } from '../../domain/types';
 
 type Cell = { label: string; value: React.ReactNode; tag?: React.ReactNode };
 
 export function CaseSummaryGrid({ c, v }: { c: PricingCase; v: Version }) {
-  const { ui, setUi, user, toast } = usePreview();
+  const { ui, setUi, user, toast, mode } = useAppData();
   const val = (x: unknown) => (x == null || x === '' ? <span className="mut">Not supplied</span> : esc(String(x)));
   const source = <span className="src">Salesforce</span>;
   const mapping = <span className="src">Mapping</span>;
@@ -17,7 +17,11 @@ export function CaseSummaryGrid({ c, v }: { c: PricingCase; v: Version }) {
     { label: 'Account', value: val(c.acc), tag: source },
     {
       label: 'Opportunity amount',
-      value: revOk(user) ? `${money(c.src)} ${esc(c.cur || 'USD')}` : 'Restricted',
+      value: revOk(user)
+        ? c.src != null
+          ? `${money(c.src)} ${esc(c.cur || 'USD')}`
+          : <span className="mut">{esc('—')} {esc(c.cur || 'USD')}</span>
+        : 'Restricted',
       tag: source,
     },
     { label: 'Opportunity type', value: val(c.oppType), tag: source },
@@ -32,7 +36,7 @@ export function CaseSummaryGrid({ c, v }: { c: PricingCase; v: Version }) {
             aria-label="Copy opportunity ID"
             onClick={() => {
               void navigator.clipboard?.writeText(c.oppId);
-              toast('Copied opportunity ID (Preview)');
+              toast(mode === 'live' ? 'Copied opportunity ID' : 'Copied opportunity ID (Preview)');
             }}
           >
             ⧉
@@ -46,22 +50,8 @@ export function CaseSummaryGrid({ c, v }: { c: PricingCase; v: Version }) {
     { label: 'Model', value: val(c.model), tag: source },
     { label: 'Salesforce stage', value: val(c.stage), tag: source },
     { label: 'Client Partner', value: val(c.cp), tag: mapping },
-    { label: 'Opportunity owner', value: val((c as { opportunity_owner?: string; owner?: string }).opportunity_owner || (c as { owner?: string }).owner || c.cp), tag: source },
-    {
-      label: 'Tech COE estimator',
-      value: (
-        <>
-          {val(c.est)}
-          {c.est === 'Aarav Rao' ? (
-            <span className="bd mu" title="Single responsible estimator; no parallel analyst estimate is created.">
-              {' '}
-              Tech COE
-            </span>
-          ) : null}
-        </>
-      ),
-      tag: mapping,
-    },
+    { label: 'Opportunity owner', value: val(c.owner), tag: source },
+    { label: 'Tech COE estimator', value: val(c.est), tag: mapping },
     { label: 'BU Head', value: val(c.bur), tag: mapping },
     { label: 'Region', value: val(c.region), tag: source },
     { label: 'Expected close date', value: val(c.expectedCloseDate), tag: source },

@@ -1,8 +1,29 @@
+from __future__ import annotations
 
 """Read-only Project Track opportunity repository."""
 
 from fastapi import HTTPException
 from sqlalchemy import text
+
+from price_track.services.opportunity_identity import normalize_opportunity_id
+
+_OPPORTUNITY_COLUMNS = """
+                [Opportunity ID] AS opportunity_id,
+                [Proposal Number] AS proposal_number,
+                [Opportunity Name] AS name,
+                [Stage Name] AS stage,
+                [Opportunity Owner ID] AS owner_id,
+                [Account Name] AS account_name,
+                [Order Value] AS order_value,
+                [Opportunity Type] AS opportunity_type,
+                [Engagement Model] AS engagement_model,
+                [Primary Capability] AS primary_capability,
+                [Sub-Vertical SF] AS sub_vertical,
+                [Region] AS region,
+                [Close Date] AS close_date,
+                [Opportunity Owner Name] AS owner_name,
+                [Project Tenure] AS project_tenure
+"""
 
 
 class OpportunityReader:
@@ -48,13 +69,9 @@ class OpportunityReader:
             clauses.append("[Opportunity Owner ID] = :owner")
             params["owner"] = owner
 
-        query = """
+        query = f"""
             SELECT
-                [Opportunity ID] AS opportunity_id,
-                [Proposal Number] AS proposal_number,
-                [Opportunity Name] AS name,
-                [Stage Name] AS stage,
-                [Opportunity Owner ID] AS owner_id
+                {_OPPORTUNITY_COLUMNS}
             FROM dbo.salesforce_opportunities
             WHERE
         """
@@ -86,19 +103,47 @@ class OpportunityReader:
 
         return [dict(row) for row in rows]
 
+    def list_by_opportunity_ids(self, opportunity_ids: list[str]) -> list[dict]:
+        """Load opportunities from Project Track by pricing-case opportunity_id values."""
+        keys: list[str] = []
+        seen: set[str] = set()
+        for raw in opportunity_ids:
+            normalized = normalize_opportunity_id(raw)
+            if not normalized or normalized in seen:
+                continue
+            seen.add(normalized)
+            keys.append(normalized)
+        if not keys:
+            return []
+
+        placeholders = ", ".join(f":id{i}" for i in range(len(keys)))
+        params = {f"id{i}": value for i, value in enumerate(keys)}
+        query = text(
+            f"""
+            SELECT
+                {_OPPORTUNITY_COLUMNS}
+            FROM dbo.salesforce_opportunities
+            WHERE UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), [Opportunity ID]))), N''))
+                  IN ({placeholders})
+            ORDER BY CONVERT(nvarchar(4000), [Opportunity ID])
+            """
+        )
+
+        with self.__factory() as session:
+            rows = session.execute(query, params).mappings().all()
+
+        return [dict(row) for row in rows]
+
     def get(self, identifier):
         """Retrieve one opportunity by its source ID."""
 
         query = text(
-            """
+            f"""
             SELECT
-                [Opportunity ID] AS opportunity_id,
-                [Proposal Number] AS proposal_number,
-                [Opportunity Name] AS name,
-                [Stage Name] AS stage,
-                [Opportunity Owner ID] AS owner_id
+                {_OPPORTUNITY_COLUMNS}
             FROM dbo.salesforce_opportunities
-            WHERE [Opportunity ID] = :identifier
+            WHERE UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), [Opportunity ID]))), N''))
+                  = UPPER(NULLIF(LTRIM(RTRIM(:identifier)), N''))
             """
         )
 

@@ -30,4 +30,5 @@ class CaseService:
             # Another request may have won the source-ID unique constraint race.
             if repo.by_opportunity(payload.opportunity_id):raise HTTPException(409,'Pricing Case already exists') from None
             raise HTTPException(409,'Pricing Case transaction conflicted') from None
-        return row
+        refreshed = repo.get(row['case_id'])
+        return dict(refreshed) if refreshed else row

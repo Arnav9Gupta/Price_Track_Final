@@ -6,7 +6,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from price_track.db.dependencies import price_session
 from price_track.repositories.opportunities import OpportunityReader
 from price_track.repositories.cases import CaseRepository
-from price_track.schemas.cases import Opportunity, CreateCase, PricingCase
+from price_track.schemas.cases import CaseDashboardContext, Opportunity, CreateCase, PricingCase, PricingCaseLiveSummary
+from price_track.services.case_dashboard import CaseDashboardService
+from price_track.services.live_pricing_cases import LivePricingCaseService
 from price_track.security.case_permissions import PRICING_CASE_CREATE
 from price_track.security.dependencies import authenticated_principal, require_permission, Principal
 
@@ -37,6 +39,28 @@ def opportunities(offset: int=Query(0,ge=0),limit: int=Query(20,ge=1,le=100),sta
 def opportunity(opportunity_id: str,reader=Depends(source)):
     return reader.get(opportunity_id)
 
+@router.get('/opportunities/for-pricing-cases',response_model=list[Opportunity])
+def opportunities_for_pricing_cases(
+    offset: int=Query(0,ge=0),
+    limit: int=Query(20,ge=1,le=100),
+    reader=Depends(source),
+    session=Depends(price_session),
+):
+    """Project Track opportunities referenced by PriceTrack_Dev pricing cases only."""
+    ids=[row['opportunity_id'] for row in CaseRepository(session).list(offset,limit) if row.get('opportunity_id')]
+    return reader.list_by_opportunity_ids(ids)
+
+@router.get('/pricing-cases/live-summary',response_model=list[PricingCaseLiveSummary])
+def pricing_cases_live_summary(
+    request: Request,
+    offset: int=Query(0,ge=0),
+    limit: int=Query(20,ge=1,le=100),
+    principal: Principal=Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    reader=OpportunityReader(request.app.state.databases.project_sessions)
+    return LivePricingCaseService(session,reader,principal).list_summaries(offset=offset,limit=limit)
+
 @router.post('/pricing-cases',response_model=PricingCase,status_code=201)
 def create_case(payload: CreateCase,request: Request,principal: Principal=Depends(require_pricing_case_create),session=Depends(price_session),reader=Depends(source)):
     result=CaseService(session,reader).create(payload,principal)
@@ -46,6 +70,15 @@ def create_case(payload: CreateCase,request: Request,principal: Principal=Depend
 @router.get('/pricing-cases',response_model=list[PricingCase])
 def cases(offset: int=Query(0,ge=0),limit: int=Query(20,ge=1,le=100),session=Depends(price_session)):
     return CaseRepository(session).list(offset,limit)
+
+@router.get('/pricing-cases/dashboard-context',response_model=list[CaseDashboardContext])
+def pricing_cases_dashboard_context(
+    offset: int=Query(0,ge=0),
+    limit: int=Query(20,ge=1,le=100),
+    principal: Principal=Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    return CaseDashboardService(session,principal).list_context(offset=offset,limit=limit)
 
 @router.get('/pricing-cases/by-opportunity/{opportunity_id}',response_model=PricingCase)
 def by_opportunity(opportunity_id: str,session=Depends(price_session)):

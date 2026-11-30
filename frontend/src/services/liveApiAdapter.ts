@@ -140,6 +140,18 @@ export async function loadOpportunities(): Promise<unknown[]> {
   return (await api('/opportunities?limit=100')) as unknown[];
 }
 
+export async function loadPricingCasesDashboardContext(): Promise<unknown[]> {
+  return (await api('/pricing-cases/dashboard-context?limit=100')) as unknown[];
+}
+
+export async function loadPricingCasesLiveSummary(): Promise<unknown[]> {
+  return (await api('/pricing-cases/live-summary?limit=100')) as unknown[];
+}
+
+export async function loadOpportunitiesForPricingCases(): Promise<unknown[]> {
+  return (await api('/opportunities/for-pricing-cases?limit=100')) as unknown[];
+}
+
 export async function fetchPricingCase(caseId: string) {
   return api(`/pricing-cases/${encodeURIComponent(caseId)}`);
 }

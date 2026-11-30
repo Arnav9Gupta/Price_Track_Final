@@ -2,6 +2,7 @@ import { odcDefaults } from '../domain/odc';
 import type { OdcRow, PricingCase, ResourceRow, Version } from '../domain/types';
 import type {
   ApiAdditionalCost,
+  ApiCaseDashboardContext,
   ApiFinancialPreview,
   ApiOpportunity,
   ApiPricingCase,
@@ -122,45 +123,135 @@ function workingDraftVersion(
   };
 }
 
-export function mapOpportunityIndex(opps: ApiOpportunity[]): Map<string, ApiOpportunity> {
-  return new Map(opps.map((o) => [String(o.opportunity_id).trim(), o]));
+export function normalizeOpportunityKey(opportunityId: string): string {
+  return String(opportunityId).trim().toUpperCase();
 }
 
-export function mapDashboardCase(row: ApiPricingCase, opp?: ApiOpportunity | null): PricingCase {
+export function mapOpportunityIndex(opps: ApiOpportunity[]): Map<string, ApiOpportunity> {
+  return new Map(opps.map((o) => [normalizeOpportunityKey(o.opportunity_id), o]));
+}
+
+function textOrUnavail(value: string | null | undefined): string {
+  const t = (value ?? '').trim();
+  return t || UNAVAIL;
+}
+
+function parseOrderValue(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/[^\d.-]/g, '');
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+function formatCloseDate(raw: string | null | undefined): string | undefined {
+  const t = (raw ?? '').trim();
+  if (!t) return undefined;
+  const d = new Date(t);
+  if (Number.isNaN(d.getTime())) return t;
+  return d.toISOString().slice(0, 10);
+}
+
+function mappingVertical(ctx?: ApiCaseDashboardContext | null): string | null {
+  const v = (ctx?.draft_vertical ?? '').trim();
+  if (!v || /provisional sandbox/i.test(v)) return null;
+  return v;
+}
+
+export function opportunityFields(opp: ApiOpportunity | null | undefined, ctx?: ApiCaseDashboardContext | null) {
+  const bu = textOrUnavail(opp?.sub_vertical ?? mappingVertical(ctx) ?? null);
+  return {
+    acc: textOrUnavail(opp?.account_name),
+    bu,
+    cap: textOrUnavail(opp?.primary_capability),
+    model: textOrUnavail(opp?.engagement_model),
+    cur: (ctx?.draft_currency_code ?? 'USD').trim() || 'USD',
+    stage: textOrUnavail(opp?.stage),
+    est: textOrUnavail(ctx?.tech_coe_estimator),
+    cp: textOrUnavail(ctx?.client_partner),
+    bur: textOrUnavail(ctx?.bu_head),
+    src: parseOrderValue(opp?.order_value),
+    oppType: textOrUnavail(opp?.opportunity_type),
+    region: opp?.region?.trim() || undefined,
+    expectedCloseDate: formatCloseDate(opp?.close_date),
+    contractTerm: opp?.project_tenure?.trim() || undefined,
+    owner: textOrUnavail(opp?.owner_name),
+  };
+}
+
+function dashboardVersion(
+  row: ApiPricingCase,
+  ctx: ApiCaseDashboardContext | null | undefined,
+  created: string,
+): Version {
+  const hasVersion = ctx?.latest_version_number != null;
+  const n = hasVersion ? Number(ctx!.latest_version_number) : 1;
+  const state = hasVersion
+    ? textOrUnavail(ctx?.latest_version_status)
+    : row.case_status === 'Approved'
+      ? row.case_status
+      : 'Working Draft';
+  const revRaw = ctx?.provisional_total_revenue;
+  const rev =
+    revRaw == null || revRaw === ''
+      ? null
+      : Number(typeof revRaw === 'string' ? revRaw : revRaw);
+  const savedRes =
+    rev != null && Number.isFinite(rev)
+      ? { cost: null, rev, cm: null, ts: ctx?.draft_updated_at ?? created, odc: null }
+      : null;
+  return {
+    n,
+    state,
+    on: [],
+    off: [],
+    bench: 0,
+    by: UNAVAIL,
+    ts: ctx?.draft_updated_at ?? created,
+    savedSig: null,
+    savedRes,
+    odc: odcDefaults(),
+  };
+}
+
+export function mapDashboardCase(
+  row: ApiPricingCase,
+  opp?: ApiOpportunity | null,
+  ctx?: ApiCaseDashboardContext | null,
+): PricingCase {
   const created = row.created_at ?? '';
   const proposal = row.proposal_number ?? opp?.proposal_number ?? null;
+  const fields = opportunityFields(opp, ctx);
+  const oppTitle = opp?.name?.trim() || `Opportunity ${row.opportunity_id}`;
+  const ts = ctx?.draft_updated_at ?? created;
+  const displayId = (row.case_display_id ?? '').trim() || undefined;
   return {
     id: row.case_id,
-    opp: opp?.name?.trim() || `Opportunity ${row.opportunity_id}`,
+    displayId,
+    opp: oppTitle,
     oppId: row.opportunity_id,
     prop: proposal ?? UNAVAIL,
-    acc: UNAVAIL,
-    bu: UNAVAIL,
-    cap: UNAVAIL,
-    model: UNAVAIL,
-    cur: 'USD',
-    stage: opp?.stage?.trim() || UNAVAIL,
-    est: UNAVAIL,
-    cp: UNAVAIL,
-    bur: UNAVAIL,
-    src: null,
+    acc: fields.acc,
+    bu: fields.bu,
+    cap: fields.cap,
+    model: fields.model,
+    cur: fields.cur,
+    stage: fields.stage,
+    est: fields.est,
+    cp: fields.cp,
+    bur: fields.bur,
+    src: fields.src,
     status: row.case_status,
+    oppType: fields.oppType !== UNAVAIL ? fields.oppType : undefined,
+    region: fields.region,
+    expectedCloseDate: fields.expectedCloseDate,
+    contractTerm: fields.contractTerm,
+    owner: fields.owner !== UNAVAIL ? fields.owner : undefined,
     type: undefined,
-    vs: [
-      {
-        n: 1,
-        state: row.case_status,
-        on: [],
-        off: [],
-        bench: 0,
-        by: UNAVAIL,
-        ts: created,
-        savedSig: null,
-        savedRes: null,
-        odc: odcDefaults(),
-      },
+    vs: [dashboardVersion(row, ctx, created)],
+    ev: [
+      { ts, who: 'API', type: 'live', txt: 'Loaded from FastAPI' },
+      ...(created && created !== ts ? [{ ts: created, who: UNAVAIL, type: 'live', txt: 'Case created' }] : []),
     ],
-    ev: [{ ts: created, who: UNAVAIL, type: 'live', txt: 'Loaded from FastAPI' }],
     quote: null,
     route: null,
   };
@@ -181,10 +272,26 @@ export function enrichCaseFromWorkspace(
   const off = input.off.map(mapResourceRow);
   const costs = mapAdditionalCosts(input.costs);
   const version = workingDraftVersion(input.versions, on, off, costs, input.financial);
+  const fields = opportunityFields(input.opp);
   return {
     ...base,
     opp: input.opp?.name?.trim() || base.opp,
-    stage: input.opp?.stage ?? base.stage,
+    prop: base.prop !== UNAVAIL ? base.prop : textOrUnavail(input.opp?.proposal_number),
+    acc: fields.acc,
+    bu: base.bu !== UNAVAIL ? base.bu : fields.bu,
+    cap: fields.cap,
+    model: fields.model,
+    cur: fields.cur,
+    stage: fields.stage,
+    est: base.est !== UNAVAIL ? base.est : fields.est,
+    cp: base.cp !== UNAVAIL ? base.cp : fields.cp,
+    bur: base.bur !== UNAVAIL ? base.bur : fields.bur,
+    src: fields.src ?? base.src,
+    oppType: fields.oppType !== UNAVAIL ? fields.oppType : base.oppType,
+    region: fields.region ?? base.region,
+    expectedCloseDate: fields.expectedCloseDate ?? base.expectedCloseDate,
+    contractTerm: fields.contractTerm ?? base.contractTerm,
+    owner: fields.owner !== UNAVAIL ? fields.owner : base.owner,
     status: base.status,
     vs: [version],
     ev: [

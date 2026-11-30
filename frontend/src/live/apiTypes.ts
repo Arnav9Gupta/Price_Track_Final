@@ -6,10 +6,40 @@ export type ApiOpportunity = {
   name: string | null;
   stage: string | null;
   owner_id: string | null;
+  account_name?: string | null;
+  order_value?: string | null;
+  opportunity_type?: string | null;
+  engagement_model?: string | null;
+  primary_capability?: string | null;
+  sub_vertical?: string | null;
+  region?: string | null;
+  close_date?: string | null;
+  owner_name?: string | null;
+  project_tenure?: string | null;
+};
+
+export type ApiPricingCaseLiveSummary = {
+  case: ApiPricingCase;
+  opportunity?: ApiOpportunity | null;
+  dashboard?: ApiCaseDashboardContext | null;
+};
+
+export type ApiCaseDashboardContext = {
+  case_id: string;
+  draft_vertical?: string | null;
+  draft_currency_code?: string | null;
+  draft_updated_at?: string | null;
+  tech_coe_estimator?: string | null;
+  client_partner?: string | null;
+  bu_head?: string | null;
+  latest_version_number?: number | null;
+  latest_version_status?: string | null;
+  provisional_total_revenue?: string | number | null;
 };
 
 export type ApiPricingCase = {
   case_id: string;
+  case_display_id?: string | null;
   opportunity_id: string;
   proposal_number: string | null;
   case_status: string;

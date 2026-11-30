@@ -15,6 +15,9 @@ PRICING_AGREEMENT_RECORD = 'pricing:agreement:record'  # Step 6H — blocked
 # --- Verified pt.case_assignment.assignment_role values (PriceTrack_Dev, SSMS) ---
 SALES_ASSIGNMENT_ROLE = 'Sales'
 TECH_COE_ASSIGNMENT_ROLE = 'Tech COE'
+# Development dashboard mappings (local_dev_client_partner_bu_head_assignments.sql):
+CLIENT_PARTNER_ASSIGNMENT_ROLE = 'Client Partner'
+BU_HEAD_ASSIGNMENT_ROLE = 'BU Head'
 
 # --- Proposed role matrix (NOT active until SQL proposal is reviewed and applied) ---
 PROPOSED_ROLE_READ = frozenset({

@@ -1,7 +1,8 @@
 from decimal import Decimal
 from uuid import UUID
-from datetime import datetime
+from datetime import date, datetime
 from pydantic import BaseModel, Field, ConfigDict
+
 
 class Opportunity(BaseModel):
     opportunity_id: str
@@ -9,6 +10,29 @@ class Opportunity(BaseModel):
     name: str | None = None
     stage: str | None = None
     owner_id: str | None = None
+    account_name: str | None = None
+    order_value: str | None = None
+    opportunity_type: str | None = None
+    engagement_model: str | None = None
+    primary_capability: str | None = None
+    sub_vertical: str | None = None
+    region: str | None = None
+    close_date: date | None = None
+    owner_name: str | None = None
+    project_tenure: str | None = None
+
+
+class CaseDashboardContext(BaseModel):
+    case_id: UUID
+    draft_vertical: str | None = None
+    draft_currency_code: str | None = None
+    draft_updated_at: datetime | None = None
+    tech_coe_estimator: str | None = None
+    client_partner: str | None = None
+    bu_head: str | None = None
+    latest_version_number: int | None = None
+    latest_version_status: str | None = None
+    provisional_total_revenue: Decimal | None = None
 
 class CreateCase(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -19,8 +43,15 @@ class CreateCase(BaseModel):
 
 class PricingCase(BaseModel):
     case_id: UUID
+    case_display_id: str | None = None
     opportunity_id: str
     proposal_number: str | None
     case_status: str
     created_by: UUID
     created_at: datetime
+
+
+class PricingCaseLiveSummary(BaseModel):
+    case: PricingCase
+    opportunity: Opportunity | None = None
+    dashboard: CaseDashboardContext | None = None

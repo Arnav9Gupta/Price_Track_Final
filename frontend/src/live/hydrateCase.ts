@@ -21,7 +21,7 @@ import type {
   ApiPricingCase,
   ApiPricingVersion,
 } from './apiTypes';
-import { enrichCaseFromWorkspace, mapDashboardCase, parseResourceList } from './liveMappers';
+import { enrichCaseFromWorkspace, mapDashboardCase, normalizeOpportunityKey, parseResourceList } from './liveMappers';
 
 async function safeOptional<T>(label: string, run: () => Promise<T>): Promise<T | null> {
   try {
@@ -40,7 +40,7 @@ export async function hydratePricingCase(
   if (!header) {
     throw new Error('Case header from FastAPI is missing case_id or opportunity_id');
   }
-  let opp = oppIndex.get(header.opportunity_id) ?? null;
+  let opp = oppIndex.get(normalizeOpportunityKey(header.opportunity_id)) ?? null;
   if (!opp) {
     opp =
       normalizeApiOpportunity(

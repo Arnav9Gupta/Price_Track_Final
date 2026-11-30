@@ -67,6 +67,8 @@ export type AppDataContextValue = {
   liveActions?: LiveCaseActions;
   signOut?: () => Promise<void>;
   switchDevPersona?: (email: string) => Promise<void>;
+  /** Bumps on each successful Live persona switch — remount identity-bound UI. */
+  livePersonaEpoch?: number;
 };
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);

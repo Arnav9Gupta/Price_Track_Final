@@ -455,7 +455,7 @@ export function CaseOverlay() {
                   v={v}
                   user={user}
                   db={db}
-                  uiUid={ui.uid}
+                  uiUid={mode === 'live' ? user.id : ui.uid}
                   work={ui.work}
                   editable={editable}
                   persist={persist}

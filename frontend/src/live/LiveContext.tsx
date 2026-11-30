@@ -82,13 +82,13 @@ export function LiveProvider({
   const compareInFlightRef = useRef<string | null>(null);
   const compareFailedAtRef = useRef<Map<string, number>>(new Map());
   const compareErrorToastedRef = useRef<Set<string>>(new Set());
+  const personaEpochRef = useRef(0);
 
   const [sessionUserId, setSessionUserId] = useState('');
   const [activeSessionEmail, setActiveSessionEmail] = useState(sessionEmail);
+  const [livePersonaEpoch, setLivePersonaEpoch] = useState(0);
 
-  useEffect(() => {
-    setActiveSessionEmail(sessionEmail);
-  }, [sessionEmail]);
+  const stalePersona = useCallback((epoch: number) => epoch !== personaEpochRef.current, []);
 
   useEffect(() => {
     void fetchSession()
@@ -101,6 +101,7 @@ export function LiveProvider({
         }
       })
       .catch(() => undefined);
+    // Initial session only — do not resync from LiveApp prop (stays at login email after persona switch).
   }, []);
 
   const user = useMemo(() => {
@@ -217,8 +218,10 @@ export function LiveProvider({
 
   const refreshScenariosForCase = useCallback(
     async (caseId: string, versionN?: number) => {
+      const epoch = personaEpochRef.current;
       try {
         const catalog = await fetchScenarioCatalog(caseId);
+        if (stalePersona(epoch)) return;
         const targetVersion = versionN ?? uiRef.current.open?.v;
         setDbState((d) => mergeScenariosIntoCase(d, caseId, catalog, targetVersion));
         setLiveCaseBundle((b) => (b ? { ...b, scenarios: { ...catalog, compare: null, compareKey: null } } : b));
@@ -231,14 +234,16 @@ export function LiveProvider({
         throw e;
       }
     },
-    [toast],
+    [stalePersona, toast],
   );
 
   const openCaseHydrated = useCallback(
     async (id: string, anchor?: string) => {
+      const epoch = personaEpochRef.current;
       const stub = findCase(db, id);
       if (stub) {
         const stubV = viewVersion(stub, { id, v: stub.vs[stub.vs.length - 1]?.n ?? 1 });
+        if (stalePersona(epoch)) return;
         setUi((prev) => ({
           ...prev,
           open: { id, v: stubV.n, an: anchor },
@@ -249,6 +254,7 @@ export function LiveProvider({
       setLiveCaseLoading(true);
       try {
         const { pricingCase, bundle } = await hydratePricingCase(id, oppIndexRef.current);
+        if (stalePersona(epoch)) return;
         setDbState((d) => ({ ...d, cases: upsertCase(d.cases, pricingCase) }));
         setLiveCaseBundle(bundle);
         const c = pricingCase;
@@ -267,12 +273,12 @@ export function LiveProvider({
           overlayExpanded: false,
         }));
       } catch (e) {
-        toast(liveApiErrorMessage(e));
+        if (!stalePersona(epoch)) toast(liveApiErrorMessage(e));
       } finally {
-        setLiveCaseLoading(false);
+        if (!stalePersona(epoch)) setLiveCaseLoading(false);
       }
     },
-    [db, setUi, snapshotNav, toast],
+    [db, setUi, snapshotNav, stalePersona, toast],
   );
 
   const openCase = useCallback(
@@ -547,23 +553,47 @@ export function LiveProvider({
       const normalized = email.trim().toLowerCase();
       if (normalized === activeSessionEmail.trim().toLowerCase()) return;
       const persona = LOCAL_DEV_PERSONAS.find((p) => p.email.toLowerCase() === normalized);
+      const uid = personaUidForEmail(normalized);
+      if (!persona || !uid) {
+        toast('Identity switch failed: unknown development persona');
+        throw new Error('unknown persona');
+      }
+
       try {
         const result = await switchDevPersona(email);
         const session = await fetchSession();
-        const nextEmail = (session.email ?? result.email ?? email).trim();
+
+        const nextEmail = (session.email ?? result.email ?? email).trim().toLowerCase();
+        if (nextEmail !== normalized) {
+          throw new Error(
+            `Session still reflects ${nextEmail || 'another identity'} after switch — sign out and sign in again`,
+          );
+        }
         const nextUserId = session.user_id ?? result.user_id ?? '';
-        const uid = personaUidForEmail(nextEmail) ?? personaUidForEmail(email);
-        setActiveSessionEmail(nextEmail);
-        setSessionUserId(nextUserId);
+        const sessionUid = personaUidForEmail(nextEmail);
+        if (!sessionUid || sessionUid !== uid) {
+          throw new Error('Session persona does not match the selected development identity');
+        }
+
+        const nextEpoch = personaEpochRef.current + 1;
+        personaEpochRef.current = nextEpoch;
+
+        setLiveCaseLoading(false);
         setLiveCaseBundle(null);
         compareInFlightRef.current = null;
         compareFailedAtRef.current.clear();
         compareErrorToastedRef.current.clear();
+        oppIndexRef.current = new Map();
+
+        setActiveSessionEmail(nextEmail);
+        setSessionUserId(nextUserId);
+        setLivePersonaEpoch(nextEpoch);
+
         setUiState((prev) => {
-          const page = prev.page === 'admin' && uid && !adminAreas(uid).length ? 'cases' : prev.page;
+          const page = prev.page === 'admin' && !adminAreas(uid).length ? 'cases' : prev.page;
           return {
             ...prev,
-            uid: uid ?? prev.uid,
+            uid,
             page,
             menu: null,
             open: null,
@@ -578,16 +608,23 @@ export function LiveProvider({
             additionalDraft: null,
             overlayExpanded: false,
             caseScrollAnchor: 0,
+            scenarioCompare: null,
+            appliedScenario: null,
+            scenarioShown: null,
+            clientCardId: null,
+            dialog: null,
           };
         });
+
         await reloadDashboard();
-        toast(`Switched to ${persona?.name ?? nextEmail}`);
+
+        toast(`Switched to ${persona.name} · ${persona.role}`);
       } catch (e) {
         toast(`Identity switch failed: ${liveApiErrorMessage(e)}`);
         throw e;
       }
     },
-    [activeSessionEmail, reloadDashboard, toast],
+    [activeSessionEmail, reloadDashboard, stalePersona, toast],
   );
 
   const value = useMemo<AppDataContextValue>(
@@ -613,6 +650,7 @@ export function LiveProvider({
       liveActions,
       signOut,
       switchDevPersona: switchDevPersonaLive,
+      livePersonaEpoch,
     }),
     [
       db,
@@ -635,6 +673,7 @@ export function LiveProvider({
       liveActions,
       signOut,
       switchDevPersonaLive,
+      livePersonaEpoch,
     ],
   );
 

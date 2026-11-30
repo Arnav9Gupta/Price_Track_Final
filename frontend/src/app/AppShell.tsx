@@ -10,7 +10,7 @@ import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { useAppData } from '../context/AppDataContext';
 
 export function AppShell({ children }: { children?: ReactNode }) {
-  const { mode } = useAppData();
+  const { mode, livePersonaEpoch } = useAppData();
   const live = mode === 'live';
 
   useEffect(() => {
@@ -24,12 +24,12 @@ export function AppShell({ children }: { children?: ReactNode }) {
       <Header />
       <div id="wrap" className={live ? 'pt-live-shell' : undefined}>
         {!live ? <Rail /> : null}
-        <main id="main" className={live ? 'pt-live-main' : undefined}>
+        <main id="main" className={live ? 'pt-live-main' : undefined} key={live ? `live-${livePersonaEpoch ?? 0}` : 'preview'}>
           {children ?? <AppMain />}
         </main>
       </div>
       <ProfileMenu />
-      <CaseOverlay />
+      <CaseOverlay key={live ? `case-ov-${livePersonaEpoch ?? 0}` : 'preview-ov'} />
       <ClientRateCardModal />
       <AppDialog />
     </>

@@ -305,3 +305,16 @@ input[type=checkbox]:disabled{cursor:default;opacity:.65}.pt-access-chip{display
 .lay:has(> .ap) .ctr{overflow:visible!important;max-height:none!important}
 .lay:has(> .ap) .ap{max-height:calc(100vh - 320px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 
+/* Live Mode — development identity picker in profile menu (Preview unchanged). */
+.mn-live .mn-live-personas{max-height:min(42vh,340px);overflow-y:auto;margin:2px 0 4px;padding:0 2px;overscroll-behavior:contain}
+.mn-live .mi{padding:8px 8px;margin:2px 0}
+.mn-live .mi b{display:block;font-size:13px;font-weight:600;line-height:1.25;color:var(--tx)}
+.mn-live .mi small{display:block;font-size:11px;line-height:1.35;margin-top:3px;color:var(--mu)}
+.mn-live .mi.on{background:var(--pul);box-shadow:inset 0 0 0 1px #e4d8f8}
+.mn-live-divider{border:0;border-top:1px solid var(--bd2);margin:10px 4px 8px}
+.mn-live-profile{padding:4px 8px 2px}
+.mn-live-profile>b{font-size:13px}
+.mn-live-profile .mut{font-size:11px;margin-top:2px}
+.mn-live-note{margin:10px 0 0;font-size:11px;line-height:1.45}
+.mn-live-foot{padding:10px 8px 4px;border-top:1px solid var(--bd2);margin-top:6px}
+

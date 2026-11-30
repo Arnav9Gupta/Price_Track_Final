@@ -69,55 +69,65 @@ export function ProfileMenu() {
 
   if (mode === 'live') {
     const activeEmail = liveSessionEmail?.toLowerCase() ?? null;
+    const isActivePersona = (email: string) => activeEmail === email.toLowerCase();
+
+    const pickPersona = (email: string) => {
+      if (isActivePersona(email)) {
+        setUi({ menu: null });
+        return;
+      }
+      setUi({ menu: null });
+      void switchDevPersona(email)
+        .then(() => {
+          closeCase();
+          window.location.reload();
+        })
+        .catch(() => {
+          window.location.reload();
+        });
+    };
+
     return (
       <div id="menu" ref={menuRef}>
-        <div className="mn">
-          <h4>Signed in (development)</h4>
-          <div style={{ padding: '4px 6px' }}>
-            <b>{activeEmail ?? user.name}</b>
-            <br />
-            <small className="mut">
-              User ID: {user.id}
-              <br />
-              {user.role}
-            </small>
+        <div className="mn mn-live">
+          <h4>Development identities</h4>
+          <div className="mn-live-personas" role="listbox" aria-label="Development identities">
+            {LOCAL_DEV_PERSONAS.map((p) => (
+              <button
+                key={p.email}
+                type="button"
+                role="option"
+                aria-selected={isActivePersona(p.email)}
+                className={`mi ${isActivePersona(p.email) ? 'on' : ''}`}
+                onClick={() => pickPersona(p.email)}
+              >
+                <span>
+                  <b>{p.name}</b>
+                  <small>{p.role}</small>
+                </span>
+              </button>
+            ))}
           </div>
-          <h4>Development persona</h4>
-          {LOCAL_DEV_PERSONAS.map((p) => (
+          <hr className="mn-live-divider" aria-hidden="true" />
+          <h4>Profile (development)</h4>
+          <div className="mn-live-profile">
+            <b>{user.name}</b>
+            <div className="mut">{user.role}</div>
+            <p className="mut mn-live-note">
+              Permissions are managed by the Price Track authorization system. Identity switching is available for
+              local development testing only.
+            </p>
+          </div>
+          <div className="mn-live-foot">
             <button
-              key={p.email}
               type="button"
-              className={`mi ${activeEmail === p.email.toLowerCase() ? 'on' : ''}`}
+              className="btn"
               onClick={() => {
-                if (activeEmail === p.email.toLowerCase()) return;
-                void switchDevPersona(p.email)
-                  .then(() => {
-                    closeCase();
-                    window.location.reload();
-                  })
-                  .catch(() => {
-                    window.location.reload();
-                  });
+                setUi({ menu: null });
+                void signOut?.();
               }}
             >
-              <span>
-                <b>{p.name}</b>
-                <small>{p.role}</small>
-              </span>
-            </button>
-          ))}
-          <p className="mut" style={{ padding: '4px 6px', fontSize: 11 }}>
-            Persona switch updates the selected FastAPI session identity. The authenticated actor is preserved in the
-            session when switching between development accounts.
-          </p>
-          <div style={{ padding: '4px 6px' }}>
-            <button type="button" className="btn" onClick={() => void signOut?.()}>
-              Sign out
-            </button>
-          </div>
-          <div style={{ padding: '4px 6px' }}>
-            <button type="button" className="btn" onClick={() => void resetAll()}>
-              Refresh cases from API
+              Logout
             </button>
           </div>
         </div>

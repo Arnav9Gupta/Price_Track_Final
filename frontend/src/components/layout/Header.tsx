@@ -77,7 +77,7 @@ export function Header() {
         <button
           type="button"
           className="av"
-          aria-label={`Profile and demo identity: ${user.name}`}
+          aria-label={mode === 'live' ? `Profile menu: ${user.name}` : `Profile and demo identity: ${user.name}`}
           onClick={() => setUi({ menu: ui.menu === 'prof' ? null : 'prof' })}
         >
           {user.name

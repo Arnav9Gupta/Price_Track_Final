@@ -1,3 +1,10 @@
+import {
+  activePersonaFromSessionBody,
+  normalizePersonaEmail,
+  parsePersonaSwitchResponse,
+  parseSessionResponse,
+} from '../live/livePersonaAuth';
+
 /**
  * FastAPI live-mode adapter (preserved from legacy frontend/app.js).
  * Not used in Preview Mode. Live UI imports this module only when __LIVE_MODE__ is true.
@@ -88,17 +95,16 @@ export type PersonaSwitchResult = {
 };
 
 export async function switchDevPersona(email: string): Promise<PersonaSwitchResult> {
-  const normalized = email.trim().toLowerCase();
-  const body = (await api('/auth/persona', {
+  const normalized = normalizePersonaEmail(email);
+  const raw = await api('/auth/persona', {
     method: 'POST',
     body: JSON.stringify({ email: normalized }),
-  })) as { switched?: boolean; email: string; user_id: string; actor_user_id?: string };
-  const session = (await fetchSession()) as LiveSessionInfo;
-  liveState.csrf = session.csrf_token;
+  });
+  const parsed = parsePersonaSwitchResponse(raw);
+  const session = await fetchSession();
   return {
-    email: body.email.trim().toLowerCase(),
-    user_id: body.user_id,
-    actor_user_id: body.actor_user_id ?? session.actor_user_id,
+    ...parsed,
+    actor_user_id: parsed.actor_user_id ?? session.actor_user_id,
   };
 }
 
@@ -115,14 +121,12 @@ export type LiveSessionInfo = {
 
 /** Resolve active persona from session; ignores actor fields. */
 export function activePersonaFromSession(session: LiveSessionInfo): { email: string; user_id: string } | null {
-  const email = session.email?.trim().toLowerCase();
-  const user_id = session.user_id?.trim();
-  if (!email || !user_id) return null;
-  return { email, user_id };
+  return activePersonaFromSessionBody(session);
 }
 
 export async function fetchSession(): Promise<LiveSessionInfo> {
-  const session = (await api('/auth/session')) as LiveSessionInfo;
+  const raw = await api('/auth/session');
+  const session = parseSessionResponse(raw);
   liveState.csrf = session.csrf_token;
   liveState.authenticated = true;
   return session;

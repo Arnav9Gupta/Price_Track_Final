@@ -41,6 +41,7 @@ import { compareSelectorToApi } from './liveScenarioMappers';
 import { compareRequestKey, compareSelectorKey, shouldSkipCompareFetch } from './liveScenarioCompareLifecycle';
 import { nextScenarioName } from './liveScenarioNaming';
 import { duplicateScenarioUserMessage, parseDuplicateScenarioConflict } from './liveScenarioDuplicate';
+import { normalizePersonaEmail } from './livePersonaAuth';
 import { demoUserForSessionEmail, LOCAL_DEV_PERSONAS, personaUidForEmail } from './localDevPersonas';
 import { defaultFilters } from '../state/defaultUi';
 import type { ApiScenarioComparison } from './apiTypes';
@@ -94,9 +95,12 @@ export function LiveProvider({
   const stalePersona = useCallback((epoch: number) => epoch !== personaEpochRef.current, []);
 
   const applyActivePersona = useCallback((email: string, userId: string, actorId?: string | null) => {
+    if (typeof email !== 'string' || typeof userId !== 'string' || !email.trim() || !userId.trim()) {
+      return;
+    }
     const normalizedEmail = email.trim().toLowerCase();
     setActiveSessionEmail(normalizedEmail);
-    setSessionUserId(userId);
+    setSessionUserId(userId.trim());
     if (actorId) setActorUserId(actorId);
     const uid = personaUidForEmail(normalizedEmail);
     if (uid) {
@@ -563,8 +567,9 @@ export function LiveProvider({
 
   const switchDevPersonaLive = useCallback(
     async (email: string) => {
-      const normalized = email.trim().toLowerCase();
-      if (normalized === activeSessionEmail.trim().toLowerCase()) return;
+      const normalized = normalizePersonaEmail(email);
+      const currentEmail = (activeSessionEmail ?? '').trim().toLowerCase();
+      if (normalized === currentEmail) return;
       const persona = LOCAL_DEV_PERSONAS.find((p) => p.email.toLowerCase() === normalized);
       const uid = personaUidForEmail(normalized);
       if (!persona || !uid) {
@@ -577,7 +582,7 @@ export function LiveProvider({
 
         const result = await switchDevPersona(email);
         // Active persona is confirmed by POST /auth/persona (same response sets the session cookie).
-        const nextEmail = result.email.trim().toLowerCase();
+        const nextEmail = result.email;
         if (nextEmail !== normalized) {
           throw new Error('Backend did not confirm the selected development persona');
         }

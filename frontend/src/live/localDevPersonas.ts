@@ -27,14 +27,16 @@ export const LOCAL_DEV_PERSONA_UID: Record<string, string> = {
   'asha.verma@example.com': 'asha',
 };
 
-export function personaUidForEmail(email: string): string | undefined {
+export function personaUidForEmail(email: string | undefined | null): string | undefined {
+  if (typeof email !== 'string' || !email.trim()) return undefined;
   return LOCAL_DEV_PERSONA_UID[email.trim().toLowerCase()];
 }
 
 export function demoUserForSessionEmail(email: string, sqlUserId?: string): DemoUser {
-  const uid = personaUidForEmail(email);
+  const safeEmail = typeof email === 'string' ? email.trim() : '';
+  const uid = personaUidForEmail(safeEmail);
   const fromRoster = uid ? USERS.find((u) => u.id === uid) : undefined;
-  const persona = LOCAL_DEV_PERSONAS.find((p) => p.email.toLowerCase() === email.trim().toLowerCase());
+  const persona = LOCAL_DEV_PERSONAS.find((p) => p.email.toLowerCase() === safeEmail.toLowerCase());
   if (fromRoster) {
     return {
       ...fromRoster,
@@ -44,7 +46,7 @@ export function demoUserForSessionEmail(email: string, sqlUserId?: string): Demo
   }
   return {
     id: sqlUserId || 'authenticated',
-    name: persona?.name ?? email,
+    name: persona?.name ?? (safeEmail || 'Signed-in user'),
     role: persona?.role ?? 'Signed in · FastAPI session',
     cls: 'est',
     cost: true,

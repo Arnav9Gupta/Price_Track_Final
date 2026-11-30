@@ -8,7 +8,7 @@ const METRICS: Array<{ key: keyof NonNullable<ApiScenarioComparison['financial_d
   { key: 'provisional_total_cost', label: 'Total Cost', kind: 'money' },
   { key: 'provisional_total_revenue', label: 'Revenue', kind: 'money' },
   { key: 'provisional_overall_cm_pct', label: 'CM %', kind: 'cm' },
-  { key: 'saved_additional_cost', label: 'Additional Costs (saved)', kind: 'money' },
+  { key: 'saved_additional_cost', label: 'Additional Costs in total (saved)', kind: 'money' },
 ];
 
 function fmtNum(val: unknown, kind: 'money' | 'cm', user: DemoUser, db: AppDatabase, mode: AppDataMode) {
@@ -19,6 +19,22 @@ function fmtNum(val: unknown, kind: 'money' | 'cm', user: DemoUser, db: AppDatab
   if (kind === 'cm') return visible ? pc(n) : 'Restricted';
   if (kind === 'money' && !revOk(user)) return 'Restricted';
   return money(n);
+}
+
+/** Explains provisional_total vs financial-summary when Compare uses scenario engine. */
+export function liveCompareSourceNote(
+  compareUi: { from: string; to: string },
+  hasCompare: boolean,
+): string {
+  if (!hasCompare) return '';
+  const usesCurrent = compareUi.from === 'current' || compareUi.to === 'current';
+  if (!usesCurrent) {
+    return 'Comparison metrics use the scenario engine on saved snapshot inputs (GET /scenarios/compare).';
+  }
+  return (
+    'Compare “Current Draft” uses the scenario compare path (scenario engine + committed Additional Costs at request time). ' +
+    'The scenario table may show GET /draft/financial-summary until compare finishes — provisional totals can differ when draft assumptions (e.g. bench %) differ from the fixed 5% Step 6E bench in financial-summary, or when the draft changed between loads.'
+  );
 }
 
 export function liveScenarioComparisonRows(

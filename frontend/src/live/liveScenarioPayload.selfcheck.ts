@@ -26,7 +26,7 @@ const staging: WorkCopy = { ...committed, on: [row({ ppl: '3' })] };
 const overrides = buildResourceOverrides(committed, staging);
 assert.equal(overrides[id]?.people, '3');
 
-const headers: ApiScenarioHeader[] = [
+const headersWithBase: ApiScenarioHeader[] = [
   {
     scenario_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     case_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
@@ -41,7 +41,24 @@ const headers: ApiScenarioHeader[] = [
     snapshot_contract_version: 1,
   },
 ];
-assert.equal(compareSelectorToApi('base', headers, {}), 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
-assert.equal(compareSelectorToApi('current', headers, {}), 'current');
+assert.equal(compareSelectorToApi('base', headersWithBase, {}), 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+assert.equal(compareSelectorToApi('current', headersWithBase, {}), 'current');
+
+const historicalHeaders: ApiScenarioHeader[] = [
+  {
+    scenario_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    case_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    draft_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    scenario_name: 'Scenario 1',
+    scenario_kind: 'Saved',
+    input_fingerprint: 'x',
+    created_by: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    created_at: '2026-01-01T00:00:00Z',
+    deleted_at: null,
+    captured_draft_revision: 'f'.repeat(64),
+    snapshot_contract_version: 1,
+  },
+];
+assert.equal(compareSelectorToApi('base', historicalHeaders, {}), null);
 
 console.log('liveScenarioPayload.selfcheck: ok');

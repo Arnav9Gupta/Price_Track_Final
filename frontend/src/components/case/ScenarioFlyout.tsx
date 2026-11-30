@@ -2,7 +2,12 @@ import { useEffect, useRef } from 'react';
 import { VALUE_POLICY } from '../../domain/constants';
 import { esc, fT, money, pc } from '../../domain/format';
 import { costOk, canEditCase, revOk, demoRateEditable } from '../../domain/permissions';
-import { currentDraftScenarioResult } from '../../live/liveScenarioMappers';
+import {
+  currentDraftScenarioResult,
+  financialToResult,
+  formatScenarioMetric,
+  scenarioPreviewFromCompareSide,
+} from '../../live/liveScenarioMappers';
 import {
   ensureScenarioBase,
   makeScenario,
@@ -18,7 +23,7 @@ import {
 } from '../../preview/previewActions';
 import type { AppDatabase, DemoUser, ScenarioEntry } from '../../domain/types';
 import { scenarioComparisonRows } from './scenarioUi';
-import { liveScenarioComparisonRows } from './scenarioUi.live';
+import { liveCompareSourceNote, liveScenarioComparisonRows } from './scenarioUi.live';
 import { ResourceTable } from './ResourceTable';
 import { AdditionalCosts } from './AdditionalCosts';
 import { clone } from '../../domain/format';
@@ -33,7 +38,19 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     c && v && ui.scenarioCompare?.caseId === c.id && ui.scenarioCompare.version === v.n
       ? ui.scenarioCompare
       : c && v
-        ? { caseId: c.id, version: v.n, from: v.baseScenarioDeleted ? 'current' : 'base', to: 'current' }
+        ? {
+            caseId: c.id,
+            version: v.n,
+            from:
+              mode === 'live'
+                ? v.baseScenarioMissing || v.baseScenarioDeleted
+                  ? 'current'
+                  : 'base'
+                : v.baseScenarioDeleted
+                  ? 'current'
+                  : 'base',
+            to: 'current',
+          }
         : { caseId: '', version: 0, from: 'current', to: 'current' };
 
   useEffect(() => {
@@ -49,14 +66,40 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   if (!open || !ui.work || !c || !v) return null;
   const editable = canEditCase(c, user, ui.open!.v, mode, liveCaseBundle);
   const base =
-    v.baseScenarioDeleted ? null : mode === 'live' ? v.scenarioBase ?? null : ensureScenarioBase(c, v);
+    mode === 'live'
+      ? v.baseScenarioMissing || v.baseScenarioDeleted
+        ? null
+        : (v.scenarioBase ?? null)
+      : v.baseScenarioDeleted
+        ? null
+        : ensureScenarioBase(c, v);
   const shown = ui.scenarioShown?.caseId === c.id && ui.scenarioShown.version === v.n ? ui.scenarioShown.index : null;
   const work = ui.work;
   const stagingWork = ui.scenarioStagingWork ?? work;
   const current =
     mode === 'live'
-      ? currentDraftScenarioResult(liveCaseBundle?.financial ?? null)
+      ? (() => {
+          const cmp = liveCaseBundle?.scenarios?.compare;
+          const useCompare =
+            cmp &&
+            (compare.from === 'current' || compare.to === 'current') &&
+            liveCaseBundle?.scenarios?.compareKey === `${compare.from}|${compare.to}`;
+          const fromCompare = useCompare
+            ? financialToResult(
+                scenarioPreviewFromCompareSide(
+                  compare.from === 'current'
+                    ? (cmp.left as Record<string, unknown>)
+                    : (cmp.right as Record<string, unknown>),
+                ),
+              )
+            : null;
+          return fromCompare ?? currentDraftScenarioResult(liveCaseBundle?.financial ?? null);
+        })()
       : scenarioResult(c, v, work);
+  const currentMetricsSource =
+    mode === 'live' && liveCaseBundle?.scenarios?.compareKey === `${compare.from}|${compare.to}` && (compare.from === 'current' || compare.to === 'current')
+      ? 'compare'
+      : 'financial-summary';
   const fpCurrent = scenarioFingerprint(makeScenario(c, v, stagingWork).inputs);
 
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
@@ -128,9 +171,15 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
             {snap.created ? ` · ${fT(snap.created)}` : ''}
           </small>
         </td>
-        <td className="r">{cell(snap.result.cost, 'cost', user, db, mode)}</td>
-        <td className="r">{cell(snap.result.rev, 'rev', user, db, mode)}</td>
-        <td className="r">{cell(snap.result.cm, 'cm', user, db, mode)}</td>
+        <td className="r">
+          {formatScenarioMetric(snap, 'cost', (val, kind) => cell(val, kind, user, db, mode))}
+        </td>
+        <td className="r">
+          {formatScenarioMetric(snap, 'rev', (val, kind) => cell(val, kind, user, db, mode))}
+        </td>
+        <td className="r">
+          {formatScenarioMetric(snap, 'cm', (val, kind) => cell(val, kind, user, db, mode))}
+        </td>
         <td className="r">{scenarioGm(VALUE_POLICY.onshoreExpectedGM)}</td>
         <td className="r">{scenarioGm(VALUE_POLICY.offshoreExpectedGM)}</td>
         <td>
@@ -223,7 +272,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     value={compare[key]}
                     onChange={(e) => setUi({ scenarioCompare: { ...compare, [key]: e.target.value } })}
                   >
-                    {base && !v.baseScenarioDeleted ? <option value="base">Base Scenario</option> : null}
+                    {base ? <option value="base">Base Scenario</option> : null}
                     <option value="current">Current Draft</option>
                     {(v.scenarios || []).map((s) => (
                       <option key={s.scenarioId} value={'s' + s.scenarioId}>
@@ -235,6 +284,11 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
               ))}
             </div>
           </div>
+          {mode === 'live' && (
+            <p className="mut" style={{ fontSize: 12, margin: '4px 0 8px' }}>
+              {liveCompareSourceNote(compare, !!liveCaseBundle?.scenarios?.compare)}
+            </p>
+          )}
           <div className="scenario-compare-result" id="scenario-compare-result">
             <div className="tw scenario-scroll">
               <table className="scenario-table">
@@ -280,10 +334,13 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       -1,
                       mode === 'live' ? 'FastAPI Base scenario · Read-only' : 'Original assumptions · Read-only',
                     )
-                  : mode === 'live' && v.baseScenarioDeleted ? (
+                  : mode === 'live' && v.baseScenarioMissing ? (
                     <tr>
-                      <td colSpan={7} className="miss">
-                        Base Scenario not returned by FastAPI for this case
+                      <td colSpan={7}>
+                        <span className="note i" style={{ display: 'block', padding: 8 }}>
+                          No Base Scenario for this case (historical cases are excluded from automatic Base
+                          capture). Current Draft and saved scenarios remain available.
+                        </span>
                       </td>
                     </tr>
                   ) : null}
@@ -295,6 +352,11 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       {editable ? 'Editable' : 'Read-only'}
                       {mode === 'live' && liveCaseBundle?.draftRevision
                         ? ` · rev ${liveCaseBundle.draftRevision.slice(0, 8)}…`
+                        : ''}
+                      {mode === 'live'
+                        ? currentMetricsSource === 'compare'
+                          ? ' · totals aligned with Compare (scenario engine)'
+                          : ' · totals from financial-summary'
                         : ''}
                     </small>
                   </td>
@@ -499,21 +561,26 @@ function ScenarioReadonlyDetail({
         </b>
         <span className="bd mu">Read-only</span>
       </div>
+      {entry.financialBlockers?.length ? (
+        <p className="note wa" style={{ fontSize: 12, margin: '6px 0' }}>
+          {entry.financialBlockers.join(' · ')}
+        </p>
+      ) : null}
       <div className="scenario-metrics fin" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, margin: '8px 0', fontSize: 12 }}>
         <span>
           <small className="mut">Total cost</small>
           <br />
-          <b>{cell(metrics.cost, 'cost', user, db, mode)}</b>
+          <b>{formatScenarioMetric(entry, 'cost', (val, kind) => cell(val, kind, user, db, mode))}</b>
         </span>
         <span>
           <small className="mut">Revenue</small>
           <br />
-          <b>{cell(metrics.rev, 'rev', user, db, mode)}</b>
+          <b>{formatScenarioMetric(entry, 'rev', (val, kind) => cell(val, kind, user, db, mode))}</b>
         </span>
         <span>
           <small className="mut">CM %</small>
           <br />
-          <b>{cell(metrics.cm, 'cm', user, db, mode)}</b>
+          <b>{formatScenarioMetric(entry, 'cm', (val, kind) => cell(val, kind, user, db, mode))}</b>
         </span>
         <span>
           <small className="mut">Onshore GM</small>

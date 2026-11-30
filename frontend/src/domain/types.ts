@@ -56,7 +56,10 @@ export type Version = {
   legacyAdditionalCost?: number;
   scenarios?: ScenarioEntry[];
   scenarioBase?: ScenarioEntry | null;
+  /** Preview: user removed synthetic base. Live: unset when FastAPI returns no Base row. */
   baseScenarioDeleted?: boolean;
+  /** Live: no Base scenario in SQL (historical case or not yet captured). */
+  baseScenarioMissing?: boolean;
   scenarioNext?: number;
   discount?: number;
   colaSnapshot?: { pct?: number | null; region?: string } | null;

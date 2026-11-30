@@ -51,7 +51,7 @@ export function mapScenarioResourceLine(row: ApiScenarioResource): ResourceRow {
   };
 }
 
-function financialToResult(fp: ApiFinancialPreview | null | undefined): ScenarioResult {
+export function financialToResult(fp: ApiFinancialPreview | null | undefined): ScenarioResult {
   if (!fp) return { cost: null, rev: null, cm: null, gm: null };
   return {
     cost: fp.provisional_total_cost != null ? Number(fp.provisional_total_cost) : null,
@@ -59,6 +59,26 @@ function financialToResult(fp: ApiFinancialPreview | null | undefined): Scenario
     cm: fp.provisional_overall_cm_pct != null ? Number(fp.provisional_overall_cm_pct) : null,
     gm: null,
   };
+}
+
+export function scenarioPreviewFromCompareSide(
+  side: Record<string, unknown> | null | undefined,
+): ApiFinancialPreview | null {
+  if (!side || typeof side !== 'object') return null;
+  const fp = side.financial_preview;
+  return fp && typeof fp === 'object' ? (fp as ApiFinancialPreview) : null;
+}
+
+export function formatScenarioMetric(
+  entry: ScenarioEntry,
+  field: 'cost' | 'rev' | 'cm',
+  render: (val: number, field: 'cost' | 'rev' | 'cm') => string,
+): string {
+  const val = entry.result[field];
+  if (val != null && Number.isFinite(val)) return render(val, field);
+  if (entry.financialBlockers?.length) return entry.financialBlockers.join(' · ');
+  if (entry.stale) return 'Stale snapshot — reload scenario';
+  return 'Unavailable';
 }
 
 function scenarioCostsToOdc(rows: Array<Record<string, unknown>>): OdcRow[] {
@@ -119,12 +139,11 @@ export function compareSelectorToApi(
   key: string,
   headers: ApiScenarioHeader[],
   viewsById: Record<string, ApiScenarioView>,
-): string {
+): string | null {
   if (key === 'current') return 'current';
   if (key === 'base') {
     const base = headers.find((h) => h.scenario_kind === 'Base');
-    if (!base) throw new Error('Base Scenario not available from FastAPI');
-    return base.scenario_id;
+    return base ? base.scenario_id : null;
   }
   const id = Number(String(key).replace(/^s/, ''));
   const saved = headers.filter((h) => h.scenario_kind === 'Saved');

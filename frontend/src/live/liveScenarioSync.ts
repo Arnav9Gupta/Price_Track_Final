@@ -40,9 +40,11 @@ export function mergeScenariosIntoCase(db: AppDatabase, caseId: string, state: L
   if (baseHeader && state.viewsById[baseHeader.scenario_id]) {
     version.scenarioBase = scenarioViewToEntry(state.viewsById[baseHeader.scenario_id], 0);
     version.baseScenarioDeleted = false;
+    version.baseScenarioMissing = false;
   } else {
     version.scenarioBase = undefined;
-    version.baseScenarioDeleted = !baseHeader;
+    version.baseScenarioDeleted = false;
+    version.baseScenarioMissing = true;
   }
   version.scenarios = savedHeaders.map((h, i) => {
     const view = state.viewsById[h.scenario_id];

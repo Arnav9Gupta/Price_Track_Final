@@ -423,16 +423,34 @@ export function LiveProvider({
       compareScenariosApi: async (fromKey: string, toKey: string) => {
         const caseId = ui.open?.id;
         const scenarios = liveCaseBundle?.scenarios;
-        if (!caseId || !scenarios?.headers.length) return;
+        if (!caseId || !scenarios) return;
+        if (fromKey !== 'current' && toKey !== 'current' && !scenarios.headers.length) return;
         try {
           const left = compareSelectorToApi(fromKey, scenarios.headers, scenarios.viewsById);
           const right = compareSelectorToApi(toKey, scenarios.headers, scenarios.viewsById);
+          if (!left || !right) {
+            if (fromKey === 'base' || toKey === 'base') return;
+            throw new Error('Saved scenario not found — refresh the simulator');
+          }
           const result = (await runScenarioCompare(caseId, left, right)) as import('./apiTypes').ApiScenarioComparison;
-          setLiveCaseBundle((b) =>
-            b?.scenarios
-              ? { ...b, scenarios: { ...b.scenarios, compare: result, compareKey: `${fromKey}|${toKey}` } }
-              : b,
-          );
+          const currentSide =
+            fromKey === 'current'
+              ? result.left
+              : toKey === 'current'
+                ? result.right
+                : null;
+          const preview =
+            currentSide && typeof currentSide === 'object'
+              ? ((currentSide as { financial_preview?: Record<string, unknown> }).financial_preview ?? null)
+              : null;
+          setLiveCaseBundle((b) => {
+            if (!b?.scenarios) return b;
+            return {
+              ...b,
+              financial: preview ?? b.financial,
+              scenarios: { ...b.scenarios, compare: result, compareKey: `${fromKey}|${toKey}` },
+            };
+          });
         } catch (e) {
           toast(liveApiErrorMessage(e));
         }

@@ -10,6 +10,7 @@ import { defaultUiState } from '../state/defaultUi';
 import { adminAreas, latest } from '../domain/permissions';
 import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
 import {
+  activePersonaFromSession,
   fetchSession,
   liveApiErrorMessage,
   loadOpportunities,
@@ -83,26 +84,38 @@ export function LiveProvider({
   const compareFailedAtRef = useRef<Map<string, number>>(new Map());
   const compareErrorToastedRef = useRef<Set<string>>(new Set());
   const personaEpochRef = useRef(0);
+  const sessionBootstrapRef = useRef(0);
 
   const [sessionUserId, setSessionUserId] = useState('');
+  const [actorUserId, setActorUserId] = useState<string | null>(null);
   const [activeSessionEmail, setActiveSessionEmail] = useState(sessionEmail);
   const [livePersonaEpoch, setLivePersonaEpoch] = useState(0);
 
   const stalePersona = useCallback((epoch: number) => epoch !== personaEpochRef.current, []);
 
+  const applyActivePersona = useCallback((email: string, userId: string, actorId?: string | null) => {
+    const normalizedEmail = email.trim().toLowerCase();
+    setActiveSessionEmail(normalizedEmail);
+    setSessionUserId(userId);
+    if (actorId) setActorUserId(actorId);
+    const uid = personaUidForEmail(normalizedEmail);
+    if (uid) {
+      setUiState((prev) => (prev.uid === uid ? prev : { ...prev, uid }));
+    }
+  }, []);
+
   useEffect(() => {
+    const bootstrapId = ++sessionBootstrapRef.current;
     void fetchSession()
       .then((s) => {
-        if (s.email) setActiveSessionEmail(s.email);
-        if (s.user_id) setSessionUserId(s.user_id);
-        const uid = s.email ? personaUidForEmail(s.email) : undefined;
-        if (uid) {
-          setUiState((prev) => (prev.uid === uid ? prev : { ...prev, uid }));
-        }
+        if (bootstrapId !== sessionBootstrapRef.current) return;
+        const active = activePersonaFromSession(s);
+        if (!active) return;
+        applyActivePersona(active.email, active.user_id, s.actor_user_id ?? null);
       })
       .catch(() => undefined);
     // Initial session only — do not resync from LiveApp prop (stays at login email after persona switch).
-  }, []);
+  }, [applyActivePersona]);
 
   const user = useMemo(() => {
     const mapped = demoUserForSessionEmail(activeSessionEmail, sessionUserId);
@@ -560,20 +573,33 @@ export function LiveProvider({
       }
 
       try {
-        const result = await switchDevPersona(email);
-        const session = await fetchSession();
+        sessionBootstrapRef.current += 1;
 
-        const nextEmail = (session.email ?? result.email ?? email).trim().toLowerCase();
+        const result = await switchDevPersona(email);
+        // Active persona is confirmed by POST /auth/persona (same response sets the session cookie).
+        const nextEmail = result.email.trim().toLowerCase();
         if (nextEmail !== normalized) {
-          throw new Error(
-            `Session still reflects ${nextEmail || 'another identity'} after switch — sign out and sign in again`,
-          );
+          throw new Error('Backend did not confirm the selected development persona');
         }
-        const nextUserId = session.user_id ?? result.user_id ?? '';
         const sessionUid = personaUidForEmail(nextEmail);
         if (!sessionUid || sessionUid !== uid) {
-          throw new Error('Session persona does not match the selected development identity');
+          throw new Error('Selected persona is not mapped in the Live Mode roster');
         }
+
+        let nextUserId = result.user_id;
+        const session = await fetchSession().catch(() => null);
+        const fromSession = session ? activePersonaFromSession(session) : null;
+        if (fromSession) {
+          if (fromSession.user_id === result.user_id && fromSession.email === nextEmail) {
+            nextUserId = fromSession.user_id;
+          } else if (fromSession.user_id !== result.user_id) {
+            throw new Error(
+              `Session user_id still reflects a different persona after switch (${fromSession.email}). Sign out and sign in again.`,
+            );
+          }
+          // Email mismatch on GET with matching user_id: trust POST (cookie may lag one read).
+        }
+        if (result.actor_user_id) setActorUserId(result.actor_user_id);
 
         const nextEpoch = personaEpochRef.current + 1;
         personaEpochRef.current = nextEpoch;
@@ -585,8 +611,7 @@ export function LiveProvider({
         compareErrorToastedRef.current.clear();
         oppIndexRef.current = new Map();
 
-        setActiveSessionEmail(nextEmail);
-        setSessionUserId(nextUserId);
+        applyActivePersona(nextEmail, nextUserId, result.actor_user_id ?? actorUserId);
         setLivePersonaEpoch(nextEpoch);
 
         setUiState((prev) => {
@@ -620,11 +645,20 @@ export function LiveProvider({
 
         toast(`Switched to ${persona.name} · ${persona.role}`);
       } catch (e) {
+        try {
+          const recovery = await fetchSession();
+          if (recovery.email) {
+            const active = activePersonaFromSession(recovery);
+            if (active) applyActivePersona(active.email, active.user_id, recovery.actor_user_id ?? null);
+          }
+        } catch {
+          /* keep prior UI aligned with last known good session */
+        }
         toast(`Identity switch failed: ${liveApiErrorMessage(e)}`);
         throw e;
       }
     },
-    [activeSessionEmail, reloadDashboard, stalePersona, toast],
+    [activeSessionEmail, actorUserId, applyActivePersona, reloadDashboard, stalePersona, toast],
   );
 
   const value = useMemo<AppDataContextValue>(

@@ -78,22 +78,48 @@ export async function logout(): Promise<void> {
   liveState.authenticated = false;
 }
 
-export async function switchDevPersona(email: string): Promise<{ email: string; user_id: string; actor_user_id?: string }> {
+export type PersonaSwitchResult = {
+  /** Active development persona email (authorization subject), lowercased by API. */
+  email: string;
+  /** Active persona user id (`sub` in session claims). */
+  user_id: string;
+  /** Original signed-in actor (`actor_sub`); unchanged across persona switches. */
+  actor_user_id?: string;
+};
+
+export async function switchDevPersona(email: string): Promise<PersonaSwitchResult> {
+  const normalized = email.trim().toLowerCase();
   const body = (await api('/auth/persona', {
     method: 'POST',
-    body: JSON.stringify({ email }),
-  })) as { email: string; user_id: string; actor_user_id?: string };
+    body: JSON.stringify({ email: normalized }),
+  })) as { switched?: boolean; email: string; user_id: string; actor_user_id?: string };
   const session = (await fetchSession()) as LiveSessionInfo;
   liveState.csrf = session.csrf_token;
-  return body;
+  return {
+    email: body.email.trim().toLowerCase(),
+    user_id: body.user_id,
+    actor_user_id: body.actor_user_id ?? session.actor_user_id,
+  };
 }
 
 export type LiveSessionInfo = {
   csrf_token: string;
+  /** Active development persona email (`claims.email`). */
   email?: string;
+  /** Active persona id (`claims.sub`). */
   user_id?: string;
+  /** Login actor id (`claims.actor_sub` when persona switching; else same as sub). */
+  actor_user_id?: string;
   expires_at?: number;
 };
+
+/** Resolve active persona from session; ignores actor fields. */
+export function activePersonaFromSession(session: LiveSessionInfo): { email: string; user_id: string } | null {
+  const email = session.email?.trim().toLowerCase();
+  const user_id = session.user_id?.trim();
+  if (!email || !user_id) return null;
+  return { email, user_id };
+}
 
 export async function fetchSession(): Promise<LiveSessionInfo> {
   const session = (await api('/auth/session')) as LiveSessionInfo;

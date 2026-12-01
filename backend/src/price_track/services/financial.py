@@ -4,7 +4,13 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from price_track.services.resources import ResourceService
 from price_track.calculations.workbook import EffortInputs, effort
-from price_track.calculations.approved_core import ApprovedResourceInput, calculate_resource, BENCH_RATE
+from price_track.calculations.approved_core import (
+    ApprovedResourceInput,
+    BENCH_RATE,
+    ONSHORE_GM_TARGET,
+    OFFSHORE_GM_TARGET,
+    calculate_resource,
+)
 from price_track.schemas.financial import FinancialPreview
 from price_track.repositories.additional_costs import AdditionalCostRepository
 from price_track.calculations.saved_additional_costs import aggregate_saved_costs
@@ -139,4 +145,6 @@ def preview_inputs(case_id, hours, rows, *, saved_additional_cost=None,
         provisional_total_cost=provisional_total_cost,
         provisional_total_revenue=provisional_total_revenue,
         provisional_overall_cm_pct=provisional_cm,
+        projected_onshore_gm_pct=ONSHORE_GM_TARGET if cost_available else None,
+        projected_offshore_gm_pct=OFFSHORE_GM_TARGET if cost_available else None,
     )

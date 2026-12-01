@@ -21,7 +21,7 @@ export function mapScenarioResourceLine(row: ApiScenarioResource): ResourceRow {
   const id = row.source_draft_resource_id ?? row.scenario_resource_id ?? row.draft_resource_id;
   return {
     id: String(id),
-    cat: '',
+    cat: row.category_snapshot ?? '',
     role: row.role_ref,
     roleLabel: row.role_ref,
     exp: row.experience_snapshot ?? '',

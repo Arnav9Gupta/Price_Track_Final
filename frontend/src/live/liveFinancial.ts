@@ -12,6 +12,12 @@ export type LiveFinancialView = {
   provisionalCost: number | null;
   provisionalCm: number | null;
   benchCost: number | null;
+  onshoreResourceCost: number | null;
+  offshoreResourceCost: number | null;
+  onshoreRevenue: number | null;
+  offshoreRevenue: number | null;
+  projectedOnshoreGm: number | null;
+  projectedOffshoreGm: number | null;
 };
 
 function num(v: unknown): number | null {
@@ -20,9 +26,20 @@ function num(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function regionMoney(
+  regions: ApiFinancialPreview['provisional_regions'],
+  side: string,
+  field: 'resource_cost' | 'revenue',
+): number | null {
+  const bucket = regions?.[side];
+  if (!bucket) return null;
+  return num(bucket[field]);
+}
+
 export function parseLiveFinancial(raw: Record<string, unknown> | null | undefined): LiveFinancialView | null {
   if (!raw) return null;
   const row = raw as ApiFinancialPreview;
+  const regions = row.provisional_regions ?? null;
   return {
     status: String(row.status ?? 'unknown'),
     blockers: Array.isArray(row.blockers) ? row.blockers.map(String) : [],
@@ -34,6 +51,12 @@ export function parseLiveFinancial(raw: Record<string, unknown> | null | undefin
     provisionalCost: num(row.provisional_total_cost),
     provisionalCm: num(row.provisional_overall_cm_pct),
     benchCost: num(row.provisional_bench_cost),
+    onshoreResourceCost: regionMoney(regions, 'Onshore', 'resource_cost'),
+    offshoreResourceCost: regionMoney(regions, 'Offshore', 'resource_cost'),
+    onshoreRevenue: regionMoney(regions, 'Onshore', 'revenue'),
+    offshoreRevenue: regionMoney(regions, 'Offshore', 'revenue'),
+    projectedOnshoreGm: num(row.projected_onshore_gm_pct),
+    projectedOffshoreGm: num(row.projected_offshore_gm_pct),
   };
 }
 

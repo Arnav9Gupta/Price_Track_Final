@@ -81,6 +81,19 @@ export function FinancialSummary({
   const heroCm =
     mode === 'live' && liveFin ? formatLiveCm(liveFin.provisionalCm ?? liveFin.cm) : cost ? pc(t.cm) : 'Restricted';
 
+  const liveOnCost =
+    mode === 'live' && liveFin?.onshoreResourceCost != null ? formatLiveMoney(liveFin.onshoreResourceCost) : null;
+  const liveOffCost =
+    mode === 'live' && liveFin?.offshoreResourceCost != null ? formatLiveMoney(liveFin.offshoreResourceCost) : null;
+  const liveBenchAmount =
+    mode === 'live' && liveFin?.benchCost != null ? formatLiveMoney(liveFin.benchCost) : null;
+  const liveTotalCost =
+    mode === 'live' && liveFin?.provisionalCost != null ? formatLiveMoney(liveFin.provisionalCost) : null;
+  const liveTotalRev =
+    mode === 'live' && liveFin?.provisionalRevenue != null ? formatLiveMoney(liveFin.provisionalRevenue) : null;
+  const liveTableCm =
+    mode === 'live' && liveFin ? formatLiveCm(liveFin.provisionalCm ?? liveFin.cm) : cost ? (t.cm == null ? unavail(why) : pc(t.cm)) : 'Restricted';
+
   const row = (a: [string, ReactNode], b: [string, ReactNode], c2: [string, ReactNode]) => (
     <tr key={a[0] + b[0] + c2[0]}>
       <td className="mut">{a[0]}</td>
@@ -156,19 +169,51 @@ export function FinancialSummary({
       <table className="fin">
         <tbody>
           {row(
-            ['Onshore cost', cost ? (t.on.cost == null ? unavail(why) : money(t.on.cost)) : restricted],
-            ['Offshore cost', cost ? (t.off.cost == null ? unavail(why) : money(t.off.cost)) : restricted],
+            [
+              'Onshore cost',
+              cost
+                ? liveOnCost ?? (t.on.cost == null ? unavail(why) : money(t.on.cost))
+                : restricted,
+            ],
+            [
+              'Offshore cost',
+              cost
+                ? liveOffCost ?? (t.off.cost == null ? unavail(why) : money(t.off.cost))
+                : restricted,
+            ],
             ['Bench loading %', benchField],
           )}
           {row(
-            ['Calculated bench amount', cost ? (t.bench == null ? unavail(why) : money(t.bench)) : restricted],
-            ['Combined total cost', cost ? (t.cost == null ? unavail(why) : money(t.cost)) : restricted],
-            ['Total revenue (calculated)', t.rev == null ? unavail(why) : money(t.rev)],
+            [
+              'Calculated bench amount',
+              cost
+                ? liveBenchAmount ?? (t.bench == null ? unavail(why) : money(t.bench))
+                : restricted,
+            ],
+            [
+              'Combined total cost',
+              cost ? liveTotalCost ?? (t.cost == null ? unavail(why) : money(t.cost)) : restricted,
+            ],
+            ['Total revenue (calculated)', liveTotalRev ?? (t.rev == null ? unavail(why) : money(t.rev))],
           )}
           {row(
-            ['Contribution margin %', cost ? (t.cm == null ? unavail(why) : pc(t.cm)) : restricted],
-            ['Projected Onshore GM', <b key="on-gm">{projectedOn}</b>],
-            ['Projected Offshore GM', <b key="off-gm">{projectedOff}</b>],
+            ['Contribution margin %', liveTableCm],
+            [
+              'Projected Onshore GM',
+              <b key="on-gm">
+                {mode === 'live' && liveFin?.projectedOnshoreGm != null
+                  ? `${Math.round(liveFin.projectedOnshoreGm * 100)}%`
+                  : projectedOn}
+              </b>,
+            ],
+            [
+              'Projected Offshore GM',
+              <b key="off-gm">
+                {mode === 'live' && liveFin?.projectedOffshoreGm != null
+                  ? `${Math.round(liveFin.projectedOffshoreGm * 100)}%`
+                  : projectedOff}
+              </b>,
+            ],
           )}
           <tr>
             <td className="mut">Additional Costs</td>

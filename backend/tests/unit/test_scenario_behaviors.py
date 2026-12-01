@@ -96,9 +96,21 @@ class Repo:
                 committed_total_cost=row['total'],saved_by=str(actor),saved_at=datetime(2026,1,2),updated_at=None))
     def mark_applied(self,draft,scenario):self.s.state['draft']['applied_scenario_id']=str(scenario)
 
+class _AllowCostsGuard:
+    """In-memory scenario tests have no SQL financial grants."""
+
+    def can_view_costs(self):  # noqa: D401
+        return True
+
+    def apply_scenario_detail(self, detail):
+        return detail
+
+
 def svc(s,actor=None):
-    principal=SimpleNamespace(user_id=actor or s.actor)
-    return ScenarioService(Session(s),principal,Repo(s),Scope(s,principal))
+    principal=SimpleNamespace(user_id=actor or s.actor, email='scenario-behaviors@test.local')
+    service=ScenarioService(Session(s),principal,Repo(s),Scope(s,principal))
+    service._financial_guard=lambda: _AllowCostsGuard()
+    return service
 
 def create(s,name='Alternative',overrides=None):
     return svc(s).create(s.case,ScenarioCreate(scenario_name=name,resource_overrides=overrides or {}))
@@ -225,7 +237,7 @@ def test_comparison_finance_isolated_and_lineage_matched():
     s.input[0]['people']=D(9);s.state['draft']['hours_per_month']=D(120)
     viewed=svc(s).view(s.case,a['scenario_id'])
     assert viewed['financial_preview'].model_dump()==previous and viewed['stale']
-    assert viewed['financial_preview'].projected_onshore_gm_pct is None
+    assert viewed['financial_preview'].projected_onshore_gm_pct == D('0.35')
     # No FX invention: saved non-USD inputs remain unavailable in the shared engine.
     body=save_body(b);body.resources[0].rate_currency='EUR';body.resources[0].__pydantic_fields_set__.add('rate_currency')
     nonusd=svc(s).save(s.case,b['scenario_id'],body)

@@ -70,6 +70,9 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
 
   let m = r.scenarioPinnedRate && r.rateSnapshot ? r.rateSnapshot : null;
   if (!m) {
+    m = ratesFromSnapshot(r, side);
+  }
+  if (!m) {
     if (sqlBackedResourceRow(r)) {
       m = ratesFromSnapshot(r, side);
     } else {
@@ -86,8 +89,13 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
     !Number.isInteger(+r.ppl);
 
   const role = (r.role || r.roleLabel || '').trim();
-  if (!sqlBackedResourceRow(r)) {
-    if (!r.cat || !r.role || !r.exp) return { err: 'select', m };
+  const savedRates = ratesFromSnapshot(r, side) != null;
+  if (!savedRates) {
+    if (!sqlBackedResourceRow(r)) {
+      if (!r.cat || !r.role || !r.exp) return { err: 'select', m };
+    } else if (!role) {
+      return { err: 'select', m };
+    }
   } else if (!role) {
     return { err: 'select', m };
   }

@@ -7,9 +7,9 @@ from typing import Any
 from price_track.schemas.financial import FinancialPreview
 from price_track.schemas.resources import ResourcePatch
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from price_track.schemas.resources import ResourceCreate, Rate
+from price_track.schemas.resources import Rate, _ResourceRecord
 
-class ScenarioLine(ResourceCreate):
+class ScenarioLine(_ResourceRecord):
     # Snapshot metadata must retain exact persisted text, including whitespace.
     model_config=ConfigDict(extra='forbid',str_strip_whitespace=False)
     scenario_resource_id: UUID | None = None

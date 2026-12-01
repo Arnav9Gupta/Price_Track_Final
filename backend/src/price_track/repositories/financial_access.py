@@ -3,6 +3,8 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import text
 
+from price_track.config import get_settings
+from price_track.policies.local_dev_nine_personas import hr_demo_financial_view_allowed
 from price_track.repositories.access_control import AccessControlRepository
 from price_track.security.case_permissions import (
     FINANCIAL_VIEW_ROLE,
@@ -31,8 +33,11 @@ class FinancialAccessRepository:
         return str(row) if row else PRICING_FINANCIAL_VIEW
 
     def user_can_view_costs(self, user_id: UUID, *, email: str | None = None) -> bool:
+        """Honor explicit financial_view grants; HR only on nine-persona local dev."""
+        settings = get_settings()
         if email and email.strip().lower().startswith('hr.'):
-            return False
+            if not hr_demo_financial_view_allowed(settings, email):
+                return False
         key = self.canonical_permission_key()
         if self.access.user_has_permission(user_id, key):
             return True
@@ -62,14 +67,18 @@ class FinancialAccessRepository:
             uid = row['id']
             email = str(row.get('email') or '')
             granted = self.user_can_view_costs(uid, email=email)
+            if granted:
+                perm = 'granted'
+            elif email.lower().startswith('hr.'):
+                perm = 'hr_default_denied'
+            else:
+                perm = 'not_granted'
             out.append(
                 {
                     'user_id': str(uid),
                     'name': row.get('display_name') or email,
                     'email': email,
-                    'financial_permission': (
-                        'never_hr' if email.lower().startswith('hr.') else ('granted' if granted else 'not_granted')
-                    ),
+                    'financial_permission': perm,
                 }
             )
         return out
@@ -83,8 +92,10 @@ class FinancialAccessRepository:
         if not row:
             raise ValueError('Unknown user')
         email = str(row['email'] or '')
-        if email.lower().startswith('hr.'):
-            raise ValueError('HR identities cannot receive financial permission')
+        settings = get_settings()
+        if granted and email.lower().startswith('hr.'):
+            if not hr_demo_financial_view_allowed(settings, email):
+                raise ValueError('HR identities cannot receive financial permission')
         previous = self.user_can_view_costs(target_user_id, email=email)
         if granted:
             exists = self.session.execute(

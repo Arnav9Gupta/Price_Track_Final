@@ -171,7 +171,7 @@ export function CaseOverlay() {
       [
         { label: 'Cancel', value: 'cancel' },
         ...names.map((n) => ({
-          label: `${n}${costOk(user, db) ? ` · $${q.responses[n]!.cost}/hr cost` : ''}`,
+          label: `${n}${costOk(user, db, mode) ? ` · $${q.responses[n]!.cost}/hr cost` : ''}`,
           value: n,
         })),
       ],
@@ -197,7 +197,7 @@ export function CaseOverlay() {
       [
         { label: 'Cancel', value: 'cancel' },
         ...c.hr.assigned.map((n) => ({
-          label: `${n}${costOk(user, db) && c.hr?.resp[n] ? ` · $${c.hr.resp[n]!.rate}/hr` : ''}`,
+          label: `${n}${costOk(user, db, mode) && c.hr?.resp[n] ? ` · $${c.hr.resp[n]!.rate}/hr` : ''}`,
           value: n,
         })),
       ],
@@ -304,14 +304,14 @@ export function CaseOverlay() {
   const approvalNotice = (
     <div className="cm-approval-notice">
       <span className="lb">Required approvals · opportunity value + GM</span>
-      <b>{mode === 'live' ? 'Loaded from FastAPI readiness (writes blocked)' : revOk(user) ? valueApprovalPlan(c, v).text : 'Restricted'}</b>
+      <b>{mode === 'live' ? 'Loaded from FastAPI readiness (writes blocked)' : revOk(user, db, mode) ? valueApprovalPlan(c, v).text : 'Restricted'}</b>
       <small>
         {mode === 'live'
           ? `Backend blockers: ${((liveCaseBundle?.approvalReadiness as { blockers?: string[] } | null)?.blockers ?? ['Unavailable']).slice(0, 2).join(' · ')}`
           : (
             <>
               Value {money(c.src)}
-              {costOk(user, db) ? ` · GM ${pc(v.gm)}` : ''}
+              {costOk(user, db, mode) ? ` · GM ${pc(v.gm)}` : ''}
             </>
           )}
       </small>
@@ -404,7 +404,7 @@ export function CaseOverlay() {
             <button
               type="button"
               className="btn"
-              title={`Export curated CSV${costOk(user, db) ? '' : ' (cost fields omitted)'}`}
+              title={`Export curated CSV${costOk(user, db, mode) ? '' : ' (cost fields omitted)'}`}
               onClick={() => setUi({ csvPreview: buildCaseCsv(c, v, user, db) })}
             >
               Export
@@ -436,11 +436,11 @@ export function CaseOverlay() {
           </div>
           <div>
             <small>Calculated revenue</small>
-            <b>{revOk(user) ? (t.rev == null ? 'Not calculated' : money(t.rev)) : 'Restricted'}</b>
+            <b>{revOk(user, db, mode) ? (t.rev == null ? 'Not calculated' : money(t.rev)) : 'Restricted'}</b>
           </div>
           <div>
             <small>Contribution margin</small>
-            <b>{costOk(user, db) ? pc(t.cm) : 'Restricted'}</b>
+            <b>{costOk(user, db, mode) ? pc(t.cm) : 'Restricted'}</b>
           </div>
           <span className="sp" />
           {approvalNotice}
@@ -534,6 +534,7 @@ export function CaseOverlay() {
                   side="Onshore"
                   rows={ui.work.on}
                   work={ui.work}
+                  mode={mode}
                   editable={user.cls !== 'hr' && editable}
                   liveEstimationDropdowns={mode === 'live'}
                   liveRoleText={false}
@@ -557,6 +558,7 @@ export function CaseOverlay() {
                   side="Offshore"
                   rows={ui.work.off}
                   work={ui.work}
+                  mode={mode}
                   editable={user.cls !== 'hr' && editable}
                   liveEstimationDropdowns={mode === 'live'}
                   liveRoleText={false}

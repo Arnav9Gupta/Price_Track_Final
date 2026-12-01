@@ -104,12 +104,14 @@ export function demoRateEditable(
 }
 
 export function costOk(user: DemoUser, db: AppDatabase, mode: 'preview' | 'live' = 'preview'): boolean {
+  const granted = !!db.costPerm[user.id];
+  if (mode === 'live') return granted;
   if (user.cls === 'hr') return false;
-  if (mode === 'live') return !!db.costPerm[user.id];
-  return !!db.costPerm[user.id];
+  return granted;
 }
 
-export function revOk(user: DemoUser): boolean {
+export function revOk(user: DemoUser, db?: AppDatabase, mode: 'preview' | 'live' = 'preview'): boolean {
+  if (mode === 'live' && db && db.costPerm[user.id]) return true;
   return user.cls !== 'hr';
 }
 

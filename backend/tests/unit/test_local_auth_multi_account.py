@@ -31,6 +31,10 @@ class _FakeSession:
 
     def execute(self, statement, params=None):
         sql = str(statement)
+        if 'INNER JOIN dbo.auth_password_credentials' in sql:
+            user = self.users.get(params['email'])
+            credential = self.creds.get(user['id']) if user else None
+            return _FakeResult({**user, **credential} if user and credential else None)
         if 'FROM dbo.auth_users' in sql and 'password' not in sql:
             email = params['email']
             user = self.users.get(email)

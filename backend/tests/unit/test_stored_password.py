@@ -12,6 +12,7 @@ from price_track.security.stored_password import (
     verify_pbkdf2_sha256,
     verify_scrypt,
     verify_scrypt_passlib_mcf,
+    verify_scrypt_local,
     verify_scrypt_werkzeug,
     verify_stored_password,
 )
@@ -75,6 +76,20 @@ def test_scrypt_werkzeug_roundtrip():
     assert verify_scrypt('dev-password', encoded) is True
     assert verify_stored_password('dev-password', 'scrypt', encoded) is True
     assert hash_storage_format('scrypt', encoded) == 'werkzeug_scrypt'
+
+
+def test_local_provisioned_scrypt_roundtrip():
+    salt = b'0' * 32
+    assert len(salt) == 32
+    digest = hashlib.scrypt(b'correct-password', salt=salt, n=32768, r=8, p=1,
+                            dklen=32, maxmem=256 * 1024 * 1024)
+    encode = lambda value: base64.urlsafe_b64encode(value).rstrip(b'=').decode('ascii')
+    stored = f'scrypt$32768$8$1${encode(salt)}${encode(digest)}'
+    assert hash_storage_format('scrypt', stored) == 'local_scrypt'
+    assert verify_scrypt_local('correct-password', stored)
+    assert verify_stored_password('correct-password', 'scrypt', stored)
+    assert diagnose_stored_password('wrong-password', 'scrypt', stored) == PasswordVerificationOutcome.PASSWORD_MISMATCH
+    assert not verify_stored_password('correct-password', 'scrypt', stored.replace('32768', '1048576'))
 
 
 def test_passlib_scrypt_mcf_roundtrip_length_like_db():

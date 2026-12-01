@@ -137,10 +137,29 @@ def verify_scrypt_passlib_mcf(password: str, encoded: str) -> bool:
         return False
 
 
+def verify_scrypt_local(password: str, encoded: str) -> bool:
+    """Verify the original local provisioning format: scrypt$N$r$p$salt$hash."""
+    try:
+        scheme, n_text, r_text, p_text, salt_b64, digest_b64 = encoded.split('$')
+        if scheme != 'scrypt' or (n_text, r_text, p_text) != ('32768', '8', '1'):
+            return False
+        salt = _b64decode_urlsafe(salt_b64)
+        expected = _b64decode_urlsafe(digest_b64)
+        if len(salt) != 32 or len(expected) != 32:
+            return False
+        actual = hashlib.scrypt(password.encode(), salt=salt, n=32768, r=8, p=1,
+                                maxmem=_SCOT_MAX_MEMORY, dklen=32)
+        return hmac.compare_digest(actual, expected)
+    except (ValueError, TypeError, binascii.Error, OSError):
+        return False
+
+
 def verify_scrypt(password: str, encoded: str) -> bool:
     """Verify scrypt using any supported stored encoding."""
     if encoded.startswith(_PASSLIB_SCRYPT_PREFIX):
         return verify_scrypt_passlib_mcf(password, encoded)
+    if encoded.startswith('scrypt$'):
+        return verify_scrypt_local(password, encoded)
     return verify_scrypt_werkzeug(password, encoded)
 
 
@@ -154,6 +173,8 @@ def hash_storage_format(algorithm: str, encoded: str) -> str:
         return f'algorithm_column:{algo}'
     if text.startswith(_PASSLIB_SCRYPT_PREFIX):
         return 'passlib_scrypt_mcf'
+    if text.startswith('scrypt$'):
+        return 'local_scrypt' if text.count('$') == 5 else 'malformed_scrypt'
     if text.startswith('scrypt:'):
         parts = text.split('$')
         return 'werkzeug_scrypt' if len(parts) == 3 else 'malformed_scrypt'
@@ -186,6 +207,8 @@ def _verify_scrypt_for_algorithm(password: str, encoded: str) -> bool | None:
         return verify_scrypt_passlib_mcf(password, text)
     if text.startswith('scrypt:') and text.count('$') == 2:
         return verify_scrypt_werkzeug(password, text)
+    if text.startswith('scrypt$') and text.count('$') == 5:
+        return verify_scrypt_local(password, text)
     return None
 
 

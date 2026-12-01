@@ -73,7 +73,7 @@ class CaseDashboardRepository:
                 WHERE case_id IN ({placeholders})
                 GROUP BY case_id
             ) AS t
-              ON t.case_id = pv.case_id AND t.version_number = t.mx
+              ON t.case_id = pv.case_id AND pv.version_number = t.mx
             '''
             ),
             params,

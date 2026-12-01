@@ -2,6 +2,8 @@
  * Offline Additional Costs payload checks — run: npx tsx src/live/liveAdditionalCostPayload.selfcheck.ts
  */
 import assert from 'node:assert/strict';
+import { additionalCostsPending } from '../domain/odc';
+import { liveOdcDefaults } from './liveOdc';
 import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
 import type { OdcRow } from '../domain/types';
 import { LiveApiError, liveApiErrorMessage } from '../services/liveApiAdapter';
@@ -40,5 +42,16 @@ assert.equal(
 );
 
 assert.equal(liveApiErrorMessage(new LiveApiError(409, 'Working Draft changed')), 'Working Draft changed');
+
+const committed = liveOdcDefaults().map((r, i) => ({ ...r, costTypeId: `id-${i}` }));
+const staged = committed.map((r) => ({ ...r }));
+assert.equal(additionalCostsPending(committed, staged), false);
+staged[0] = { ...staged[0], quantity: '1' };
+assert.equal(additionalCostsPending(committed, staged), true);
+assert.equal(
+  additionalCostsPending([{ ...committed[0], quantity: '2' }], [{ ...committed[0], quantity: 2 }]),
+  false,
+  'number vs string normalization avoids false dirty',
+);
 
 console.log('liveAdditionalCostPayload.selfcheck: ok');

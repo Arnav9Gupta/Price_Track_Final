@@ -115,8 +115,14 @@ export function AdditionalCosts({
           </div>
           {editable && (
             <div className="additional-actions">
-              <button type="button" className="btn p sm" disabled={!pending || saving} onClick={onSave}>
-                Save
+              <button
+                type="button"
+                className="btn p sm"
+                disabled={!pending || saving}
+                title={!pending ? 'Change Quantity, Unit Cost, or Months to enable Save' : undefined}
+                onClick={onSave}
+              >
+                {saving ? 'Saving…' : 'Save'}
               </button>
               {pending && <span className="bd wa" role="status">Unsaved Changes</span>}
               <span className="mut" style={{ fontSize: 11 }}>

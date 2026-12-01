@@ -65,6 +65,42 @@ export function liveEditBlockReason(
   return 'Read-only for your identity';
 }
 
+export function canEditLiveAdditionalCosts(
+  c: PricingCase,
+  user: DemoUser,
+  openVersion: number | null,
+  db: AppDatabase,
+  mode: 'preview' | 'live',
+  liveBundle?: LiveCaseBundle | null,
+): boolean {
+  if (user.cls === 'hr') return false;
+  if (mode === 'live') {
+    if (!canEditLiveWorkingDraft(c, openVersion)) return false;
+    if (liveBundle?.draftStatus && liveBundle.draftStatus !== 'Editable') return false;
+    if (liveBundle?.resourcesWritable !== true) return false;
+    return costOk(user, db, mode);
+  }
+  return canEditCase(c, user, openVersion, mode, liveBundle);
+}
+
+export function liveAdditionalCostsBlockReason(
+  c: PricingCase,
+  user: DemoUser,
+  openVersion: number | null,
+  db: AppDatabase,
+  liveBundle?: LiveCaseBundle | null,
+): string {
+  if (!canEditLiveWorkingDraft(c, openVersion)) return 'Viewing a historical version or non-working draft';
+  if (liveBundle?.draftStatus && liveBundle.draftStatus !== 'Editable') {
+    return `Working Draft is ${liveBundle.draftStatus} (server)`;
+  }
+  if (!costOk(user, db, 'live')) return 'Financial permission required to edit and save Additional Costs';
+  if (liveBundle?.resourcesWritable !== true) {
+    return liveEditBlockReason(c, openVersion, liveBundle);
+  }
+  return '';
+}
+
 export function canEditCase(
   c: PricingCase,
   user: DemoUser,

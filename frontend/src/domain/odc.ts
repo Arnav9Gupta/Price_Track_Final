@@ -75,3 +75,17 @@ export function fixedAdditionalNotes(rows: OdcRow[]): OdcRow[] {
   for (const row of rows) row.notes = additionalNote(row);
   return rows;
 }
+
+const ADDITIONAL_FIELDS = ['quantity', 'unitCost', 'months'] as const;
+
+function normalizeAdditionalRows(rows: OdcRow[]): string {
+  return rows
+    .map((r) => ADDITIONAL_FIELDS.map((k) => String(r[k] ?? '').trim()).join('\t'))
+  .join('\n');
+}
+
+/** True when staged Additional Costs differ from last committed work copy (Live + Preview). */
+export function additionalCostsPending(committed: OdcRow[], staged: OdcRow[]): boolean {
+  if (committed.length !== staged.length) return true;
+  return normalizeAdditionalRows(committed) !== normalizeAdditionalRows(staged);
+}

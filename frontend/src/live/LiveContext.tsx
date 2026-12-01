@@ -25,6 +25,7 @@ import {
   saveDraftRevision,
 } from '../services/liveApiAdapter';
 import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
+import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
 import { removePersistedResource, syncResourceWork } from './liveResourceSync';
 import type { WorkCopy } from '../domain/types';
@@ -114,6 +115,19 @@ export function LiveProvider({
       ...prev,
       costPerm: { ...prev.costPerm, [uid]: session.financial_permission === true },
     }));
+  }, []);
+
+  const refreshLiveCostMaster = useCallback(async () => {
+    try {
+      const { costMaster, configured } = await fetchCostMasterIntoDb();
+      setDbState((prev) => ({
+        ...prev,
+        costMaster: { ...prev.costMaster, ...costMaster },
+        costMasterConfigured: configured,
+      }));
+    } catch {
+      /* prototype fallback remains in calc */
+    }
   }, []);
 
   const refreshLiveCola = useCallback(async () => {
@@ -267,6 +281,7 @@ export function LiveProvider({
         await reloadDashboard();
         await reloadAdminAccess();
         await refreshLiveCola();
+        await refreshLiveCostMaster();
         const session = await fetchSession().catch(() => null);
         if (session?.email) await syncSessionFinancial(session.email);
       } catch (e) {
@@ -275,7 +290,7 @@ export function LiveProvider({
         setLoading(false);
       }
     })();
-  }, [refreshLiveCola, reloadAdminAccess, reloadDashboard, syncSessionFinancial]);
+  }, [refreshLiveCola, refreshLiveCostMaster, reloadAdminAccess, reloadDashboard, syncSessionFinancial]);
 
   const setUi = useCallback((patch: Partial<UiState> | ((prev: UiState) => Partial<UiState>)) => {
     setUiState((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
@@ -553,6 +568,7 @@ export function LiveProvider({
         try {
           await putAdditionalCosts(caseId, { expected_revision: rev, costs });
           await openCaseHydrated(caseId);
+          setUi({ additionalDraft: null });
           toast('Additional Costs saved');
         } catch (e) {
           toast(liveApiErrorMessage(e));

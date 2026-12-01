@@ -1,0 +1,70 @@
+{
+  "total_combinations": 96,
+  "insertable": 87,
+  "missing": [
+    {
+      "side": "Onshore",
+      "cat": "BI",
+      "role": "Lead Analyst",
+      "exp": "0-2 yrs",
+      "reason": "Prototype has no role for this Live combination"
+    },
+    {
+      "side": "Onshore",
+      "cat": "BI",
+      "role": "Lead Analyst",
+      "exp": "3-5 yrs",
+      "reason": "Prototype has no role for this Live combination"
+    },
+    {
+      "side": "Onshore",
+      "cat": "BI",
+      "role": "Lead Analyst",
+      "exp": "6-9 yrs",
+      "reason": "Prototype has no role for this Live combination"
+    },
+    {
+      "side": "Onshore",
+      "cat": "BI",
+      "role": "Lead Analyst",
+      "exp": "10+ yrs",
+      "reason": "Prototype has no role for this Live combination"
+    },
+    {
+      "side": "Offshore",
+      "cat": "BI",
+      "role": "Lead Analyst",
+      "exp": "0-2 yrs",
+      "reason": "Prototype has no role for this Live combination"
+    },
+    {
+      "side": "Offshore",
+      "cat": "BI",
+      "role": "Lead Analyst",
+      "exp": "3-5 yrs",
+      "reason": "Prototype has no role for this Live combination"
+    },
+    {
+      "side": "Offshore",
+      "cat": "BI",
+      "role": "Lead Analyst",
+      "exp": "6-9 yrs",
+      "reason": "Prototype has no role for this Live combination"
+    },
+    {
+      "side": "Offshore",
+      "cat": "BI",
+      "role": "Lead Analyst",
+      "exp": "10+ yrs",
+      "reason": "Prototype has no role for this Live combination"
+    },
+    {
+      "side": "Offshore",
+      "cat": "AIML",
+      "role": "Lead Analyst",
+      "exp": "10+ yrs",
+      "reason": "Prototype lookup null (AI/ML / Principal / 10+ yrs)"
+    }
+  ],
+  "mapping_doc": "Analytics: Live roles match prototype Analytics roles.\nData Engineering: Analyst→Engineer, Senior Analyst→Senior Engineer, Lead Analyst→Architect.\nBI: Analyst→BI Developer, Senior Analyst→BI Lead; Lead Analyst has no prototype role (MISSING).\nAIML: Analyst→ML Engineer, Senior Analyst→Data Scientist, Lead Analyst→Principal (category AI/ML in prototype).\nExperience: Live hyphen labels map to prototype en-dash (0-2 yrs → 0–2 yrs).\nKnown prototype gap: Offshore AI/ML Principal 10+ yrs (affects Live AIML Lead Analyst 10+ yrs offshore)."
+}

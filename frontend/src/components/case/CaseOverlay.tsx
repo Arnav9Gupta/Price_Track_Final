@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { calcRow, totals, versionSig } from '../../domain/calc';
+import { additionalCostsPending } from '../../domain/odc';
 import { clone, esc, fT, money, pc } from '../../domain/format';
 import {
   activeStep,
   canEditCase,
+  canEditLiveAdditionalCosts,
   liveEditBlockReason,
   canViewClientCard,
   costOk,
@@ -125,13 +127,13 @@ export function CaseOverlay() {
   }
   const { case: c, version: v } = open;
   const editable = canEditCase(c, user, ui.open.v, mode, liveCaseBundle);
+  const additionalEditable = canEditLiveAdditionalCosts(c, user, ui.open.v, db, mode, liveCaseBundle);
   const hist = v.n !== latest(c).n;
   const t = isRenewal(c)
     ? totalsWithRenewalCola(c, v, ui.work, db)
     : totals(ui.work.on, ui.work.off, ui.work.bench, ui.work.odc, ui.work.legacyODC, ui.work.legacyAdditionalCost, db);
   const staged = ui.additionalDraft ?? ui.work.odc;
-  const additionalPending =
-    !!ui.additionalDraft && JSON.stringify(ui.additionalDraft) !== JSON.stringify(ui.work.odc);
+  const additionalPending = additionalCostsPending(ui.work.odc, staged);
 
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
     const work = { ...ui.work!, on: [...ui.work!.on], off: [...ui.work!.off] };
@@ -582,7 +584,7 @@ export function CaseOverlay() {
                   <AdditionalCosts
                     rows={ui.work.odc}
                     staged={staged}
-                    editable={editable}
+                    editable={additionalEditable}
                     expanded={ui.additionalExpanded}
                     pending={additionalPending}
                     user={user}

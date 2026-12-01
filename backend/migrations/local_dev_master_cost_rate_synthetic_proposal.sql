@@ -1,25 +1,12 @@
 /*
-  local_dev_master_cost_rate_synthetic_proposal.sql
-  DISABLED BY DEFAULT — do not run without explicit approval.
+  local_dev_master_cost_rate_synthetic_proposal.sql — DEPRECATED combined script.
 
-  Synthetic hourly costs derived from frontend prototype lookup formula only
-  (NOT confidential company rates). All values are development placeholders.
+  Use instead (standalone; no shared session variables across GO batches):
+    local_dev_master_cost_rate_synthetic_preview.sql  — read-only
+    local_dev_master_cost_rate_synthetic_apply.sql  — set @CONFIRM_APPLY = 1 in THIS file only
 
-  Default @CONFIRM_APPLY = 0 — preview only.
+  Root cause of zero inserts: a combined script used GO plus a second
+  DECLARE @CONFIRM_APPLY bit = 0 in the APPLY batch, so changing the flag in
+  PREVIEW had no effect and the INSERT block was silently skipped.
 */
-SET NOCOUNT ON;
-
-IF DB_NAME() <> N'PriceTrack_Dev'
-BEGIN
-    SELECT N'Wrong database' AS warning, DB_NAME() AS current_database;
-    RETURN;
-END;
-
-SELECT N'Synthetic master cost seed is DISABLED. Set @CONFIRM_APPLY = 1 only after business approval.' AS status;
-SELECT COUNT_BIG(*) AS existing_master_rows FROM pt.master_cost_rate;
-
-DECLARE @CONFIRM_APPLY bit = 0;
-IF @CONFIRM_APPLY = 0
-    RETURN;
-
-/* No INSERT implemented: populate via Administration Pricing Master or approved seed spec. */
+PRINT N'Open local_dev_master_cost_rate_synthetic_preview.sql or _apply.sql — this stub does not execute data changes.';

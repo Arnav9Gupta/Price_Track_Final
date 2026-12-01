@@ -1,7 +1,104 @@
 import { CATS, EXPS, HPM } from './constants';
 import { odcDefaults, odcResult } from './odc';
 import { clone } from './format';
+import { normalizeLiveExperience } from '../live/liveResourceOptions';
 import type { AppDatabase, ResourceRow, Version } from './types';
+
+const CATEGORY_ALIASES: Record<string, string> = {
+  AIML: 'AI/ML',
+};
+
+/** Live dropdown → prototype lookup role (undefined = no prototype reference). */
+const LIVE_ROLE_MAP: Record<string, Record<string, string | undefined>> = {
+  Analytics: {
+    Analyst: 'Analyst',
+    'Senior Analyst': 'Senior Analyst',
+    'Lead Analyst': 'Lead Analyst',
+  },
+  'Data Engineering': {
+    Analyst: 'Engineer',
+    'Senior Analyst': 'Senior Engineer',
+    'Lead Analyst': 'Architect',
+  },
+  BI: {
+    Analyst: 'BI Developer',
+    'Senior Analyst': 'BI Lead',
+    'Lead Analyst': undefined,
+  },
+  AIML: {
+    Analyst: 'ML Engineer',
+    'Senior Analyst': 'Data Scientist',
+    'Lead Analyst': 'Principal',
+  },
+};
+
+export function prototypeExperience(exp: string): string {
+  const n = normalizeLiveExperience(exp);
+  if (!n) return '';
+  return n.replace(/-/g, '\u2013');
+}
+
+export function resolvePrototypeCategory(cat: string): string {
+  const t = cat.trim();
+  return CATEGORY_ALIASES[t] ?? t;
+}
+
+export function resolvePrototypeRole(cat: string, role: string): string | null {
+  const roleTrim = role.trim();
+  const map = LIVE_ROLE_MAP[cat.trim()];
+  if (map && roleTrim in map) {
+    const mapped = map[roleTrim];
+    return mapped ?? null;
+  }
+  return roleTrim;
+}
+
+export type ReferenceCost = {
+  refCostPerHour: number;
+  annualCtc: number;
+};
+
+function pickMasterCost(
+  side: 'Onshore' | 'Offshore',
+  category: string,
+  role: string,
+  experience: string,
+  db?: AppDatabase,
+): number | null {
+  if (!db?.costMaster) return null;
+  const expKey = normalizeLiveExperience(experience);
+  const exact = costMasterKey(side, category.trim(), role.trim(), expKey);
+  const entry = db.costMaster[exact];
+  if (entry && Number.isFinite(entry.cost)) return entry.cost;
+  return null;
+}
+
+/** Reference master hourly cost and Annual CTC (reference × 2080) — not editable row rates. */
+export function resolveReferenceCost(
+  side: 'Onshore' | 'Offshore',
+  cat: string,
+  role: string,
+  exp: string,
+  db?: AppDatabase,
+): ReferenceCost | null {
+  if (!cat.trim() || !(role || '').trim() || !normalizeLiveExperience(exp)) return null;
+
+  const fromMaster = pickMasterCost(side, cat, role, exp, db);
+  if (fromMaster != null) {
+    return { refCostPerHour: fromMaster, annualCtc: Math.round(fromMaster * 2080) };
+  }
+
+  if (db?.costMasterConfigured) return null;
+
+  const roleResolved = resolvePrototypeRole(cat, role);
+  const catResolved = resolvePrototypeCategory(cat);
+  const expResolved = prototypeExperience(exp);
+  if (!roleResolved || !expResolved) return null;
+
+  const m = lookup(side, catResolved, roleResolved, expResolved, db);
+  if (!m) return null;
+  return { refCostPerHour: m.cost, annualCtc: Math.round(m.cost * 2080) };
+}
 
 export function costMasterKey(side: 'Onshore' | 'Offshore', cat: string, role: string, exp: string) {
   return [side, cat, role, exp].join('|');
@@ -53,13 +150,27 @@ function ratesFromSnapshot(r: ResourceRow, side: 'Onshore' | 'Offshore') {
   const cost = Number.isFinite(snap.cost) ? snap.cost : null;
   const price = Number.isFinite(snap.price) ? snap.price : null;
   if (cost == null || price == null) return null;
+  return { cost, price, v: {} as Record<string, number> };
+}
+
+function displayRates(
+  side: 'Onshore' | 'Offshore',
+  r: ResourceRow,
+  cost: number,
+  price: number,
+  db?: AppDatabase,
+) {
   const on = side === 'Onshore';
+  const ref = resolveReferenceCost(side, r.cat, (r.role || r.roleLabel || '').trim(), String(r.exp), db);
   return {
     cost,
     price,
-    v: on
-      ? { c1: cost, ctc: Math.round(cost * 2080), rph: price }
-      : { c1: price, ctc: Math.round(cost * 2080), rph: cost },
+    v: {
+      c1: on ? cost : price,
+      rph: on ? price : cost,
+      ctc: ref?.annualCtc ?? NaN,
+    },
+    refCost: ref?.refCostPerHour ?? null,
   };
 }
 
@@ -76,8 +187,17 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
     if (sqlBackedResourceRow(r)) {
       m = ratesFromSnapshot(r, side);
     } else {
-      const base = lookup(side, r.cat, r.role, r.exp, db);
-      m = base;
+      const protoRole = resolvePrototypeRole(r.cat, r.role || r.roleLabel || '');
+      const base =
+        protoRole &&
+        lookup(
+          side,
+          resolvePrototypeCategory(r.cat),
+          protoRole,
+          prototypeExperience(String(r.exp)),
+          db,
+        );
+      m = base ? { cost: base.cost, price: base.price, v: {} } : null;
     }
   } else {
     m = { cost: m.cost, price: m.price, v: m.v ?? {} };
@@ -102,16 +222,17 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
   if (!m) return { err: 'rate', m };
   if (bad) return { err: 'input', m };
 
-  const h = +r.ppl * +r.mo * HPM * (+r.bill / 100);
-  let cost = h * m.cost;
-  let rev = h * m.price;
-
+  let effCost = m.cost;
+  let effPrice = m.price;
   if (r.demoRateInputs) {
-    if (r.demoRateInputs.cost != null) m = { ...m, cost: Number(r.demoRateInputs.cost) };
-    if (r.demoRateInputs.price != null) m = { ...m, price: Number(r.demoRateInputs.price) };
-    cost = h * m.cost;
-    rev = h * m.price;
+    if (r.demoRateInputs.cost != null) effCost = Number(r.demoRateInputs.cost);
+    if (r.demoRateInputs.price != null) effPrice = Number(r.demoRateInputs.price);
   }
+  m = displayRates(side, r, effCost, effPrice, db);
+
+  const h = +r.ppl * +r.mo * HPM * (+r.bill / 100);
+  let cost = h * effCost;
+  let rev = h * effPrice;
 
   const unused = 100 - Number(r.bill);
   const extra =

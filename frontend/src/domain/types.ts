@@ -238,6 +238,8 @@ export type AppDatabase = {
   importLog: string[];
   cola?: { region: string; pct: number | null; by: string; effective: string; annual: string }[];
   costMaster?: Record<string, { cost: number; by: string; ts: string }>;
+  /** True after Live hydrate when pt.master_cost_rate returned configured rows (disables prototype CTC fallback). */
+  costMasterConfigured?: boolean;
 };
 
 export type Filters = {

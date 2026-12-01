@@ -273,20 +273,22 @@ function CaseCard({
               {esc(c.bu)} · {esc(c.cap)}
             </span>
           </div>
-          <div>
+          <div className={mode === 'live' ? 'compact-fact-span' : undefined}>
             <span className="lb">Client Partner</span>
             <span>
               <i className="compact-avatar">{initials(c.cp)}</i>
               {esc(c.cp)}
             </span>
           </div>
-          <div>
-            <span className="lb">Tech COE estimator</span>
-            <span>
-              <i className="compact-avatar">{initials(c.est)}</i>
-              {esc(c.est)}
-            </span>
-          </div>
+          {mode !== 'live' ? (
+            <div>
+              <span className="lb">Tech COE estimator</span>
+              <span>
+                <i className="compact-avatar">{initials(c.est)}</i>
+                {esc(c.est)}
+              </span>
+            </div>
+          ) : null}
         </div>
         <div className="compact-commercial">
           <div>
@@ -337,7 +339,7 @@ function CaseTable({
             <th>Model</th>
             <th>Capability</th>
             <th>BU</th>
-            <th>Estimator</th>
+            {mode !== 'live' ? <th>Estimator</th> : null}
             <th className="r">Opportunity amount</th>
             <th className="r">Calculated revenue</th>
             <th className="r">Approved quote</th>
@@ -370,7 +372,7 @@ function CaseTable({
                 <td>{esc(c.model)}</td>
                 <td>{esc(c.cap)}</td>
                 <td>{c.bu}</td>
-                <td>{esc(c.est)}</td>
+                {mode !== 'live' ? <td>{esc(c.est)}</td> : null}
                 <td className="r">{money(c.src)}</td>
                 <td className="r">{calcRevTxt(c, user, db)}</td>
                 <td className="r">{quoteTxt(c, user)}</td>

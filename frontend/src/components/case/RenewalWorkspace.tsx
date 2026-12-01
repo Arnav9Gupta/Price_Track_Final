@@ -1,4 +1,4 @@
-import { TBC } from '../../domain/constants';
+import { TBC, TYPES } from '../../domain/constants';
 import { esc, money, pc } from '../../domain/format';
 import { isRenewal } from '../../domain/deckHelpers';
 import { adminAreas } from '../../domain/permissions';
@@ -18,6 +18,7 @@ export function RenewalWorkspace({
   onColaNote,
   onToast,
   onColaDraftVersion,
+  mode = 'preview',
 }: {
   c: PricingCase;
   v: Version;
@@ -30,10 +31,16 @@ export function RenewalWorkspace({
   onColaNote: () => void;
   onToast: (msg: string) => void;
   onColaDraftVersion?: (caseId: string, versionN: number) => void;
+  mode?: 'preview' | 'live';
 }) {
-  if (!isRenewal(c)) return null;
-  const gap = Math.max(0, Number(c.actual) - Number(c.sow));
-  const extra = gap / 40;
+  const live = mode === 'live';
+  const renewalCase = live ? c.oppType === TYPES[0] || isRenewal(c) : isRenewal(c);
+  if (!renewalCase) return null;
+
+  const sowKnown = c.sow != null && Number.isFinite(Number(c.sow));
+  const actualKnown = c.actual != null && Number.isFinite(Number(c.actual));
+  const gap = sowKnown && actualKnown ? Math.max(0, Number(c.actual) - Number(c.sow)) : null;
+  const extra = gap != null ? gap / 40 : null;
   const master = resolveColaMaster(db, c);
   const colaIdx = db.cola?.findIndex((r) => r.region === c.region) ?? -1;
   const canManageCola = adminAreas(uiUid).length > 0;
@@ -64,7 +71,7 @@ export function RenewalWorkspace({
               <tr>
                 <th>Regional COLA %</th>
                 <td>
-                  {canManageCola && colaIdx >= 0 ? (
+                  {!live && canManageCola && colaIdx >= 0 ? (
                     <input
                       type="number"
                       min={0}
@@ -87,7 +94,13 @@ export function RenewalWorkspace({
                       }}
                     />
                   ) : (
-                    <b>{validRegionalPct(master?.pct) ? `${master!.pct}%` : 'Not configured'}</b>
+                    <b>
+                      {validRegionalPct(master?.pct)
+                        ? `${master!.pct}%`
+                        : live
+                          ? 'Not configured — regional COLA master not loaded in Live Mode'
+                          : 'Not configured'}
+                    </b>
                   )}
                 </td>
               </tr>
@@ -131,37 +144,76 @@ export function RenewalWorkspace({
         <section className="renewal-table-card">
           <div className="cardh">
             <b>Utilization vs prior SOW</b>
-            <span className={`bd ${gap ? 'wa' : 'ok'}`}>{gap ? 'Resource review' : 'Within SOW'}</span>
+            <span className={`bd ${gap == null ? 'mu' : gap ? 'wa' : 'ok'}`}>
+              {gap == null ? 'Data pending' : gap ? 'Resource review' : 'Within SOW'}
+            </span>
           </div>
           <table className="renewal-data">
             <tbody>
               <tr>
                 <th>Contracted hours · prior SOW</th>
-                <td>{c.sow} h/week</td>
+                <td>
+                  {sowKnown ? (
+                    `${c.sow} h/week`
+                  ) : (
+                    <span className="mut">
+                      Not in PriceTrack_Dev — requires prior SOW utilization feed
+                    </span>
+                  )}
+                </td>
               </tr>
               <tr>
                 <th>Actual hours · resource system</th>
-                <td>{c.actual} h/week</td>
+                <td>
+                  {actualKnown ? (
+                    `${c.actual} h/week`
+                  ) : (
+                    <span className="mut">
+                      Not in PriceTrack_Dev — requires resource-system utilization feed
+                    </span>
+                  )}
+                </td>
               </tr>
               <tr>
                 <th>Extra resources</th>
                 <td>
-                  <b>{extra}</b>
-                  {!Number.isInteger(extra) ? <span className="bd mu"> Rounding TBC</span> : null}
+                  {extra == null ? (
+                    <span className="mut">—</span>
+                  ) : (
+                    <>
+                      <b>{extra}</b>
+                      {!Number.isInteger(extra) ? <span className="bd mu"> Rounding TBC</span> : null}
+                    </>
+                  )}
                 </td>
               </tr>
               <tr>
                 <th>Decision</th>
                 <td>
-                  {gap
-                    ? `Tech COE alerted: review adding ${extra} additional resource equivalent${extra === 1 ? '' : 's'}.`
-                    : 'No change to the existing resource plan.'}
+                  {gap == null
+                    ? 'Utilization review pending verified SOW and actual hours.'
+                    : gap
+                      ? `Tech COE alerted: review adding ${extra} additional resource equivalent${extra === 1 ? '' : 's'}.`
+                      : 'No change to the existing resource plan.'}
+                </td>
+              </tr>
+              <tr>
+                <th>Cost treatment</th>
+                <td>
+                  {gap == null ? (
+                    <span className="mut">Pending utilization comparison</span>
+                  ) : gap ? (
+                    'Review cost impact before applying COLA or staffing changes.'
+                  ) : (
+                    'No extra cost allocation required for utilization gap.'
+                  )}
                 </td>
               </tr>
             </tbody>
           </table>
         </section>
       </div>
+      {!live ? (
       <div className="renewal-financial-snapshot" style={{ display: 'flex', gap: 16, flexWrap: 'wrap', padding: '8px 2px' }}>
         <span>
           <small>Renewal revenue (synthetic)</small>
@@ -179,8 +231,9 @@ export function RenewalWorkspace({
           <b>{colaAmount == null ? '—' : money(colaAmount)}</b>
         </span>
       </div>
+      ) : null}
       <div className="renewal-actions">
-        {['cp', 'est'].includes(user.cls) && editable && (
+        {!live && ['cp', 'est'].includes(user.cls) && editable && (
           <button
             type="button"
             className="btn"
@@ -189,7 +242,7 @@ export function RenewalWorkspace({
             Request COLA exception
           </button>
         )}
-        {editable && (
+        {!live && editable && (
           <button type="button" className="btn sm" onClick={onColaNote}>
             Record COLA review note
           </button>

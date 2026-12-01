@@ -123,6 +123,10 @@ export type PricingCase = {
   src: number | null;
   status: string;
   oppType?: string;
+  /** Live Mode: raw Salesforce [Opportunity Type] before Rate Card mapping. */
+  sourceOpportunityType?: string;
+  /** Live Mode: true when [Opportunity Type] is missing or not in the verified map. */
+  rateCardUnmapped?: boolean;
   region?: string | null;
   type?: string;
   stageSince?: string;

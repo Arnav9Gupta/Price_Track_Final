@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => ({
               '/pricing-cases': liveBackend,
               '/opportunities': liveBackend,
               '/health': liveBackend,
+              '/administration': liveBackend,
             };
           })()
         : undefined,

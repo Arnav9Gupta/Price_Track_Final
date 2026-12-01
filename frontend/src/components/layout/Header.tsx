@@ -1,13 +1,16 @@
 import { TYPES } from '../../domain/constants';
 import { adminAreas } from '../../domain/permissions';
 import { usePreview } from '../../preview/PreviewContext';
+import { useAppDataOptional } from '../../context/AppDataContext';
 import { PROJECT_TRACK_LOGO_DATA_URL } from '../../assets/projectTrackLogo';
 import { HostNav } from './HostNav';
 
 export function Header() {
   const { ui, setUi, db, user, ask, pushNav, mode } = usePreview();
+  const liveCtx = useAppDataOptional();
   const nn = db.notifs.filter((n) => n.to === user.name && !n.read).length;
-  const areas = adminAreas(mode === 'live' ? user.id : ui.uid);
+  const areas =
+    mode === 'live' ? (liveCtx?.liveAdminAreas ?? []) : adminAreas(ui.uid);
 
   const showAbout = () => {
     void ask(

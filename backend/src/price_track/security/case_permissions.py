@@ -11,6 +11,7 @@ PRICING_CASE_READ = 'pricing:case:read'
 PRICING_CASE_WRITE = 'pricing:case:write'
 PRICING_APPROVAL_DECIDE = 'pricing:approval:decide'  # Step 6G — blocked until write contract verified
 PRICING_AGREEMENT_RECORD = 'pricing:agreement:record'  # Step 6H — blocked
+PRICING_ADMIN_READ = 'pricing:admin:read'
 
 # --- Verified pt.case_assignment.assignment_role values (PriceTrack_Dev, SSMS) ---
 SALES_ASSIGNMENT_ROLE = 'Sales'

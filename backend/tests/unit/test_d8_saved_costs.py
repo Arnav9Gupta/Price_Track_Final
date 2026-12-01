@@ -51,6 +51,8 @@ def test_provisional_overall_only_regional_unchanged():
     assert r.provisional_total_revenue == D('25600')
     assert r.provisional_overall_cm_pct == (D('25600') - D('14440')) / D('25600')
     assert r.saved_cost_items == 4
+    assert r.projected_onshore_gm_pct == D('0.35')
+    assert r.projected_offshore_gm_pct == D('0.40')
 
 
 def test_without_verified_saved_cost_overall_unavailable():

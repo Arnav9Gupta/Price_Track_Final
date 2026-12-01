@@ -1,3 +1,4 @@
+from __future__ import annotations
 
 """SQL Server connections for local Price Track development."""
 

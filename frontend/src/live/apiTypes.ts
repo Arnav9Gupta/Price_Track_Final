@@ -114,6 +114,12 @@ export type ApiFinancialPreview = {
   provisional_total_revenue: string | null;
   provisional_overall_cm_pct: string | null;
   provisional_bench_cost?: string | null;
+  provisional_regions?: Record<
+    string,
+    { resource_cost?: string | number | null; revenue?: string | number | null }
+  > | null;
+  projected_onshore_gm_pct?: string | number | null;
+  projected_offshore_gm_pct?: string | number | null;
 };
 
 export type ApiDraftRevision = {

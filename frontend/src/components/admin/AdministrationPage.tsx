@@ -7,18 +7,64 @@ import { esc, fT, rt } from '../../domain/format';
 import { buildAuditCsv } from '../../domain/caseExport';
 import { assignCaseField, recordMockImport } from '../../preview/previewActions';
 import { usePreview } from '../../preview/PreviewContext';
+import { useAppData } from '../../context/AppDataContext';
+import { LiveAdministrationWorkspace } from './LiveAdministrationWorkspace';
 
 export function AdministrationPage() {
-  const { ui, setUi, db, setDb, user, mode } = usePreview();
-  const areas = adminAreas(ui.uid);
+  const ctx = useAppData();
+  const preview = usePreview();
+  const mode = ctx.mode;
+  const ui = mode === 'live' ? ctx.ui : preview.ui;
+  const setUi = mode === 'live' ? ctx.setUi : preview.setUi;
+  const db = mode === 'live' ? ctx.db : preview.db;
+  const setDb = mode === 'live' ? ctx.setDb : preview.setDb;
+  const user = mode === 'live' ? ctx.user : preview.user;
+  const deckBack = mode === 'live' ? ctx.deckBack : preview.deckBack;
+  const liveAdminAreas = ctx.liveAdminAreas;
+  const areas =
+    mode === 'live' ? (liveAdminAreas ?? []) : adminAreas(preview.ui.uid);
   const area = ui.adm && areas.includes(ui.adm) ? ui.adm : areas[0];
-  const ed = adminEdit(ui.uid);
+  const ed = adminEdit(mode === 'live' ? user.id : preview.ui.uid);
 
   if (mode === 'live') {
+    if (!areas.length) {
+      return <div className="note">Administration is not available for this identity.</div>;
+    }
     return (
-      <div className="note i">
-        Administration screens remain Preview-only fixtures. Live Mode does not call mock import or master-cost writes.
-      </div>
+      <>
+        <button type="button" className="btn deck-back" title="Return to previous screen" onClick={() => deckBack()}>
+          ← Back
+        </button>
+        <div className="pt-admin-header">
+          <div className="eyebrow">Workspace settings</div>
+          <h1>Administration</h1>
+        </div>
+        <div className="note" style={{ marginBottom: 8 }}>
+          Read-only workspace for {user.name}. Values come from PriceTrack_Dev and sandbox_project-track.
+        </div>
+        <div className="adm">
+          <nav aria-label="Settings menu">
+            {areas.map((a) => (
+              <button
+                key={a}
+                type="button"
+                className={a === area ? 'on' : ''}
+                onClick={() => setUi({ adm: a, csvPreview: null })}
+              >
+                {a}
+              </button>
+            ))}
+            <div className="mut" style={{ padding: 6, fontSize: 10.5 }}>
+              Settings navigation only — not case sub-tabs.
+            </div>
+          </nav>
+          <div className="pt-admin-card" style={{ flex: 1, minWidth: 0 }}>
+            <div className="tw">
+              <LiveAdministrationWorkspace area={area} />
+            </div>
+          </div>
+        </div>
+      </>
     );
   }
 

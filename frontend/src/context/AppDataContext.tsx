@@ -71,6 +71,8 @@ export type AppDataContextValue = {
   switchDevPersona?: (email: string) => Promise<void>;
   /** Bumps on each successful Live persona switch — remount identity-bound UI. */
   livePersonaEpoch?: number;
+  /** When set (live), Administration gear is shown; empty hides it. */
+  liveAdminAreas?: string[];
 };
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);
@@ -83,6 +85,10 @@ export function useAppData() {
   const ctx = useContext(AppDataContext);
   if (!ctx) throw new Error('useAppData requires AppDataProvider');
   return ctx;
+}
+
+export function useAppDataOptional() {
+  return useContext(AppDataContext);
 }
 
 export function useOpenCase() {

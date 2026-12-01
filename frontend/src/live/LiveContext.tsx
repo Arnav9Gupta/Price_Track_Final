@@ -7,7 +7,7 @@ import {
 } from '../context/AppDataContext';
 import type { AppDatabase, NavEntry, OdcRow, UiState } from '../domain/types';
 import { defaultUiState } from '../state/defaultUi';
-import { adminAreas, latest } from '../domain/permissions';
+import { latest } from '../domain/permissions';
 import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
 import {
   activePersonaFromSession,
@@ -53,6 +53,7 @@ import { normalizePersonaEmail } from './livePersonaAuth';
 import { demoUserForSessionEmail, LOCAL_DEV_PERSONAS, personaUidForEmail } from './localDevPersonas';
 import { defaultFilters } from '../state/defaultUi';
 import type { ApiScenarioComparison } from './apiTypes';
+import { fetchAdministrationAccess, fetchAdministrationMeta } from './liveAdminApi';
 
 const COMPARE_FAIL_COOLDOWN_MS = 12_000;
 
@@ -100,6 +101,7 @@ export function LiveProvider({
   const [actorUserId, setActorUserId] = useState<string | null>(null);
   const [activeSessionEmail, setActiveSessionEmail] = useState(sessionEmail);
   const [livePersonaEpoch, setLivePersonaEpoch] = useState(0);
+  const [liveAdminAreas, setLiveAdminAreas] = useState<string[]>([]);
 
   const stalePersona = useCallback((epoch: number) => epoch !== personaEpochRef.current, []);
 
@@ -145,6 +147,23 @@ export function LiveProvider({
 
   const setDb = useCallback((fn: (db: AppDatabase) => AppDatabase) => {
     setDbState((prev) => fn(prev));
+  }, []);
+
+  const reloadAdminAccess = useCallback(async (): Promise<string[]> => {
+    try {
+      const allowed = await fetchAdministrationAccess();
+      if (!allowed) {
+        setLiveAdminAreas([]);
+        return [];
+      }
+      const meta = await fetchAdministrationMeta();
+      const areas = meta.areas ?? [];
+      setLiveAdminAreas(areas);
+      return areas;
+    } catch {
+      setLiveAdminAreas([]);
+      return [];
+    }
   }, []);
 
   const reloadDashboard = useCallback(async () => {
@@ -217,13 +236,14 @@ export function LiveProvider({
     (async () => {
       try {
         await reloadDashboard();
+        await reloadAdminAccess();
       } catch (e) {
         setBootstrapError(liveApiErrorMessage(e));
       } finally {
         setLoading(false);
       }
     })();
-  }, [reloadDashboard]);
+  }, [reloadAdminAccess, reloadDashboard]);
 
   const setUi = useCallback((patch: Partial<UiState> | ((prev: UiState) => Partial<UiState>)) => {
     setUiState((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
@@ -679,8 +699,10 @@ export function LiveProvider({
         applyActivePersona(nextEmail, nextUserId, result.actor_user_id ?? actorUserId);
         setLivePersonaEpoch(nextEpoch);
 
+        const adminAreasAfterSwitch = await reloadAdminAccess();
+
         setUiState((prev) => {
-          const page = prev.page === 'admin' && !adminAreas(uid).length ? 'cases' : prev.page;
+          const page = prev.page === 'admin' && !adminAreasAfterSwitch.length ? 'cases' : prev.page;
           return {
             ...prev,
             uid,
@@ -723,7 +745,7 @@ export function LiveProvider({
         throw e;
       }
     },
-    [activeSessionEmail, actorUserId, applyActivePersona, reloadDashboard, stalePersona, toast],
+    [activeSessionEmail, actorUserId, applyActivePersona, reloadAdminAccess, reloadDashboard, stalePersona, toast],
   );
 
   const value = useMemo<AppDataContextValue>(
@@ -751,6 +773,7 @@ export function LiveProvider({
       signOut,
       switchDevPersona: switchDevPersonaLive,
       livePersonaEpoch,
+      liveAdminAreas,
     }),
     [
       db,
@@ -775,6 +798,7 @@ export function LiveProvider({
       signOut,
       switchDevPersonaLive,
       livePersonaEpoch,
+      liveAdminAreas,
     ],
   );
 

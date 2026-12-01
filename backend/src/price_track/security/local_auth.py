@@ -4,6 +4,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 from uuid import UUID
@@ -13,10 +14,17 @@ from pydantic import BaseModel
 from sqlalchemy import text
 
 from price_track.policies.local_dev_nine_personas import is_nine_persona_email
-from price_track.security.stored_password import verify_pbkdf2_sha256, verify_stored_password
+from price_track.security.stored_password import (
+    PasswordVerificationOutcome,
+    diagnose_stored_password,
+    hash_storage_format,
+    verify_pbkdf2_sha256,
+    verify_stored_password,
+)
 
 COOKIE = 'pt_dev_session'
 router = APIRouter(prefix='/auth', tags=['authentication'])
+_log = logging.getLogger('price_track.auth.dev_login')
 
 
 def _bytes(value):
@@ -108,26 +116,103 @@ class PersonaSwitchRequest(BaseModel):
     email: str
 
 
+def _email_domain_for_log(email: str) -> str:
+    parts = email.rsplit('@', 1)
+    return parts[1] if len(parts) == 2 else 'invalid'
+
+
+def _dev_login_context(settings) -> dict:
+    return {
+        'price_track_database': settings.price_track_database,
+        'multi_account': settings.dev_multi_account_auth_enabled,
+        'single_account_env': settings.dev_auth_enabled,
+    }
+
+
 def _authenticate_multi_account(request: Request, email: str, password: str):
     settings = request.app.state.settings
     normalized = email.strip().lower()
+    ctx = _dev_login_context(settings)
     if not is_nine_persona_email(normalized):
+        _log.info(
+            'dev_login_failed reason=persona_not_on_roster email_domain=%s price_track_database=%s',
+            _email_domain_for_log(normalized),
+            ctx['price_track_database'],
+        )
         raise HTTPException(401, 'Invalid credentials')
     with request.app.state.databases.price_sessions() as session:
-        row = session.execute(
+        user = session.execute(
             text(
                 '''
-            SELECT u.id, c.password_hash, c.password_algorithm
-            FROM dbo.auth_users AS u
-            INNER JOIN dbo.auth_password_credentials AS c ON c.user_id = u.id
-            WHERE LOWER(u.email) = :email AND u.status = N'active'
+            SELECT id
+            FROM dbo.auth_users
+            WHERE LOWER(email) = :email AND status = N'active'
             '''
             ),
             {'email': normalized},
         ).mappings().first()
-    if not row or not verify_stored_password(password, row['password_algorithm'], row['password_hash']):
+        if not user:
+            _log.info(
+                'dev_login_failed reason=account_not_found email_domain=%s price_track_database=%s',
+                _email_domain_for_log(normalized),
+                ctx['price_track_database'],
+            )
+            raise HTTPException(401, 'Invalid credentials')
+        user_id = user['id']
+        cred = session.execute(
+            text(
+                '''
+            SELECT password_hash, password_algorithm
+            FROM dbo.auth_password_credentials
+            WHERE user_id = :user_id
+            '''
+            ),
+            {'user_id': user_id},
+        ).mappings().first()
+    if not cred:
+        _log.info(
+            'dev_login_failed reason=credential_row_missing user_id=%s email_domain=%s price_track_database=%s',
+            user_id,
+            _email_domain_for_log(normalized),
+            ctx['price_track_database'],
+        )
         raise HTTPException(401, 'Invalid credentials')
-    return UUID(str(row['id'])), normalized
+    outcome = diagnose_stored_password(
+        password, cred['password_algorithm'], cred['password_hash']
+    )
+    fmt = hash_storage_format(cred['password_algorithm'], cred['password_hash'])
+    algo = (cred['password_algorithm'] or '').strip().lower()
+    if outcome == PasswordVerificationOutcome.UNSUPPORTED_ALGORITHM:
+        _log.warning(
+            'dev_login_failed reason=unsupported_hash_algorithm password_algorithm=%s hash_format=%s '
+            'email_domain=%s price_track_database=%s',
+            algo or '(empty)',
+            fmt,
+            _email_domain_for_log(normalized),
+            ctx['price_track_database'],
+        )
+        raise HTTPException(401, 'Invalid credentials')
+    if outcome == PasswordVerificationOutcome.MALFORMED_ENCODING:
+        _log.warning(
+            'dev_login_failed reason=malformed_hash_encoding password_algorithm=%s hash_format=%s '
+            'email_domain=%s price_track_database=%s',
+            algo or '(empty)',
+            fmt,
+            _email_domain_for_log(normalized),
+            ctx['price_track_database'],
+        )
+        raise HTTPException(401, 'Invalid credentials')
+    if outcome == PasswordVerificationOutcome.PASSWORD_MISMATCH:
+        _log.info(
+            'dev_login_failed reason=password_mismatch password_algorithm=%s hash_format=%s '
+            'email_domain=%s price_track_database=%s',
+            algo or '(empty)',
+            fmt,
+            _email_domain_for_log(normalized),
+            ctx['price_track_database'],
+        )
+        raise HTTPException(401, 'Invalid credentials')
+    return UUID(str(user_id)), normalized
 
 
 @router.post('/login')
@@ -136,6 +221,12 @@ def login(payload: LoginRequest, request: Request, response: Response):
     _same_origin(request)
     settings = request.app.state.settings
     if not development_auth_enabled(settings):
+        _log.warning(
+            'dev_login_failed reason=development_auth_disabled app_env=%s multi_account=%s single_account=%s',
+            settings.app_env,
+            settings.dev_multi_account_auth_enabled,
+            settings.dev_auth_enabled,
+        )
         raise HTTPException(401, 'Development login is disabled')
 
     user_id: UUID
@@ -144,9 +235,23 @@ def login(payload: LoginRequest, request: Request, response: Response):
     if settings.dev_multi_account_auth_enabled:
         user_id, session_email = _authenticate_multi_account(request, payload.email, payload.password)
     elif settings.dev_auth_enabled:
-        if payload.email != settings.dev_auth_email or not verify_pbkdf2_sha256(
+        env_email = (settings.dev_auth_email or '').strip()
+        if payload.email.strip() != env_email or not verify_pbkdf2_sha256(
             payload.password, settings.dev_auth_password_hash.get_secret_value()
         ):
+            if payload.email.strip() != env_email:
+                _log.info(
+                    'dev_login_failed reason=single_account_email_mismatch email_domain=%s '
+                    'configured_domain=%s price_track_database=%s',
+                    _email_domain_for_log(payload.email.strip().lower()),
+                    _email_domain_for_log(env_email.lower()),
+                    settings.price_track_database,
+                )
+            else:
+                _log.info(
+                    'dev_login_failed reason=single_account_password_mismatch price_track_database=%s',
+                    settings.price_track_database,
+                )
             raise HTTPException(401, 'Invalid credentials')
         with request.app.state.databases.price_sessions() as session:
             rows = session.execute(

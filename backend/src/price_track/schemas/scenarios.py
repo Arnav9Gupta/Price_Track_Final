@@ -20,7 +20,7 @@ class ScenarioLine(ResourceCreate):
 
     @model_validator(mode='after')
     def sql_text_lengths(self):
-        for key,limit in (('role_ref',128),('experience_snapshot',128),('location_type',24),('notes',1000),('rate_source_ref',256),('rate_currency',3)):
+        for key,limit in (('category_snapshot',128),('role_ref',128),('experience_snapshot',128),('location_type',24),('notes',1000),('rate_source_ref',256),('rate_currency',3)):
             value=getattr(self,key)
             if value is not None and len(value.encode('utf-16-le'))//2>limit:
                 raise ValueError(f'{key} exceeds SQL Server UTF-16 length')

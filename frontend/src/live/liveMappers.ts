@@ -1,4 +1,5 @@
 import { odcDefaults } from '../domain/odc';
+import { normalizeLiveExperience } from './liveResourceOptions';
 import type { OdcRow, PricingCase, ResourceRow, Version } from '../domain/types';
 import type {
   ApiAdditionalCost,
@@ -28,10 +29,10 @@ function billabilityPercent(raw: string | number | null | undefined): string {
 function mapResourceRow(row: ApiResource): ResourceRow {
   return {
     id: String(row.draft_resource_id),
-    cat: '',
+    cat: row.category_snapshot ?? '',
     role: row.role_ref,
     roleLabel: row.role_ref,
-    exp: row.experience_snapshot ?? '',
+    exp: normalizeLiveExperience(row.experience_snapshot),
     ppl: row.people != null ? String(row.people) : '',
     mo: row.months != null ? String(row.months) : '',
     bill: billabilityPercent(row.billability_pct as string | number),

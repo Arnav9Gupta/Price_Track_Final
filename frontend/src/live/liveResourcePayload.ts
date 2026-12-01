@@ -1,4 +1,12 @@
 import type { ResourceRow } from '../domain/types';
+import {
+  isLiveCategory,
+  isLiveExperience,
+  isLiveRole,
+  isLiveUnusedCovered,
+  LIVE_RESOURCE_PLACEHOLDERS,
+  normalizeLiveExperience,
+} from './liveResourceOptions';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -13,15 +21,26 @@ export function billabilityFraction(row: ResourceRow): number | null {
 }
 
 export function validateResourceRow(row: ResourceRow, side: 'Onshore' | 'Offshore'): string | null {
+  const cat = row.cat.trim();
+  if (!cat) return `${LIVE_RESOURCE_PLACEHOLDERS.cat} is required`;
+  if (!isLiveCategory(cat)) return 'Category must be one of the allowed Live options';
   const role = (row.role || row.roleLabel || '').trim();
-  if (!role) return 'Role reference is required';
+  if (!role) return `${LIVE_RESOURCE_PLACEHOLDERS.role} is required`;
+  if (!isLiveRole(role)) return 'Role must be one of the allowed Live options';
+  const exp = normalizeLiveExperience(row.exp);
+  if (!exp) return `${LIVE_RESOURCE_PLACEHOLDERS.exp} is required`;
+  if (!isLiveExperience(exp)) return 'Experience must be one of the allowed Live options';
   const people = Number(row.ppl);
   const months = Number(row.mo);
   if (!Number.isFinite(people) || people <= 0) return 'People must be greater than zero';
   if (!Number.isFinite(months) || months <= 0) return 'Months must be greater than zero';
   const bill = billabilityFraction(row);
   if (bill == null || bill < 0 || bill > 1) return 'Billability must be between 0 and 100%';
-  if (bill < 1 && !['Yes', 'No'].includes(row.covered || '')) return 'Unused capacity coverage must be Yes or No';
+  if (bill < 1) {
+    const covered = row.covered || '';
+    if (!covered) return `${LIVE_RESOURCE_PLACEHOLDERS.covered} is required when billability is below 100%`;
+    if (!isLiveUnusedCovered(covered)) return 'Unused capability coverage must be Yes or No';
+  }
   if (side !== 'Onshore' && side !== 'Offshore') return 'Invalid delivery side';
   return null;
 }
@@ -32,8 +51,9 @@ export function rowToCreatePayload(row: ResourceRow, side: 'Onshore' | 'Offshore
   if (err) throw new Error(err);
   const payload: Record<string, unknown> = {
     delivery_side: side,
+    category_snapshot: row.cat.trim(),
     role_ref: (row.role || row.roleLabel || '').trim(),
-    experience_snapshot: row.exp?.trim() || null,
+    experience_snapshot: normalizeLiveExperience(row.exp),
     location_type: row.location?.trim() || null,
     people: String(Number(row.ppl)),
     months: String(Number(row.mo)),

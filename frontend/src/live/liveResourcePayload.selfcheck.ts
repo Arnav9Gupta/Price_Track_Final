@@ -12,9 +12,9 @@ import { LiveApiError, liveApiErrorMessage } from '../services/liveApiAdapter';
 
 const sample: ResourceRow = {
   id: 'local-1',
-  cat: '',
-  role: 'Fictional Data Science',
-  exp: '3–5 yrs',
+  cat: 'BI',
+  role: 'Senior Analyst',
+  exp: '3-5 yrs',
   ppl: '2',
   mo: '6',
   bill: '80',
@@ -25,7 +25,9 @@ const sample: ResourceRow = {
 assert.equal(validateResourceRow(sample, 'Onshore'), null);
 const body = rowToCreatePayload(sample, 'Onshore');
 assert.equal(body.delivery_side, 'Onshore');
-assert.equal(body.role_ref, 'Fictional Data Science');
+assert.equal(body.category_snapshot, 'BI');
+assert.equal(body.role_ref, 'Senior Analyst');
+assert.equal(body.experience_snapshot, '3-5 yrs');
 assert.equal(body.billability_pct, '0.8');
 assert.equal(body.unused_capacity_covered, false);
 
@@ -33,6 +35,9 @@ const fullBill = { ...sample, bill: '100', covered: '' };
 assert.equal(validateResourceRow(fullBill, 'Onshore'), null);
 const fullBody = rowToCreatePayload(fullBill, 'Onshore');
 assert.equal(fullBody.unused_capacity_covered, true);
+
+assert.equal(validateResourceRow({ ...sample, cat: '' }, 'Onshore')?.includes('Category'), true);
+assert.equal(validateResourceRow({ ...sample, role: 'Architect' }, 'Onshore')?.includes('Role'), true);
 
 assert.equal(isPersistedResourceId('11111111-1111-4111-8111-111111111111'), true);
 assert.equal(isPersistedResourceId('local-1'), false);

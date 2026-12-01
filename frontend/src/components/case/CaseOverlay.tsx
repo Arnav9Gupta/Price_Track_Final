@@ -486,7 +486,8 @@ export function CaseOverlay() {
                   rows={ui.work.on}
                   work={ui.work}
                   editable={user.cls !== 'hr' && editable}
-                  liveRoleText={mode === 'live'}
+                  liveEstimationDropdowns={mode === 'live'}
+                  liveRoleText={false}
                   user={user}
                   db={db}
                   demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v, mode)}
@@ -506,7 +507,8 @@ export function CaseOverlay() {
                   rows={ui.work.off}
                   work={ui.work}
                   editable={user.cls !== 'hr' && editable}
-                  liveRoleText={mode === 'live'}
+                  liveEstimationDropdowns={mode === 'live'}
+                  liveRoleText={false}
                   user={user}
                   db={db}
                   demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v, mode)}

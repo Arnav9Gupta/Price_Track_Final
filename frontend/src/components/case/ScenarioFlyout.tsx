@@ -491,7 +491,8 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     work={stagingWork}
                     editable={editable}
                     demoRateEd={demoRateEditable(c, ui.open!.v, mode)}
-                    liveRoleText={mode === 'live'}
+                    liveEstimationDropdowns={mode === 'live'}
+                    liveRoleText={false}
                     user={user}
                     db={db}
                     onChange={editRow}
@@ -521,7 +522,8 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     work={stagingWork}
                     editable={editable}
                     demoRateEd={demoRateEditable(c, ui.open!.v, mode)}
-                    liveRoleText={mode === 'live'}
+                    liveEstimationDropdowns={mode === 'live'}
+                    liveRoleText={false}
                     user={user}
                     db={db}
                     onChange={editRow}
@@ -674,6 +676,7 @@ function ScenarioReadonlyDetail({
             rows={snapshot.on}
             work={snapshot}
             editable={false}
+            liveEstimationDropdowns={mode === 'live'}
             demoRateEd={false}
             user={user}
             db={db}
@@ -689,6 +692,7 @@ function ScenarioReadonlyDetail({
             rows={snapshot.off}
             work={snapshot}
             editable={false}
+            liveEstimationDropdowns={mode === 'live'}
             demoRateEd={false}
             user={user}
             db={db}

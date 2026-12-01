@@ -29,7 +29,7 @@ def state():
             hours_per_month=D(160),bench_loading_pct=D('.05'),discount_pct=None,
             currency_code='USD',calculation_revision='existing',applied_scenario_id=None),
         resources=[dict(draft_resource_id=str(uuid4()),draft_id=draft,delivery_side='Onshore',
-            role_ref='Engineer',experience_snapshot='Senior',location_type='Onshore',
+            category_snapshot='Data Engineering',role_ref='Analyst',experience_snapshot='3-5 yrs',location_type='Onshore',
             people=D(2),months=D(6),billability_pct=D('.8'),unused_capacity_covered=False,
             original_cost_rate=D(40),original_price_rate=D(80),effective_cost_rate=D(50),
             effective_price_rate=D(100),rate_source_ref='source',rate_currency='USD',notes='original')],

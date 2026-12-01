@@ -5,7 +5,11 @@ import {
   LIVE_RESOURCE_EXPERIENCE,
   LIVE_RESOURCE_PLACEHOLDERS,
   LIVE_RESOURCE_ROLES,
+  isLiveCategory,
+  isLiveExperience,
+  isLiveRole,
   normalizeLiveExperience,
+  selectOptionsWithLegacy,
 } from '../../live/liveResourceOptions';
 import { calcRow, totals } from '../../domain/calc';
 import { esc, money, rt } from '../../domain/format';
@@ -48,6 +52,8 @@ export function ResourceTable({
   demoRateEd,
   liveRoleText,
   liveEstimationDropdowns,
+  resourceLoadError,
+  onRetryLoad,
 }: {
   side: Side;
   rows: ResourceRow[];
@@ -63,6 +69,8 @@ export function ResourceTable({
   liveRoleText?: boolean;
   /** Live Mode: fixed estimation dropdown contract (Preview unchanged). */
   liveEstimationDropdowns?: boolean;
+  resourceLoadError?: string | null;
+  onRetryLoad?: () => void;
 }) {
   const t = totals(work.on, work.off, work.bench, work.odc, work.legacyODC, work.legacyAdditionalCost)[
     side === 'Onshore' ? 'on' : 'off'
@@ -70,7 +78,13 @@ export function ResourceTable({
   const cats = liveEstimationDropdowns ? [...LIVE_RESOURCE_CATEGORIES] : Object.keys(CATS);
   const exps = liveEstimationDropdowns ? [...LIVE_RESOURCE_EXPERIENCE] : [...EXPS];
   const rolesForRow = (row: ResourceRow) =>
-    liveEstimationDropdowns ? [...LIVE_RESOURCE_ROLES] : CATS[row.cat] || [];
+    liveEstimationDropdowns
+      ? selectOptionsWithLegacy(LIVE_RESOURCE_ROLES, row.role || row.roleLabel)
+      : CATS[row.cat] || [];
+  const categoryOptionsForRow = (row: ResourceRow) =>
+    liveEstimationDropdowns ? selectOptionsWithLegacy(LIVE_RESOURCE_CATEGORIES, row.cat) : cats;
+  const experienceOptionsForRow = (row: ResourceRow) =>
+    liveEstimationDropdowns ? selectOptionsWithLegacy(LIVE_RESOURCE_EXPERIENCE, normalizeLiveExperience(row.exp)) : exps;
   const colLabel = (key: string, defaultLabel: string) =>
     liveEstimationDropdowns ? LIVE_RESOURCE_COLUMN_LABELS[key] ?? defaultLabel : defaultLabel;
 
@@ -105,8 +119,24 @@ export function ResourceTable({
             {!rows.length ? (
               <tr>
                 <td colSpan={COLS[side].length + 2} className="mut" style={{ padding: 14 }}>
-                  No resource rows loaded for {side}. In Live Mode, open the case and confirm{' '}
-                  <code>/draft/resources?delivery_side={side}</code> returns data.
+                  {resourceLoadError ? (
+                    <>
+                      <span className="e">Failed to load {side} resources: {resourceLoadError}</span>
+                      {onRetryLoad ? (
+                        <>
+                          {' '}
+                          <button type="button" className="btn sm" onClick={onRetryLoad}>
+                            Retry
+                          </button>
+                        </>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      No resource rows loaded for {side}. In Live Mode, open the case and confirm{' '}
+                      <code>/draft/resources?delivery_side={side}</code> returns data.
+                    </>
+                  )}
                 </td>
               </tr>
             ) : null}
@@ -131,9 +161,10 @@ export function ResourceTable({
                       <option value="">
                         {liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.cat : 'Select category'}
                       </option>
-                      {cats.map((c) => (
+                      {categoryOptionsForRow(r).map((c) => (
                         <option key={c} value={c}>
                           {c}
+                          {liveEstimationDropdowns && c === r.cat.trim() && !isLiveCategory(c) ? ' (saved legacy)' : ''}
                         </option>
                       ))}
                     </select>
@@ -160,6 +191,9 @@ export function ResourceTable({
                         {rolesForRow(r).map((role) => (
                           <option key={role} value={role}>
                             {role}
+                            {liveEstimationDropdowns && role === (r.role || r.roleLabel || '').trim() && !isLiveRole(role)
+                              ? ' (saved legacy)'
+                              : ''}
                           </option>
                         ))}
                       </select>
@@ -178,9 +212,12 @@ export function ResourceTable({
                       <option value="">
                         {liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.exp : 'Select experience'}
                       </option>
-                      {exps.map((e) => (
+                      {experienceOptionsForRow(r).map((e) => (
                         <option key={e} value={e}>
                           {e}
+                          {liveEstimationDropdowns && e === normalizeLiveExperience(r.exp) && !isLiveExperience(e)
+                            ? ' (saved legacy)'
+                            : ''}
                         </option>
                       ))}
                     </select>

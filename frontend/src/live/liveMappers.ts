@@ -1,4 +1,5 @@
 import { odcDefaults } from '../domain/odc';
+import { liveOdcDefaults } from './liveOdc';
 import { normalizeLiveExperience } from './liveResourceOptions';
 import type { OdcRow, PricingCase, ResourceRow, Version } from '../domain/types';
 import type {
@@ -62,7 +63,7 @@ function mapResourceRow(row: ApiResource): ResourceRow {
 const PT5B_ODC_ORDER = ['PT5B_1', 'PT5B_2', 'PT5B_3', 'PT5B_4'] as const;
 
 export function mapAdditionalCosts(rows: ApiAdditionalCost[]): OdcRow[] {
-  const defaults = odcDefaults();
+  const defaults = liveOdcDefaults();
   const byCode = new Map(rows.map((r) => [r.cost_code, r]));
   return defaults.map((d, index) => {
     const row = byCode.get(PT5B_ODC_ORDER[index] ?? '') ?? byCode.get(d.category ?? '');

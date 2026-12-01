@@ -53,8 +53,22 @@ import { isPersistedResourceId } from '../../live/liveResourcePayload';
 import { caseUserLabel } from '../../domain/caseDisplay';
 
 export function CaseOverlay() {
-  const { ui, setUi, user, db, setDb, toast, closeCase, deckBack, ask, mode, liveActions, liveCaseBundle, liveCaseLoading } =
-    usePreview();
+  const {
+    ui,
+    setUi,
+    user,
+    db,
+    setDb,
+    toast,
+    closeCase,
+    deckBack,
+    ask,
+    mode,
+    liveActions,
+    liveCaseBundle,
+    liveCaseLoading,
+    liveCaseHydrateError,
+  } = usePreview();
   const csRef = useRef<HTMLDivElement>(null);
   const [additionalSaving, setAdditionalSaving] = useState(false);
   const open = useOpenCase();
@@ -80,6 +94,27 @@ export function CaseOverlay() {
           <div className="win">
             <div className="note i" style={{ margin: 24 }}>
               Loading case and resources from FastAPI…
+            </div>
+          </div>
+        </div>
+      );
+    }
+    if (mode === 'live' && ui.open && liveCaseHydrateError) {
+      return (
+        <div id="ov" className="on" role="dialog" aria-modal="true" aria-label="Case load failed">
+          <div className="win">
+            <div className="note e" style={{ margin: 24 }} role="alert">
+              Could not load Working Draft resources: {liveCaseHydrateError}
+            </div>
+            <div style={{ margin: '0 24px 24px', display: 'flex', gap: 8 }}>
+              {liveActions?.reloadOpenCase ? (
+                <button type="button" className="btn p" onClick={() => void liveActions.reloadOpenCase()}>
+                  Retry load
+                </button>
+              ) : null}
+              <button type="button" className="btn" onClick={closeCase}>
+                Close
+              </button>
             </div>
           </div>
         </div>
@@ -488,6 +523,8 @@ export function CaseOverlay() {
                   editable={user.cls !== 'hr' && editable}
                   liveEstimationDropdowns={mode === 'live'}
                   liveRoleText={false}
+                  resourceLoadError={mode === 'live' ? liveCaseHydrateError : null}
+                  onRetryLoad={mode === 'live' && liveActions ? () => void liveActions.reloadOpenCase() : undefined}
                   user={user}
                   db={db}
                   demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v, mode)}
@@ -509,6 +546,8 @@ export function CaseOverlay() {
                   editable={user.cls !== 'hr' && editable}
                   liveEstimationDropdowns={mode === 'live'}
                   liveRoleText={false}
+                  resourceLoadError={mode === 'live' ? liveCaseHydrateError : null}
+                  onRetryLoad={mode === 'live' && liveActions ? () => void liveActions.reloadOpenCase() : undefined}
                   user={user}
                   db={db}
                   demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v, mode)}

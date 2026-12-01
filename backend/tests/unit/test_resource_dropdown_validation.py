@@ -57,3 +57,21 @@ def test_response_round_trip_fields():
 
     row = ResourceResponse(**payload.model_dump(), draft_resource_id=uuid4(), draft_id=uuid4())
     assert row.category_snapshot == 'Analytics'
+
+
+def test_response_accepts_legacy_sql_estimation_labels():
+    from price_track.schemas.resources import ResourceResponse
+
+    row = ResourceResponse(
+        draft_resource_id=uuid4(),
+        draft_id=uuid4(),
+        delivery_side='Onshore',
+        category_snapshot=None,
+        role_ref='Fictional Data Engineering',
+        experience_snapshot='Example Mid',
+        people='1',
+        months='1',
+        billability_pct='0.8',
+        unused_capacity_covered=False,
+    )
+    assert row.role_ref == 'Fictional Data Engineering'

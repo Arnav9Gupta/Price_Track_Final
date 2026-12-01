@@ -38,8 +38,14 @@ function cellValue(
     if (x.err === 'select') return '—';
     if (!x.m) return <span className="miss">Rate missing</span>;
     const v = x.m.v?.[key as keyof typeof x.m.v];
+    if (key === 'ctc') {
+      if (v == null || (typeof v === 'number' && Number.isNaN(v))) {
+        return <span className="miss">Reference missing</span>;
+      }
+      return money(v);
+    }
     if (v == null) return '—';
-    return key === 'ctc' ? money(v) : rt(v);
+    return rt(v);
   }
   if (x.err) return <span className="miss">Incomplete</span>;
   return money(key === 'tc' ? x.cost : x.rev);

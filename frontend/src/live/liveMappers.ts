@@ -74,9 +74,9 @@ export function mapAdditionalCosts(rows: ApiAdditionalCost[]): OdcRow[] {
       item: row.cost_item_name ?? d.item,
       category: row.cost_code,
       costTypeId: row.cost_type_id,
-      quantity: row.quantity ?? '',
-      unitCost: row.unit_cost ?? '',
-      months: row.months ?? '',
+      quantity: row.quantity != null && row.quantity !== '' ? String(row.quantity) : '',
+      unitCost: row.unit_cost != null && row.unit_cost !== '' ? String(row.unit_cost) : '',
+      months: row.months != null && row.months !== '' ? String(row.months) : '',
       notes: row.fixed_notes ?? d.notes,
     };
   });

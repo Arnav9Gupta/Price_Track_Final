@@ -48,11 +48,3 @@ export function isLiveExperience(value: string): boolean {
 export function isLiveUnusedCovered(value: string): boolean {
   return (LIVE_UNUSED_COVERED_OPTIONS as readonly string[]).includes(value);
 }
-
-/** Include persisted legacy SQL values in dropdowns until the user picks a roster option. */
-export function selectOptionsWithLegacy(roster: readonly string[], current: string | null | undefined): string[] {
-  const value = (current ?? '').trim();
-  if (!value) return [...roster];
-  if ((roster as readonly string[]).includes(value)) return [...roster];
-  return [value, ...roster];
-}

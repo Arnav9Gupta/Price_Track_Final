@@ -22,14 +22,23 @@ export function billabilityFraction(row: ResourceRow): number | null {
 
 export function validateResourceRow(row: ResourceRow, side: 'Onshore' | 'Offshore'): string | null {
   const cat = row.cat.trim();
-  if (!cat) return `${LIVE_RESOURCE_PLACEHOLDERS.cat} is required`;
-  if (!isLiveCategory(cat)) return 'Category must be one of the allowed Live options';
+  if (!cat || !isLiveCategory(cat)) {
+    return !cat || isLiveCategory(cat)
+      ? `${LIVE_RESOURCE_PLACEHOLDERS.cat} is required`
+      : `Category is not on the Live roster — choose ${LIVE_RESOURCE_PLACEHOLDERS.cat}`;
+  }
   const role = (row.role || row.roleLabel || '').trim();
-  if (!role) return `${LIVE_RESOURCE_PLACEHOLDERS.role} is required`;
-  if (!isLiveRole(role)) return 'Role must be one of the allowed Live options';
+  if (!role || !isLiveRole(role)) {
+    return !role || isLiveRole(role)
+      ? `${LIVE_RESOURCE_PLACEHOLDERS.role} is required`
+      : `Role is not on the Live roster — choose ${LIVE_RESOURCE_PLACEHOLDERS.role} (stored value is unchanged until you save a valid selection)`;
+  }
   const exp = normalizeLiveExperience(row.exp);
-  if (!exp) return `${LIVE_RESOURCE_PLACEHOLDERS.exp} is required`;
-  if (!isLiveExperience(exp)) return 'Experience must be one of the allowed Live options';
+  if (!exp || !isLiveExperience(exp)) {
+    return !exp || isLiveExperience(exp)
+      ? `${LIVE_RESOURCE_PLACEHOLDERS.exp} is required`
+      : `Experience is not on the Live roster — choose ${LIVE_RESOURCE_PLACEHOLDERS.exp} (stored value is unchanged until you save a valid selection)`;
+  }
   const people = Number(row.ppl);
   const months = Number(row.mo);
   if (!Number.isFinite(people) || people <= 0) return 'People must be greater than zero';

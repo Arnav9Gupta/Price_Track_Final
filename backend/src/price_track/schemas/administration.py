@@ -51,14 +51,6 @@ class AssignmentCandidate(BaseModel):
     name: str
 
 
-class AssignmentsPayload(BaseModel):
-    cases: list[CaseAssignmentRow]
-    tech_coe_candidates: list[AssignmentCandidate] = Field(default_factory=list)
-    bu_head_candidates: list[AssignmentCandidate] = Field(default_factory=list)
-    read_only: bool = True
-    can_edit: bool = False
-
-
 class CaseAssignmentRow(BaseModel):
     case_id: str
     case_display_id: str | None = None
@@ -67,6 +59,14 @@ class CaseAssignmentRow(BaseModel):
     bu_head_name: str | None = None
     client_partner_name: str | None = None
     sales_name: str | None = None
+
+
+class AssignmentsPayload(BaseModel):
+    cases: list[CaseAssignmentRow]
+    tech_coe_candidates: list[AssignmentCandidate] = Field(default_factory=list)
+    bu_head_candidates: list[AssignmentCandidate] = Field(default_factory=list)
+    read_only: bool = True
+    can_edit: bool = False
 
 
 class MasterRateRow(BaseModel):

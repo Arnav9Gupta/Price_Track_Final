@@ -46,3 +46,22 @@ def dev_persona_shared_case_read_enabled(settings: Settings, email: str | None) 
     if not local_dev_persona_policy_active(settings):
         return False
     return is_nine_persona_email(email)
+
+
+def hr_demo_financial_exception_active(settings: Settings) -> bool:
+    """HR may honor financial_view only on PriceTrack_Dev local development (not production)."""
+    if settings.price_track_database != 'PriceTrack_Dev':
+        return False
+    if settings.allow_remote_sql_server:
+        return False
+    if settings.app_env not in ('development', 'test'):
+        return False
+    return True
+
+
+def hr_demo_financial_view_allowed(settings: Settings, email: str | None) -> bool:
+    if not email or not email.strip().lower().startswith('hr.'):
+        return True
+    if not hr_demo_financial_exception_active(settings):
+        return False
+    return is_nine_persona_email(email)

@@ -50,10 +50,18 @@ export function FinancialSummary({
   onOpenSimulation: () => void;
 }) {
   const liveFin = mode === 'live' ? parseLiveFinancial(apiFinancial ?? null) : null;
+  const permissionBlockers =
+    liveFin?.blockers.filter((b) => /financial permission/i.test(b)) ?? [];
+  const fin05Blockers = liveFin?.blockers.filter((b) => b.startsWith('FIN-05')) ?? [];
+  const governanceBlockers =
+    liveFin?.blockers.filter(
+      (b) => !/financial permission/i.test(b) && !b.startsWith('FIN-05'),
+    ) ?? [];
   const t = isRenewal(c)
     ? totalsWithRenewalCola(c, v, work, db)
     : totals(work.on, work.off, work.bench, work.odc, work.legacyODC, work.legacyAdditionalCost, db);
   const cost = costOk(user, db, mode);
+  const revenueVisible = revOk(user, db, mode);
   const why = t.rows ? 'Complete all rows and resolve missing rates' : 'Add resource rows';
   const stale = v.savedSig != null && workSig(work) !== versionSig({ on: work.on, off: work.off, bench: work.bench, odc: work.odc });
   const restricted = <span className="rs">Restricted</span>;
@@ -123,9 +131,19 @@ export function FinancialSummary({
 
   return (
     <>
-      {mode === 'live' && liveFin?.blockers.length ? (
+      {mode === 'live' && permissionBlockers.length ? (
         <div className="note e" role="status" style={{ marginBottom: 6 }}>
-          Financial Summary (FastAPI): {liveFin.blockers.join(' · ')}
+          Cost visibility: {permissionBlockers.join(' · ')} — run financial_view grant or sign in with financial permission.
+        </div>
+      ) : null}
+      {mode === 'live' && fin05Blockers.length ? (
+        <div className="note i" role="status" style={{ marginBottom: 6 }}>
+          Save Additional Costs on the case (zero allowed) to unlock provisional project totals: {fin05Blockers.join(' · ')}
+        </div>
+      ) : null}
+      {mode === 'live' && governanceBlockers.length ? (
+        <div className="note i" role="status" style={{ marginBottom: 6 }}>
+          Official quote governance (provisional totals may still apply): {governanceBlockers.join(' · ')}
         </div>
       ) : null}
       {mode === 'live' && liveFin?.warnings.length ? (
@@ -238,7 +256,7 @@ export function FinancialSummary({
             </td>
             <td className="mut">Opportunity amount</td>
             <td className="r" colSpan={2}>
-              {revOk(user) ? money(c.src) : 'Restricted'}
+              {revOk(user, db, mode) ? money(c.src) : 'Restricted'}
             </td>
           </tr>
           <tr>

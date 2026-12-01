@@ -13,14 +13,22 @@ import {
 import { calcRow, totals } from '../../domain/calc';
 import { esc, money, rt } from '../../domain/format';
 import { costOk } from '../../domain/permissions';
+import type { AppDataMode } from '../../context/AppDataContext';
 import type { DemoUser, AppDatabase, ResourceRow, WorkCopy } from '../../domain/types';
 
 type Side = 'Onshore' | 'Offshore';
 
-function cellValue(side: Side, r: ResourceRow, key: string, user: DemoUser, db: AppDatabase, costRestricted: boolean) {
+function cellValue(
+  side: Side,
+  r: ResourceRow,
+  key: string,
+  user: DemoUser,
+  db: AppDatabase,
+  mode: AppDataMode,
+) {
   const col = COLS[side].find((x) => x[0] === key);
   const x = calcRow(side, r, db);
-  if (col && col[2] && !costOk(user, db)) return <span className="rs">Restricted</span>;
+  if (col && col[2] && !costOk(user, db, mode)) return <span className="rs">Restricted</span>;
   if (key === 'unused') {
     const bill = Number(r.bill);
     if (!Number.isFinite(bill)) return '—';
@@ -53,6 +61,7 @@ export function ResourceTable({
   liveEstimationDropdowns,
   resourceLoadError,
   onRetryLoad,
+  mode = 'preview',
 }: {
   side: Side;
   rows: ResourceRow[];
@@ -61,6 +70,7 @@ export function ResourceTable({
   demoRateEd?: boolean;
   user: DemoUser;
   db: AppDatabase;
+  mode?: AppDataMode;
   onChange: (side: Side, index: number, field: string, value: string) => void;
   onAdd: () => void;
   onDup: (index: number) => void;
@@ -267,7 +277,7 @@ export function ResourceTable({
                     esc(r.bill)
                   )}
                 </td>
-                <td className="r ro">{cellValue(side, r, 'unused', user, db, false)}</td>
+                <td className="r ro">{cellValue(side, r, 'unused', user, db, mode)}</td>
                 <td className="r">
                   {editable ? (
                     <select
@@ -302,7 +312,7 @@ export function ResourceTable({
                         }}
                       />
                     ) : (
-                      cellValue(side, r, k, user, db, true)
+                      cellValue(side, r, k, user, db, mode)
                     )}
                   </td>
                 ))}
@@ -335,7 +345,7 @@ export function ResourceTable({
               <td colSpan={3} className="mut" />
               <td colSpan={5} className="mut" />
               <td className="r">
-                {costOk(user, db) ? (t.cost == null ? <span className="miss">Unavailable</span> : money(t.cost)) : <span className="rs">Restricted</span>}
+                {costOk(user, db, mode) ? (t.cost == null ? <span className="miss">Unavailable</span> : money(t.cost)) : <span className="rs">Restricted</span>}
               </td>
               <td className="r">{t.rev == null ? <span className="miss">Unavailable</span> : money(t.rev)}</td>
               <td />

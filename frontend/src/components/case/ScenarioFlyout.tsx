@@ -607,7 +607,7 @@ function cell(
   db: AppDatabase,
   mode: import('../../context/AppDataContext').AppDataMode = 'preview',
 ) {
-  if (kind === 'rev' && !revOk(user)) return 'Restricted';
+  if (kind === 'rev' && !revOk(user, db, mode)) return 'Restricted';
   if ((kind === 'cost' || kind === 'cm') && !costOk(user, db, mode)) return 'Restricted';
   if (val == null) return '—';
   return kind === 'cm' ? pc(val) : money(val);

@@ -123,6 +123,10 @@ class AdministrationService:
             email = str(row.get('email') or '')
             is_hr = role_key == 'hr' or email.lower().startswith('hr.')
             granted = fin.user_can_view_costs(uid, email=email)
+            if is_hr and not granted:
+                fin_state = 'never_hr'
+            else:
+                fin_state = 'granted' if granted else 'not_granted'
             users_out.append(
                 {
                     'user_id': str(uid),
@@ -131,9 +135,7 @@ class AdministrationService:
                     'role': ROLE_LABELS.get(role_key, primary.replace('_', ' ').title()),
                     'role_keys': roles,
                     'scope': SCOPE_BY_ROLE.get(role_key, 'Signed-in development identity'),
-                    'financial_permission': (
-                        'never_hr' if is_hr else ('granted' if granted else 'not_granted')
-                    ),
+                    'financial_permission': fin_state,
                 }
             )
         return {

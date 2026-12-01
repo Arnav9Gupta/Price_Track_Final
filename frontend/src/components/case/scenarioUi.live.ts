@@ -24,7 +24,7 @@ function fmtNum(
   if (!Number.isFinite(n)) return '—';
   const visible = costOk(user, db, mode);
   if (kind === 'cm') return visible ? pc(n) : 'Restricted';
-  if (kind === 'money' && !revOk(user)) return 'Restricted';
+  if (kind === 'money' && !revOk(user, db, mode)) return 'Restricted';
   return money(n);
 }
 

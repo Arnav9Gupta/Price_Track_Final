@@ -18,6 +18,7 @@ import { submitPreviewHtml, valueApprovalPlan } from '../../domain/valueApproval
 import { runCaseChecks } from '../../domain/caseChecks';
 import { buildCaseCsv } from '../../domain/caseExport';
 import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
+import { LiveEffortPricingPanel } from '../../live/LiveEffortPricingPanel';
 import { totalsWithRenewalCola } from '../../domain/renewalCola';
 import { TYPES, TBC } from '../../domain/constants';
 import { useOpenCase, usePreview } from '../../preview/PreviewContext';
@@ -485,13 +486,26 @@ export function CaseOverlay() {
                   </button>
                   . Commercial fields remain restricted.
                 </div>
+              ) : mode === 'live' ? (
+                <LiveEffortPricingPanel
+                  c={c}
+                  v={v}
+                  user={user}
+                  db={db}
+                  work={ui.work}
+                  editable={editable}
+                  uiUid={user.id}
+                  persist={persist}
+                  onColaNote={() => toast('COLA review notes require the approved renewal workflow API.')}
+                  onColaToast={toast}
+                />
               ) : (
                 <RatePathPanel
                   c={c}
                   v={v}
                   user={user}
                   db={db}
-                  uiUid={mode === 'live' ? user.id : ui.uid}
+                  uiUid={ui.uid}
                   work={ui.work}
                   editable={editable}
                   persist={persist}

@@ -1,6 +1,7 @@
 import { odcDefaults } from '../domain/odc';
 import { liveOdcDefaults } from './liveOdc';
 import { normalizeLiveExperience } from './liveResourceOptions';
+import { mapSalesforceOpportunityTypeToRateCard } from './liveRateCardType';
 import type { OdcRow, PricingCase, ResourceRow, Version } from '../domain/types';
 import type {
   ApiAdditionalCost,
@@ -161,6 +162,13 @@ function mappingVertical(ctx?: ApiCaseDashboardContext | null): string | null {
 
 export function opportunityFields(opp: ApiOpportunity | null | undefined, ctx?: ApiCaseDashboardContext | null) {
   const bu = textOrUnavail(opp?.sub_vertical ?? mappingVertical(ctx) ?? null);
+  const rateCard = mapSalesforceOpportunityTypeToRateCard(opp?.opportunity_type);
+  const oppType =
+    rateCard.rateCardType != null
+      ? rateCard.rateCardType
+      : rateCard.unmapped
+        ? UNAVAIL
+        : textOrUnavail(opp?.opportunity_type);
   return {
     acc: textOrUnavail(opp?.account_name),
     bu,
@@ -172,7 +180,9 @@ export function opportunityFields(opp: ApiOpportunity | null | undefined, ctx?: 
     cp: textOrUnavail(ctx?.client_partner),
     bur: textOrUnavail(ctx?.bu_head),
     src: parseOrderValue(opp?.order_value),
-    oppType: textOrUnavail(opp?.opportunity_type),
+    oppType,
+    sourceOpportunityType: rateCard.sourceOpportunityType ?? undefined,
+    rateCardUnmapped: rateCard.unmapped || undefined,
     region: opp?.region?.trim() || undefined,
     expectedCloseDate: formatCloseDate(opp?.close_date),
     contractTerm: opp?.project_tenure?.trim() || undefined,
@@ -244,6 +254,8 @@ export function mapDashboardCase(
     src: fields.src,
     status: row.case_status,
     oppType: fields.oppType !== UNAVAIL ? fields.oppType : undefined,
+    sourceOpportunityType: fields.sourceOpportunityType,
+    rateCardUnmapped: fields.rateCardUnmapped,
     region: fields.region,
     expectedCloseDate: fields.expectedCloseDate,
     contractTerm: fields.contractTerm,
@@ -290,6 +302,8 @@ export function enrichCaseFromWorkspace(
     bur: base.bur !== UNAVAIL ? base.bur : fields.bur,
     src: fields.src ?? base.src,
     oppType: fields.oppType !== UNAVAIL ? fields.oppType : base.oppType,
+    sourceOpportunityType: fields.sourceOpportunityType ?? base.sourceOpportunityType,
+    rateCardUnmapped: fields.rateCardUnmapped ?? base.rateCardUnmapped,
     region: fields.region ?? base.region,
     expectedCloseDate: fields.expectedCloseDate ?? base.expectedCloseDate,
     contractTerm: fields.contractTerm ?? base.contractTerm,

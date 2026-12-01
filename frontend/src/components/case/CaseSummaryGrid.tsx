@@ -24,7 +24,31 @@ export function CaseSummaryGrid({ c, v }: { c: PricingCase; v: Version }) {
         : 'Restricted',
       tag: source,
     },
-    { label: 'Opportunity type', value: val(c.oppType), tag: source },
+    {
+      label: mode === 'live' ? 'Rate card type' : 'Opportunity type',
+      value:
+        mode === 'live' && c.rateCardUnmapped ? (
+          <span className="mut">
+            Unmapped — source: {esc(c.sourceOpportunityType || 'empty')}
+          </span>
+        ) : (
+          val(c.oppType)
+        ),
+      tag: mode === 'live' ? (
+        <span className="src">Mapped</span>
+      ) : (
+        source
+      ),
+    },
+    ...(mode === 'live' && c.sourceOpportunityType && !c.rateCardUnmapped
+      ? [
+          {
+            label: 'Salesforce opportunity type',
+            value: val(c.sourceOpportunityType),
+            tag: source,
+          } as Cell,
+        ]
+      : []),
     {
       label: 'Opportunity ID',
       value: (

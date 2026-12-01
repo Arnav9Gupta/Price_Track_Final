@@ -2,6 +2,7 @@
  * Offline live summary normalization — run: npx tsx src/live/liveSummary.selfcheck.ts
  */
 import assert from 'node:assert/strict';
+import { TYPES } from '../domain/constants';
 import { normalizeLiveSummaryList } from './apiNormalize';
 import { mapDashboardCase, mapOpportunityIndex, normalizeOpportunityKey } from './liveMappers';
 
@@ -23,6 +24,7 @@ const payload = [
       stage: 'Negotiation',
       primary_capability: 'Fictional Cloud Delivery',
       region: 'Europe',
+      opportunity_type: 'Expansion',
     },
     dashboard: {
       case_id: 'fe1b7ef1-d27e-5274-bb85-1c28481e6239',
@@ -49,5 +51,7 @@ assert.equal(mapped.src, 238000);
 assert.equal(mapped.cap, 'Fictional Cloud Delivery');
 assert.equal(mapped.cp, 'Priya Menon');
 assert.equal(mapped.bur, 'Neha Kapoor');
+assert.equal(mapped.oppType, TYPES[1]);
+assert.equal(mapped.sourceOpportunityType, 'Expansion');
 
 console.log('liveSummary.selfcheck: ok');

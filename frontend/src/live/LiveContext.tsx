@@ -25,6 +25,7 @@ import {
   saveDraftRevision,
 } from '../services/liveApiAdapter';
 import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
+import { stampRenewalColaFromMaster } from './liveColaHydration';
 import { removePersistedResource, syncResourceWork } from './liveResourceSync';
 import type { WorkCopy } from '../domain/types';
 import type { ApiOpportunity, ApiPricingCase } from './apiTypes';
@@ -53,7 +54,7 @@ import { normalizePersonaEmail } from './livePersonaAuth';
 import { demoUserForSessionEmail, LOCAL_DEV_PERSONAS, personaUidForEmail } from './localDevPersonas';
 import { defaultFilters } from '../state/defaultUi';
 import type { ApiScenarioComparison } from './apiTypes';
-import { fetchAdministrationAccess, fetchAdministrationMeta } from './liveAdminApi';
+import { fetchAdministrationAccess, fetchAdministrationMeta, fetchRegionalColaMaster } from './liveAdminApi';
 
 const COMPARE_FAIL_COOLDOWN_MS = 12_000;
 
@@ -104,6 +105,34 @@ export function LiveProvider({
   const [liveAdminAreas, setLiveAdminAreas] = useState<string[]>([]);
 
   const stalePersona = useCallback((epoch: number) => epoch !== personaEpochRef.current, []);
+
+  const syncSessionFinancial = useCallback(async (email: string) => {
+    const session = await fetchSession();
+    const uid = personaUidForEmail(email);
+    if (!uid) return;
+    setDbState((prev) => ({
+      ...prev,
+      costPerm: { ...prev.costPerm, [uid]: session.financial_permission === true },
+    }));
+  }, []);
+
+  const refreshLiveCola = useCallback(async () => {
+    try {
+      const master = await fetchRegionalColaMaster();
+      setDbState((prev) => ({
+        ...prev,
+        cola: master.rules.map((r) => ({
+          region: r.region,
+          pct: r.pct,
+          by: r.by,
+          effective: r.effective || '',
+          annual: r.annual || '',
+        })),
+      }));
+    } catch {
+      /* keep prior cola */
+    }
+  }, []);
 
   const applyActivePersona = useCallback((email: string, userId: string, actorId?: string | null) => {
     if (typeof email !== 'string' || typeof userId !== 'string' || !email.trim() || !userId.trim()) {
@@ -237,13 +266,16 @@ export function LiveProvider({
       try {
         await reloadDashboard();
         await reloadAdminAccess();
+        await refreshLiveCola();
+        const session = await fetchSession().catch(() => null);
+        if (session?.email) await syncSessionFinancial(session.email);
       } catch (e) {
         setBootstrapError(liveApiErrorMessage(e));
       } finally {
         setLoading(false);
       }
     })();
-  }, [reloadAdminAccess, reloadDashboard]);
+  }, [refreshLiveCola, reloadAdminAccess, reloadDashboard, syncSessionFinancial]);
 
   const setUi = useCallback((patch: Partial<UiState> | ((prev: UiState) => Partial<UiState>)) => {
     setUiState((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
@@ -341,8 +373,11 @@ export function LiveProvider({
       }));
       setLiveCaseLoading(true);
       try {
-        const { pricingCase, bundle } = await hydratePricingCase(id, oppIndexRef.current);
+        const { pricingCase: hydrated, bundle } = await hydratePricingCase(id, oppIndexRef.current);
         if (stalePersona(epoch)) return;
+        const pricingCase = { ...hydrated, vs: hydrated.vs.map((v) => ({ ...v })) };
+        const dbForCola: AppDatabase = { ...db, cases: upsertCase(db.cases, pricingCase) };
+        stampRenewalColaFromMaster(dbForCola, pricingCase);
         setDbState((d) => ({ ...d, cases: upsertCase(d.cases, pricingCase) }));
         setLiveCaseBundle(bundle);
         setLiveCaseHydrateError(null);
@@ -729,6 +764,8 @@ export function LiveProvider({
         });
 
         await reloadDashboard();
+        await syncSessionFinancial(nextEmail);
+        await refreshLiveCola();
 
         toast(`Switched to ${persona.name} · ${persona.role}`);
       } catch (e) {
@@ -745,7 +782,17 @@ export function LiveProvider({
         throw e;
       }
     },
-    [activeSessionEmail, actorUserId, applyActivePersona, reloadAdminAccess, reloadDashboard, stalePersona, toast],
+    [
+      activeSessionEmail,
+      actorUserId,
+      applyActivePersona,
+      refreshLiveCola,
+      reloadAdminAccess,
+      reloadDashboard,
+      stalePersona,
+      syncSessionFinancial,
+      toast,
+    ],
   );
 
   const value = useMemo<AppDataContextValue>(
@@ -774,6 +821,7 @@ export function LiveProvider({
       switchDevPersona: switchDevPersonaLive,
       livePersonaEpoch,
       liveAdminAreas,
+      refreshLiveCola,
     }),
     [
       db,
@@ -799,6 +847,7 @@ export function LiveProvider({
       switchDevPersonaLive,
       livePersonaEpoch,
       liveAdminAreas,
+      refreshLiveCola,
     ],
   );
 

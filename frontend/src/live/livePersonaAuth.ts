@@ -65,5 +65,6 @@ export function parseSessionResponse(body: unknown): LiveSessionInfo {
     user_id: optionalNonEmptyString(row.user_id),
     actor_user_id: optionalNonEmptyString(row.actor_user_id),
     expires_at: typeof row.expires_at === 'number' ? row.expires_at : undefined,
+    financial_permission: row.financial_permission === true,
   };
 }

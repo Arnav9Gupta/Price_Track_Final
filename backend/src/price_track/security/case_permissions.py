@@ -12,6 +12,10 @@ PRICING_CASE_WRITE = 'pricing:case:write'
 PRICING_APPROVAL_DECIDE = 'pricing:approval:decide'  # Step 6G — blocked until write contract verified
 PRICING_AGREEMENT_RECORD = 'pricing:agreement:record'  # Step 6H — blocked
 PRICING_ADMIN_READ = 'pricing:admin:read'
+PRICING_ADMIN_WRITE = 'pricing:admin:write'
+# Cost visibility in Live Mode (supplemental dbo.user_roles role financial_view).
+PRICING_FINANCIAL_VIEW = 'pricing:financial:view'
+FINANCIAL_VIEW_ROLE = 'financial_view'
 
 # --- Verified pt.case_assignment.assignment_role values (PriceTrack_Dev, SSMS) ---
 SALES_ASSIGNMENT_ROLE = 'Sales'

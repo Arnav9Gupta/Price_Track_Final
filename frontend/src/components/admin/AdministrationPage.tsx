@@ -9,9 +9,12 @@ import { assignCaseField, recordMockImport } from '../../preview/previewActions'
 import { usePreview } from '../../preview/PreviewContext';
 import { useAppData } from '../../context/AppDataContext';
 import { LiveAdministrationWorkspace } from './LiveAdministrationWorkspace';
+import { fetchSession } from '../../services/liveApiAdapter';
+import { personaUidForEmail } from '../../live/localDevPersonas';
 
 export function AdministrationPage() {
   const ctx = useAppData();
+  const refreshLiveCola = ctx.refreshLiveCola;
   const preview = usePreview();
   const mode = ctx.mode;
   const ui = mode === 'live' ? ctx.ui : preview.ui;
@@ -60,7 +63,23 @@ export function AdministrationPage() {
           </nav>
           <div className="pt-admin-card" style={{ flex: 1, minWidth: 0 }}>
             <div className="tw">
-              <LiveAdministrationWorkspace area={area} />
+              <LiveAdministrationWorkspace
+                area={area}
+                onFinancialSaved={async () => {
+                  if (mode !== 'live') return;
+                  const session = await fetchSession();
+                  const uid = personaUidForEmail(session.email);
+                  if (!uid) return;
+                  setDb((d) => ({
+                    ...d,
+                    costPerm: { ...d.costPerm, [uid]: session.financial_permission === true },
+                  }));
+                }}
+                onColaSaved={() => {
+                  if (mode !== 'live' || !refreshLiveCola) return;
+                  void refreshLiveCola();
+                }}
+              />
             </div>
           </div>
         </div>

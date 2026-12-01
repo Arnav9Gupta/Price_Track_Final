@@ -14,9 +14,13 @@ from price_track.calculations.workbook import contribution_margin
 class FinancialService:
     def __init__(self, session, principal):
         self.session = session
+        self.principal = principal
         self.resources = ResourceService(session, principal)
 
     def preview(self, case_id):
+        from price_track.security.financial_guard import FinancialGuard
+
+        guard = FinancialGuard(self.session, self.principal)
         # Read-only transaction; SQL Server snapshot consistency is not assumed.
         with self.session.begin():
             draft_id = self.resources.scope(case_id)
@@ -28,11 +32,22 @@ class FinancialService:
             try:
                 saved_total, saved_count = aggregate_saved_costs(committed)
             except ValueError:
-                # Do not return misleading monetary values for inconsistent saves.
-                return preview_inputs(case_id, hours, rows, saved_cost_error=True)
-            return preview_inputs(case_id, hours, rows,
-                                  saved_additional_cost=saved_total,
-                                  saved_cost_items=saved_count)
+                payload = preview_inputs(case_id, hours, rows, saved_cost_error=True)
+                if not guard.can_view_costs():
+                    redacted = guard.redact_financial_preview(payload.model_dump())
+                    return FinancialPreview.model_validate(redacted)
+                return payload
+            payload = preview_inputs(
+                case_id,
+                hours,
+                rows,
+                saved_additional_cost=saved_total,
+                saved_cost_items=saved_count,
+            )
+            if not guard.can_view_costs():
+                redacted = guard.redact_financial_preview(payload.model_dump())
+                return FinancialPreview.model_validate(redacted)
+            return payload
 
 
 def preview_inputs(case_id, hours, rows, *, saved_additional_cost=None,

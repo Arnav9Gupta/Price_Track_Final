@@ -73,6 +73,7 @@ export type AppDataContextValue = {
   livePersonaEpoch?: number;
   /** When set (live), Administration gear is shown; empty hides it. */
   liveAdminAreas?: string[];
+  refreshLiveCola?: () => Promise<void>;
 };
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);

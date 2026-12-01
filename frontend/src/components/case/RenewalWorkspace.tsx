@@ -97,16 +97,14 @@ export function RenewalWorkspace({
                     <b>
                       {validRegionalPct(master?.pct)
                         ? `${master!.pct}%`
-                        : live
-                          ? 'Not configured — regional COLA master not loaded in Live Mode'
-                          : 'Not configured'}
+                        : 'Not configured'}
                     </b>
                   )}
                 </td>
               </tr>
               <tr>
                 <th>Percentage owner</th>
-                <td>{esc(master?.by || 'Admin / EVP')}</td>
+                <td>{esc(master?.by || (live ? 'Finance / Admin' : 'Admin / EVP'))}</td>
               </tr>
               <tr>
                 <th>Value saved with V{v.n}</th>

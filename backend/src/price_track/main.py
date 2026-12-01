@@ -11,6 +11,7 @@ from price_track.api.v1.approvals import router as approvals_router
 from price_track.api.v1.agreements import router as agreements_router
 from price_track.api.v1.additional_costs import router as additional_costs_router
 from price_track.api.v1.versions import router as versions_router
+from price_track.api.v1.version_cola import router as version_cola_router
 from price_track.security.local_auth import router as auth_router
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -86,6 +87,7 @@ def create_app(
     app.include_router(agreements_router)
     app.include_router(additional_costs_router)
     app.include_router(versions_router)
+    app.include_router(version_cola_router)
     app.include_router(auth_router)
     app.include_router(administration_router)
     app.mount('/ui', StaticFiles(directory=Path(__file__).resolve().parents[3] / 'frontend',

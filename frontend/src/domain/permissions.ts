@@ -104,8 +104,9 @@ export function demoRateEditable(
 }
 
 export function costOk(user: DemoUser, db: AppDatabase, mode: 'preview' | 'live' = 'preview'): boolean {
-  if (mode === 'live') return user.cls !== 'hr';
-  return user.cls !== 'hr' && !!db.costPerm[user.id];
+  if (user.cls === 'hr') return false;
+  if (mode === 'live') return !!db.costPerm[user.id];
+  return !!db.costPerm[user.id];
 }
 
 export function revOk(user: DemoUser): boolean {

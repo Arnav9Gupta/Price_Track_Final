@@ -9,6 +9,7 @@ export type AdministrationMeta = {
 export type UsersAccessPayload = {
   financial_permission_keys: string[];
   financial_keys_unverified: boolean;
+  can_edit?: boolean;
   users: {
     user_id: string;
     name: string;
@@ -21,6 +22,9 @@ export type UsersAccessPayload = {
 };
 
 export type AssignmentsPayload = {
+  can_edit?: boolean;
+  tech_coe_candidates?: { user_id: string; name: string }[];
+  bu_head_candidates?: { user_id: string; name: string }[];
   cases: {
     case_id: string;
     case_display_id: string | null;
@@ -36,6 +40,9 @@ export type AssignmentsPayload = {
 export type PricingMasterPayload = {
   master_table: string | null;
   configured: boolean;
+  can_edit?: boolean;
+  cola_can_edit?: boolean;
+  delivery_side?: string;
   rates: {
     category: string;
     role: string;
@@ -43,7 +50,15 @@ export type PricingMasterPayload = {
     cost_per_hour: string | null;
   }[];
   cola_table: string | null;
-  cola: { region: string | null; cola_pct: number | null; set_by: string }[];
+  cola: {
+    region: string | null;
+    cola_pct: number | null;
+    set_by: string;
+    cola_rule_id?: string | null;
+    rule_version?: number | null;
+    effective_from?: string | null;
+    effective_to?: string | null;
+  }[];
   read_only: boolean;
 };
 
@@ -107,8 +122,66 @@ export async function fetchAssignments(): Promise<AssignmentsPayload> {
   return (await api('/administration/assignments')) as AssignmentsPayload;
 }
 
-export async function fetchPricingMaster(): Promise<PricingMasterPayload> {
-  return (await api('/administration/pricing-master')) as PricingMasterPayload;
+export async function fetchPricingMaster(deliverySide: 'Onshore' | 'Offshore' = 'Onshore'): Promise<PricingMasterPayload> {
+  return (await api(`/administration/pricing-master?delivery_side=${encodeURIComponent(deliverySide)}`)) as PricingMasterPayload;
+}
+
+export type RegionalColaMasterPayload = {
+  rules: {
+    region: string;
+    pct: number | null;
+    by: string;
+    effective?: string | null;
+    annual?: string | null;
+    cola_rule_id?: string | null;
+    rule_version?: number | null;
+    effective_from?: string | null;
+    effective_to?: string | null;
+  }[];
+  read_only: boolean;
+  master_configured?: boolean;
+};
+
+export async function fetchRegionalColaMaster(): Promise<RegionalColaMasterPayload> {
+  return (await api('/administration/regional-cola')) as RegionalColaMasterPayload;
+}
+
+export async function saveFinancialPermissions(
+  updates: { user_id: string; granted: boolean }[],
+): Promise<unknown> {
+  return api('/administration/users-access/financial-permissions', {
+    method: 'PUT',
+    body: JSON.stringify({ updates }),
+  });
+}
+
+export async function saveAssignments(
+  rows: { case_id: string; tech_coe_user_id?: string | null; bu_head_user_id?: string | null }[],
+  confirmPending = false,
+): Promise<unknown> {
+  return api('/administration/assignments', {
+    method: 'PUT',
+    body: JSON.stringify({ rows, confirm_pending: confirmPending }),
+  });
+}
+
+export async function saveMasterRates(
+  deliverySide: 'Onshore' | 'Offshore',
+  rates: { category: string; role: string; experience: string; cost_per_hour: string | null }[],
+): Promise<unknown> {
+  return api('/administration/pricing-master/rates', {
+    method: 'PUT',
+    body: JSON.stringify({ delivery_side: deliverySide, rates }),
+  });
+}
+
+export async function saveColaRules(
+  rules: { region: string; cola_pct: number; expected_cola_rule_id?: string | null }[],
+): Promise<unknown> {
+  return api('/administration/pricing-master/cola', {
+    method: 'PUT',
+    body: JSON.stringify({ rules }),
+  });
 }
 
 export async function fetchApprovalPolicy(): Promise<ApprovalPolicyPayload> {

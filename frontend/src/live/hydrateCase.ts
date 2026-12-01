@@ -12,6 +12,7 @@ import {
   fetchDraftRevision,
   fetchResources,
   fetchVersions,
+  fetchVersionColaSnapshots,
   LiveApiError,
 } from '../services/liveApiAdapter';
 import type {
@@ -21,6 +22,8 @@ import type {
   ApiPricingCase,
   ApiPricingVersion,
 } from './apiTypes';
+import type { ApiVersionColaSnapshot } from './apiTypes';
+import { applyVersionColaHydration } from './liveColaHydration';
 import { enrichCaseFromWorkspace, mapDashboardCase, normalizeOpportunityKey, parseResourceList } from './liveMappers';
 
 async function safeOptional<T>(label: string, run: () => Promise<T>): Promise<T | null> {
@@ -66,6 +69,7 @@ export async function hydratePricingCase(
     costsRaw,
     financial,
     versionsRaw,
+    versionColaRaw,
     draftRevision,
     readiness,
     history,
@@ -73,6 +77,7 @@ export async function hydratePricingCase(
     safeOptional('additional costs', () => fetchAdditionalCosts(caseId)),
     safeOptional('financial summary', () => fetchFinancialSummary(caseId)),
     safeOptional('versions', () => fetchVersions(caseId)),
+    safeOptional('version cola', () => fetchVersionColaSnapshots(caseId)),
     safeOptional('draft revision', () => fetchDraftRevision(caseId)),
     safeOptional('approval readiness', () => fetchApprovalReadiness(caseId)),
     safeOptional('approval history', () => fetchApprovalHistory(caseId)),
@@ -84,7 +89,7 @@ export async function hydratePricingCase(
   const versions = Array.isArray(versionsRaw) ? (versionsRaw as ApiPricingVersion[]) : [];
 
   const fin = (financial ?? null) as ApiFinancialPreview | null;
-  const pricingCase = enrichCaseFromWorkspace(base, {
+  let pricingCase = enrichCaseFromWorkspace(base, {
     on,
     off,
     costs,
@@ -92,6 +97,11 @@ export async function hydratePricingCase(
     financial: fin,
     opp,
   });
+  const colaBody = versionColaRaw as { snapshots?: ApiVersionColaSnapshot[] } | null;
+  const snapshots = Array.isArray(colaBody?.snapshots) ? colaBody.snapshots : [];
+  if (snapshots.length) {
+    pricingCase = applyVersionColaHydration(pricingCase, snapshots);
+  }
 
   let agreementStatus: Record<string, unknown> | null = null;
   const topVersion = versions[0];

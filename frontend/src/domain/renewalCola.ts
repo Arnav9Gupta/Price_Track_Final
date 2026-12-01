@@ -8,9 +8,32 @@ export function validRegionalPct(pct: unknown): pct is number {
   return typeof pct === 'number' && Number.isFinite(pct) && pct >= 0 && pct <= 100;
 }
 
+function normalizeRegionToken(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function colaRegionMatches(masterRegion: string, caseRegion: string | null | undefined): boolean {
+  if (!caseRegion) return false;
+  const m = normalizeRegionToken(masterRegion);
+  const c = normalizeRegionToken(caseRegion);
+  if (m === c) return true;
+  if (m === 'india' && (c === 'india' || c === 'in')) return true;
+  if (m === 'us' && (c === 'us' || c === 'usa' || c === 'united states' || c === 'delaware')) return true;
+  if (m === 'latam' && (c.includes('latam') || c.includes('latin america') || c === 'brazil' || c.includes('paulo')))
+    return true;
+  if (m === 'apac' && (c === 'apac' || c.includes('asia pacific') || c.includes('asia-pacific'))) return true;
+  if (m === 'europe' && (c === 'europe' || c === 'emea')) return true;
+  if (
+    m === 'north america' &&
+    (c === 'north america' || c === 'namer' || c === 'americas' || c.includes('north america'))
+  )
+    return true;
+  return false;
+}
+
 export function resolveColaMaster(db: AppDatabase, c: PricingCase) {
   const regions = db.cola || [];
-  return regions.find((r) => r.region === c.region) ?? regions[0];
+  return regions.find((r) => colaRegionMatches(r.region, c.region)) ?? regions.find((r) => r.region === c.region) ?? regions[0];
 }
 
 /** Stamp regional COLA snapshot onto a renewal version (prototype mandatory COLA). */

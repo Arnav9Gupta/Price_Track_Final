@@ -1,19 +1,25 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import text
 
 from price_track.db.dependencies import price_session
 from price_track.schemas.administration import (
     AdministrationMeta,
     ApprovalPolicyPayload,
+    AssignmentSave,
     AssignmentsPayload,
     AuditPayload,
+    ColaSave,
     DataImportPayload,
+    FinancialPermissionSave,
+    MasterRateSave,
     PricingMasterPayload,
+    RegionalColaMasterPayload,
     SystemStatusPayload,
     UsersAccessPayload,
 )
 from price_track.security.dependencies import Principal, authenticated_principal
 from price_track.services.administration import AdministrationService, administration_access_for_header
+from price_track.services.administration_edits import AdministrationEditService
 
 router = APIRouter(prefix='/administration', tags=['administration'], dependencies=[Depends(authenticated_principal)])
 
@@ -61,8 +67,70 @@ def assignments(principal: Principal = Depends(authenticated_principal), session
 
 
 @router.get('/pricing-master', response_model=PricingMasterPayload)
-def pricing_master(principal: Principal = Depends(authenticated_principal), session=Depends(price_session)):
-    return AdministrationService(session, principal).pricing_master()
+def pricing_master(
+    delivery_side: str = Query(default='Onshore'),
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    return AdministrationService(session, principal).pricing_master(delivery_side=delivery_side)
+
+
+@router.put('/users-access/financial-permissions')
+def save_financial_permissions(
+    body: FinancialPermissionSave,
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    with session.begin():
+        return AdministrationEditService(session, principal).save_financial_permissions(
+            [row.model_dump() for row in body.updates],
+        )
+
+
+@router.put('/assignments')
+def save_assignments(
+    body: AssignmentSave,
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    with session.begin():
+        return AdministrationEditService(session, principal).save_assignments(
+            [row.model_dump() for row in body.rows],
+            confirm_pending=body.confirm_pending,
+        )
+
+
+@router.put('/pricing-master/rates')
+def save_master_rates(
+    body: MasterRateSave,
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    with session.begin():
+        return AdministrationEditService(session, principal).save_master_rates(
+            body.delivery_side,
+            [row.model_dump() for row in body.rates],
+        )
+
+
+@router.put('/pricing-master/cola')
+def save_cola_rules(
+    body: ColaSave,
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    with session.begin():
+        return AdministrationEditService(session, principal).save_cola_rules(
+            [row.model_dump() for row in body.rules],
+        )
+
+
+@router.get('/regional-cola', response_model=RegionalColaMasterPayload)
+def regional_cola_master(
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    return AdministrationService(session, principal).regional_cola_master()
 
 
 @router.get('/approval-policy', response_model=ApprovalPolicyPayload)

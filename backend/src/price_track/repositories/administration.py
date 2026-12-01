@@ -8,13 +8,13 @@ from sqlalchemy import text
 
 # Candidate master-rate tables (verified only when present in catalog).
 _MASTER_RATE_TABLES = (
-    'master_cost_rate',
+    'master_cost_rate',  # preferred Live admin master
     'pricing_master_rate',
     'standard_rate',
     'rate_master',
     'pricing_master',
 )
-_COLA_TABLES = ('regional_cola', 'cola_rate', 'pricing_cola', 'master_cola')
+_COLA_TABLES = ('cola_rule', 'regional_cola', 'cola_rate', 'pricing_cola', 'master_cola')
 _IMPORT_LOG_TABLES = ('import_run', 'salesforce_import_log', 'integration_run')
 
 
@@ -147,7 +147,48 @@ class AdministrationRepository:
         ).mappings()
         return [dict(r) for r in rows]
 
+    def master_cost_rate_rows(self) -> list[dict]:
+        if not self.table_exists('pt', 'master_cost_rate'):
+            return []
+        return [
+            dict(row)
+            for row in self.session.execute(
+                text(
+                    '''
+                SELECT delivery_side, category_snapshot AS category, role_ref AS role,
+                       experience_snapshot AS experience, cost_per_hour
+                FROM pt.master_cost_rate
+                ORDER BY delivery_side, category_snapshot, role_ref, experience_snapshot
+                '''
+                ),
+            ).mappings()
+        ]
+
+    def cola_rule_rows(self) -> list[dict]:
+        from price_track.repositories.cola_rules import ColaRuleRepository
+
+        if not self.table_exists('pt', 'cola_rule'):
+            return []
+        repo = ColaRuleRepository(self.session)
+        if not repo.schema_ok():
+            return []
+        return repo.active_rules_catalog()
+
     def discover_master_rate_rows(self) -> tuple[str | None, list[dict]]:
+        dedicated = self.master_cost_rate_rows()
+        if dedicated:
+            flat = []
+            for row in dedicated:
+                flat.append(
+                    {
+                        'category': row['category'],
+                        'role': row['role'],
+                        'experience': row['experience'],
+                        'cost_per_hour': row.get('cost_per_hour'),
+                        'delivery_side': row.get('delivery_side'),
+                    }
+                )
+            return 'master_cost_rate', flat
         for name in _MASTER_RATE_TABLES:
             if not self.table_exists('pt', name):
                 continue
@@ -186,6 +227,9 @@ class AdministrationRepository:
         return None, []
 
     def discover_cola_rows(self) -> tuple[str | None, list[dict]]:
+        rules = self.cola_rule_rows()
+        if rules:
+            return 'cola_rule', rules
         for name in _COLA_TABLES:
             if not self.table_exists('pt', name):
                 continue

@@ -1,0 +1,130 @@
+"""Authorized administration writes."""
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import HTTPException
+
+from price_track.repositories.administration_writes import AdministrationWriteRepository
+from price_track.repositories.financial_access import FinancialAccessRepository
+from price_track.security.case_permissions import (
+    BU_HEAD_ASSIGNMENT_ROLE,
+    PRICING_ADMIN_WRITE,
+    TECH_COE_ASSIGNMENT_ROLE,
+)
+from price_track.services.administration import AdministrationService
+
+
+class AdministrationEditService(AdministrationService):
+    def authorize_write(self) -> None:
+        self.authorize()
+        if self.access_control.user_has_permission(self.principal.user_id, PRICING_ADMIN_WRITE):
+            return
+        if self.repo.active_admin_role(self.principal.user_id):
+            return
+        raise HTTPException(403, 'Administration write access is not granted')
+
+    def save_financial_permissions(self, updates: list[dict]) -> dict:
+        self.authorize_write()
+        fin = FinancialAccessRepository(self.session)
+        actor = self.principal.actor_user_id or self.principal.user_id
+        if any(str(item.get('user_id')) == str(actor) for item in updates):
+            raise HTTPException(422, 'Cannot change your own financial permission through this endpoint')
+        applied: list[dict] = []
+        for item in updates:
+            uid = UUID(str(item['user_id']))
+            granted = bool(item['granted'])
+            try:
+                previous = fin.set_financial_view(uid, granted, actor)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            applied.append({'user_id': str(uid), 'previous': previous, 'granted': granted})
+        return {'updated': applied}
+
+    def save_assignments(self, rows: list[dict], *, confirm_pending: bool) -> dict:
+        self.authorize_write()
+        writer = AdministrationWriteRepository(self.session)
+        tech_candidates = {str(r['id']) for r in writer.eligible_assignees('tech_coe')}
+        bu_candidates = {str(r['id']) for r in writer.eligible_assignees('bu_head')}
+        changes: list[dict] = []
+        for row in rows:
+            case_id = UUID(str(row['case_id']))
+            if not confirm_pending and writer.case_has_pending_approval(case_id):
+                raise HTTPException(
+                    409,
+                    {
+                        'code': 'pending_approval',
+                        'message': 'Case has pending approval; resubmit with confirm_pending=true',
+                        'case_id': str(case_id),
+                    },
+                )
+            if row.get('tech_coe_user_id'):
+                uid = UUID(str(row['tech_coe_user_id']))
+                if str(uid) not in tech_candidates:
+                    raise HTTPException(422, 'Tech COE assignee is not eligible')
+                result = writer.upsert_case_assignment(
+                    case_id, TECH_COE_ASSIGNMENT_ROLE, uid, self.principal.user_id
+                )
+                if result['changed']:
+                    changes.append({'case_id': str(case_id), 'role': TECH_COE_ASSIGNMENT_ROLE, **result})
+            if row.get('bu_head_user_id'):
+                uid = UUID(str(row['bu_head_user_id']))
+                if str(uid) not in bu_candidates:
+                    raise HTTPException(422, 'BU Head assignee is not eligible')
+                result = writer.upsert_case_assignment(
+                    case_id, BU_HEAD_ASSIGNMENT_ROLE, uid, self.principal.user_id
+                )
+                if result['changed']:
+                    changes.append({'case_id': str(case_id), 'role': BU_HEAD_ASSIGNMENT_ROLE, **result})
+        return {'changes': changes}
+
+    def save_master_rates(self, delivery_side: str, rates: list[dict]) -> dict:
+        from price_track.security.financial_guard import FinancialGuard
+
+        self.authorize_write()
+        FinancialGuard(self.session, self.principal).require_view_costs_for_write()
+        writer = AdministrationWriteRepository(self.session)
+        actor = self.principal.user_id
+        updated: list[dict] = []
+        for row in rates:
+            cost = writer.parse_rate(row.get('cost_per_hour'))
+            delta = writer.upsert_master_rate(
+                delivery_side=delivery_side,
+                category=str(row['category']),
+                role=str(row['role']),
+                experience=str(row['experience']),
+                cost_per_hour=cost,
+                actor_id=actor,
+            )
+            if delta['previous_cost_per_hour'] != delta['new_cost_per_hour']:
+                updated.append({**row, **delta, 'delivery_side': delivery_side})
+        return {'updated_count': len(updated), 'updated': updated}
+
+    def save_cola_rules(self, rules: list[dict]) -> dict:
+        from decimal import Decimal
+        from uuid import UUID
+
+        from price_track.repositories.cola_rules import ColaRuleRepository
+
+        self.authorize_write()
+        if not ColaRuleRepository(self.session).schema_ok():
+            raise HTTPException(503, 'pt.cola_rule schema is not compatible with administration COLA editing')
+        writer = AdministrationWriteRepository(self.session)
+        actor = self.principal.user_id
+        updated = []
+        for row in rules:
+            pct = Decimal(str(row['cola_pct']))
+            expected = row.get('expected_cola_rule_id')
+            try:
+                delta = writer.upsert_cola_rule(
+                    str(row['region']),
+                    pct,
+                    actor,
+                    expected_cola_rule_id=UUID(str(expected)) if expected else None,
+                )
+            except ValueError as exc:
+                msg = str(exc)
+                status = 409 if 'reload' in msg.lower() or 'overlap' in msg.lower() else 422
+                raise HTTPException(status, msg) from exc
+            updated.append({**row, **delta})
+        return {'updated': updated}

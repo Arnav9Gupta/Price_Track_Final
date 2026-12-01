@@ -4,13 +4,13 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException  # noqa: TCH002 — used by regional_cola_master
 
 from price_track.config import get_settings
-from price_track.policies.local_dev_nine_personas import is_nine_persona_email
 from price_track.repositories.access_control import AccessControlRepository
 from price_track.repositories.administration import AdministrationRepository
-from price_track.security.case_permissions import PRICING_ADMIN_READ
+from price_track.repositories.financial_access import FinancialAccessRepository
+from price_track.security.case_permissions import PRICING_ADMIN_READ, PRICING_ADMIN_WRITE, PRICING_FINANCIAL_VIEW
 
 ADMIN_AREAS = (
     'Users & Access',
@@ -106,59 +106,78 @@ class AdministrationService:
         self.authorize()
         return {
             'areas': list(ADMIN_AREAS),
-            'can_edit': False,
-            'read_only': True,
+            'can_edit': True,
+            'read_only': False,
         }
 
     def users_access(self) -> dict:
         self.authorize()
-        financial_keys = self.repo.financial_permission_keys()
+        fin = FinancialAccessRepository(self.session)
+        financial_key = fin.canonical_permission_key()
         users_out: list[dict] = []
         for row in self.repo.dev_persona_users():
             uid = row['id']
             roles = self.repo.user_roles(uid)
-            primary_role = roles[0] if roles else 'unassigned'
-            role_key = primary_role.lower().replace(' ', '_')
-            is_hr = role_key == 'hr' or str(row.get('email', '')).lower().startswith('hr.')
-            granted = False
-            if not is_hr and financial_keys:
-                granted = self.repo.user_has_any_permission(uid, financial_keys)
+            primary = next((r for r in roles if r != 'financial_view'), roles[0] if roles else 'unassigned')
+            role_key = primary.lower().replace(' ', '_')
+            email = str(row.get('email') or '')
+            is_hr = role_key == 'hr' or email.lower().startswith('hr.')
+            granted = fin.user_can_view_costs(uid, email=email)
             users_out.append(
                 {
                     'user_id': str(uid),
-                    'name': row.get('display_name') or row.get('email'),
-                    'email': row.get('email'),
-                    'role': ROLE_LABELS.get(role_key, primary_role.replace('_', ' ').title()),
+                    'name': row.get('display_name') or email,
+                    'email': email,
+                    'role': ROLE_LABELS.get(role_key, primary.replace('_', ' ').title()),
                     'role_keys': roles,
                     'scope': SCOPE_BY_ROLE.get(role_key, 'Signed-in development identity'),
                     'financial_permission': (
-                        'never_hr'
-                        if is_hr
-                        else ('granted' if granted else 'not_granted')
+                        'never_hr' if is_hr else ('granted' if granted else 'not_granted')
                     ),
                 }
             )
         return {
-            'financial_permission_keys': financial_keys,
-            'financial_keys_unverified': not bool(financial_keys),
+            'financial_permission_keys': [financial_key],
+            'financial_keys_unverified': financial_key != PRICING_FINANCIAL_VIEW
+            and not self.repo.user_has_any_permission(self.principal.user_id, [financial_key]),
             'users': users_out,
+            'can_edit': True,
         }
 
     def assignments(self) -> dict:
         self.authorize()
+        from price_track.repositories.administration_writes import AdministrationWriteRepository
+
+        writer = AdministrationWriteRepository(self.session)
         rows = []
         for row in self.repo.case_assignments_board():
             item = dict(row)
             item['case_id'] = str(item.get('case_id')) if item.get('case_id') else None
             rows.append(item)
-        return {'cases': rows, 'read_only': True}
+        tech = [{'user_id': str(r['id']), 'name': r.get('display_name') or r.get('email')} for r in writer.eligible_assignees('tech_coe')]
+        bu = [{'user_id': str(r['id']), 'name': r.get('display_name') or r.get('email')} for r in writer.eligible_assignees('bu_head')]
+        return {
+            'cases': rows,
+            'tech_coe_candidates': tech,
+            'bu_head_candidates': bu,
+            'read_only': False,
+            'can_edit': True,
+        }
 
-    def pricing_master(self) -> dict:
+    def pricing_master(self, *, delivery_side: str = 'Onshore') -> dict:
+        from price_track.repositories.cola_rules import ColaRuleRepository
+        from price_track.security.financial_guard import FinancialGuard
+
         self.authorize()
+        guard = FinancialGuard(self.session, self.principal)
+        side = delivery_side if delivery_side in ('Onshore', 'Offshore') else 'Onshore'
         table, rate_rows = self.repo.discover_master_rate_rows()
         cola_table, cola_rows = self.repo.discover_cola_rows()
         rates_by_key: dict[tuple[str, str, str], Decimal | None] = {}
         for row in rate_rows:
+            row_side = row.get('delivery_side')
+            if row_side and row_side != side:
+                continue
             key = (row.get('category') or '', row.get('role') or '', row.get('experience') or '')
             rates_by_key[key] = row.get('cost_per_hour')
 
@@ -175,20 +194,20 @@ class AdministrationService:
                             'cost_per_hour': str(cost) if cost is not None else None,
                         }
                     )
+        if not guard.can_view_costs():
+            for row in grid:
+                row['cost_per_hour'] = None
         return {
             'master_table': table,
             'configured': table is not None and bool(rate_rows),
             'rates': grid,
             'cola_table': cola_table,
-            'cola': [
-                {
-                    'region': r.get('region'),
-                    'cola_pct': float(r['cola_pct']) if r.get('cola_pct') is not None else None,
-                    'set_by': r.get('set_by') or '—',
-                }
-                for r in cola_rows
-            ],
-            'read_only': True,
+            'cola': cola_rows,
+            'delivery_side': side,
+            'can_edit': self.repo.table_exists('pt', 'master_cost_rate'),
+            'cola_can_edit': ColaRuleRepository(self.session).schema_ok() if cola_table == 'cola_rule' else False,
+            'read_only': not self.repo.table_exists('pt', 'master_cost_rate'),
+            'financial_costs_visible': guard.can_view_costs(),
         }
 
     def approval_policy(self) -> dict:
@@ -222,6 +241,42 @@ class AdministrationService:
                 else 'No active pt.governance_version band rows verified; showing reference requirements only.'
             ),
         }
+
+    def regional_cola_master(self) -> dict:
+        """Authoritative COLA master for Renewal Review (all authenticated personas)."""
+        from price_track.repositories.cola_rules import ColaRuleRepository
+
+        cola = ColaRuleRepository(self.session)
+        if not cola.schema_ok():
+            return {'rules': [], 'read_only': True, 'master_configured': False}
+        catalog = cola.active_rules_catalog()
+        rules = [
+            {
+                'region': row['region'],
+                'pct': row.get('cola_pct'),
+                'by': row.get('set_by'),
+                'cola_rule_id': row.get('cola_rule_id'),
+                'rule_version': row.get('rule_version'),
+                'effective_from': row.get('effective_from'),
+                'effective_to': row.get('effective_to'),
+                'effective': row.get('effective_from'),
+                'annual': None,
+            }
+            for row in catalog
+        ]
+        return {'rules': rules, 'read_only': True, 'master_configured': True}
+
+    def resolve_cola_for_case_region(self, case_region: str | None) -> dict | None:
+        from price_track.repositories.cola_rules import ColaRuleRepository
+
+        repo = ColaRuleRepository(self.session)
+        ref = repo.resolve_region_ref(case_region)
+        if not ref:
+            return None
+        rule = repo.active_rule(ref)
+        if not rule:
+            return None
+        return ColaRuleRepository._public_row(rule)
 
     def data_import(self) -> dict:
         self.authorize()
@@ -316,10 +371,10 @@ class AdministrationService:
 
 def administration_access_for_header(session, principal) -> bool:
     """Non-throwing check for showing Administration entry point."""
-    if not is_nine_persona_email(principal.email):
-        return False
     repo = AdministrationRepository(session)
     access = AccessControlRepository(session)
     if access.user_has_permission(principal.user_id, PRICING_ADMIN_READ):
+        return True
+    if access.user_has_permission(principal.user_id, PRICING_ADMIN_WRITE):
         return True
     return repo.active_admin_role(principal.user_id)

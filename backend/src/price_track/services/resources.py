@@ -34,9 +34,18 @@ class ResourceService:
         )
         return draft['draft_id']
     def list(self, case_id, side=None):
+        from price_track.security.financial_guard import FinancialGuard
+
         rows = self.repo.list(self.scope(case_id), side)
-        return [{**dict(row), 'delivery_side': _canonical_delivery_side(row['delivery_side'])} for row in rows]
-    def get(self,case_id,resource_id):return self.require_resource(self.scope(case_id),resource_id)
+        out = [{**dict(row), 'delivery_side': _canonical_delivery_side(row['delivery_side'])} for row in rows]
+        return FinancialGuard(self.session, self.principal).apply_resource_rows(out)
+
+    def get(self, case_id, resource_id):
+        from price_track.security.financial_guard import FinancialGuard
+
+        row = dict(self.require_resource(self.scope(case_id), resource_id))
+        guarded = FinancialGuard(self.session, self.principal).apply_resource_rows([row])
+        return guarded[0]
     def require_resource(self,draft,resource):
         row=self.repo.get(draft,resource)
         if row is None:raise HTTPException(404,'Resource not found in Working Draft')
@@ -56,7 +65,10 @@ class ResourceService:
                         self.repo.update(draft,resource_id,changes);result=old|changes
                     else:self.repo.delete(draft,resource_id);result=None
                 self.repo.touch(draft)
-            return result
+            if result is None:
+                return result
+            from price_track.security.financial_guard import FinancialGuard
+            return FinancialGuard(self.session, self.principal).apply_resource_rows([result])[0]
         except IntegrityError:
             raise HTTPException(409,'Resource operation conflicts with related records') from None
         except SQLAlchemyError:

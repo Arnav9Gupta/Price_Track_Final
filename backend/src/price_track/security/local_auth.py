@@ -313,6 +313,16 @@ def switch_persona(payload: PersonaSwitchRequest, request: Request, response: Re
 @router.get('/session')
 def session_info(request: Request):
     claims = session_claims(request)
+    financial_permission = False
+    with request.app.state.databases.price_sessions() as session:
+        from uuid import UUID
+
+        from price_track.repositories.financial_access import FinancialAccessRepository
+
+        financial_permission = FinancialAccessRepository(session).user_can_view_costs(
+            UUID(claims['sub']),
+            email=str(claims.get('email', '')),
+        )
     return {
         'signed_in': True,
         'csrf_token': claims['csrf'],
@@ -320,6 +330,7 @@ def session_info(request: Request):
         'user_id': claims['sub'],
         'email': claims['email'],
         'actor_user_id': claims.get('actor_sub'),
+        'financial_permission': financial_permission,
     }
 
 

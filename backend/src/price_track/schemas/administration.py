@@ -23,6 +23,40 @@ class UsersAccessPayload(BaseModel):
     financial_permission_keys: list[str]
     financial_keys_unverified: bool
     users: list[AdministrationUserRow]
+    can_edit: bool = False
+
+
+class FinancialPermissionUpdate(BaseModel):
+    user_id: str
+    granted: bool
+
+
+class FinancialPermissionSave(BaseModel):
+    updates: list[FinancialPermissionUpdate]
+
+
+class AssignmentSaveRow(BaseModel):
+    case_id: str
+    tech_coe_user_id: str | None = None
+    bu_head_user_id: str | None = None
+
+
+class AssignmentSave(BaseModel):
+    rows: list[AssignmentSaveRow]
+    confirm_pending: bool = False
+
+
+class AssignmentCandidate(BaseModel):
+    user_id: str
+    name: str
+
+
+class AssignmentsPayload(BaseModel):
+    cases: list[CaseAssignmentRow]
+    tech_coe_candidates: list[AssignmentCandidate] = Field(default_factory=list)
+    bu_head_candidates: list[AssignmentCandidate] = Field(default_factory=list)
+    read_only: bool = True
+    can_edit: bool = False
 
 
 class CaseAssignmentRow(BaseModel):
@@ -33,11 +67,6 @@ class CaseAssignmentRow(BaseModel):
     bu_head_name: str | None = None
     client_partner_name: str | None = None
     sales_name: str | None = None
-
-
-class AssignmentsPayload(BaseModel):
-    cases: list[CaseAssignmentRow]
-    read_only: bool = True
 
 
 class MasterRateRow(BaseModel):
@@ -51,15 +80,62 @@ class ColaRow(BaseModel):
     region: str | None = None
     cola_pct: float | None = None
     set_by: str
+    cola_rule_id: str | None = None
+    rule_version: int | None = None
+    effective_from: str | None = None
+    effective_to: str | None = None
 
 
 class PricingMasterPayload(BaseModel):
     master_table: str | None = None
     configured: bool
+    delivery_side: str = 'Onshore'
     rates: list[MasterRateRow]
     cola_table: str | None = None
     cola: list[ColaRow]
     read_only: bool = True
+    can_edit: bool = False
+    cola_can_edit: bool = False
+
+
+class MasterRateSaveRow(BaseModel):
+    category: str
+    role: str
+    experience: str
+    cost_per_hour: str | None = None
+
+
+class MasterRateSave(BaseModel):
+    delivery_side: str
+    rates: list[MasterRateSaveRow]
+
+
+class ColaSaveRow(BaseModel):
+    region: str
+    cola_pct: float
+    expected_cola_rule_id: str | None = None
+
+
+class ColaSave(BaseModel):
+    rules: list[ColaSaveRow]
+
+
+class RegionalColaMasterRow(BaseModel):
+    region: str
+    pct: float | None = None
+    by: str
+    effective: str | None = None
+    annual: str | None = None
+    cola_rule_id: str | None = None
+    rule_version: int | None = None
+    effective_from: str | None = None
+    effective_to: str | None = None
+
+
+class RegionalColaMasterPayload(BaseModel):
+    rules: list[RegionalColaMasterRow]
+    read_only: bool = True
+    master_configured: bool = False
 
 
 class ApprovalBandRow(BaseModel):

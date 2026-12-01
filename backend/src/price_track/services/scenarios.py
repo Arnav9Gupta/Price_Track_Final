@@ -196,10 +196,14 @@ class ScenarioService:
             self._scope(case_id)
             return [dict(h) for h in self.repo.headers(case_id) if h['scenario_kind']=='Base' or str(h['created_by']).lower()==str(self.principal.user_id).lower()]
 
+    def _financial_guard(self):
+        from price_track.security.financial_guard import FinancialGuard
+        return FinancialGuard(self.session, self.principal)
+
     def view(self,case_id,scenario_id):
         with price_transaction(self.session):
             self._scope(case_id)
-            return self._detail(case_id,scenario_id)
+            return self._financial_guard().apply_scenario_detail(self._detail(case_id,scenario_id))
 
     def _duplicate(self,case_id,target,excluding=None):
         for h in self.repo.headers(case_id):
@@ -245,7 +249,7 @@ class ScenarioService:
                     snapshot_contract_version=SNAPSHOT_CONTRACT_VERSION)
                 self.repo.insert(row,a,resources,costs)
                 self.repo.audit(case_id,row['scenario_id'],self.principal.user_id,'ScenarioCreated')
-                return self._detail(case_id,row['scenario_id'])
+                return self._financial_guard().apply_scenario_detail(self._detail(case_id,row['scenario_id']))
         except IntegrityError:raise HTTPException(409,'Concurrent scenario input conflict') from None
         except (ValueError,ValidationError):raise HTTPException(409,'Snapshot contains inconsistent saved inputs') from None
 
@@ -430,7 +434,7 @@ class ScenarioService:
                         "ScenarioSaved",
                     )
     
-                return self._detail(case_id, scenario_id)
+                return self._financial_guard().apply_scenario_detail(self._detail(case_id, scenario_id))
     
         except IntegrityError:
             raise HTTPException(
@@ -539,10 +543,33 @@ class ScenarioService:
                     change='added' if first is None else 'removed' if last is None else 'matched'))
             metrics=('provisional_total_cost','provisional_total_revenue','provisional_overall_cm_pct','saved_additional_cost')
             amounts={}
+
+            def _preview_metric(preview, metric):
+                if preview is None:
+                    return None
+                if isinstance(preview, dict):
+                    return preview.get(metric)
+                return getattr(preview, metric, None)
+
             with localcontext() as ctx:
                 ctx.prec=60
                 for metric in metrics:
-                    first=getattr(lhs['financial_preview'],metric,None);last=getattr(rhs['financial_preview'],metric,None)
+                    first=_preview_metric(lhs['financial_preview'], metric)
+                    last=_preview_metric(rhs['financial_preview'], metric)
                     amounts[metric]=dict(left=first,right=last,difference=None if first is None or last is None else last-first)
-            return dict(left=lhs,right=rhs,resources=diffs,financial_differences=amounts,
-                comparison_blockers=list(dict.fromkeys(lhs['financial_blockers']+rhs['financial_blockers'])))
+            guard = self._financial_guard()
+            lhs_out = guard.apply_scenario_detail(lhs)
+            rhs_out = guard.apply_scenario_detail(rhs)
+            if not guard.can_view_costs():
+                amounts = {
+                    metric: dict(left=None, right=None, difference=None) for metric in amounts
+                }
+            return dict(
+                left=lhs_out,
+                right=rhs_out,
+                resources=diffs,
+                financial_differences=amounts,
+                comparison_blockers=list(
+                    dict.fromkeys(lhs_out['financial_blockers'] + rhs_out['financial_blockers'])
+                ),
+            )

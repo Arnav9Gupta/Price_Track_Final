@@ -42,11 +42,19 @@ def test_administration_allowed_with_admin_role():
     service.authorize()
 
 
-def test_header_access_requires_nine_persona_email(monkeypatch):
+def test_header_access_from_permissions_or_admin_role(monkeypatch):
     principal = SimpleNamespace(user_id=uuid4(), email='other@example.com')
-    monkeypatch.setattr('price_track.services.administration.is_nine_persona_email', lambda _e: False)
-    allowed = administration_access_for_header(None, principal)
-    assert allowed is False
+    access = SimpleNamespace(user_has_permission=lambda _u, key: key == 'pricing:admin:read')
+    repo = SimpleNamespace(active_admin_role=lambda _u: False)
+    monkeypatch.setattr(
+        'price_track.services.administration.AccessControlRepository',
+        lambda _s: access,
+    )
+    monkeypatch.setattr(
+        'price_track.services.administration.AdministrationRepository',
+        lambda _s: repo,
+    )
+    assert administration_access_for_header(object(), principal) is True
 
 
 def test_reference_approval_policy_has_four_bands():

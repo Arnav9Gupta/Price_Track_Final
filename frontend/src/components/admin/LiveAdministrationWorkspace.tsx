@@ -2,20 +2,15 @@ import { useEffect, useState } from 'react';
 import { esc, fT } from '../../domain/format';
 import {
   fetchApprovalPolicy,
-  fetchAssignments,
   fetchAuditLog,
   fetchDataImport,
-  fetchPricingMaster,
   fetchSystemStatus,
-  fetchUsersAccess,
   type ApprovalPolicyPayload,
-  type AssignmentsPayload,
   type AuditPayload,
   type DataImportPayload,
-  type PricingMasterPayload,
   type SystemStatusPayload,
-  type UsersAccessPayload,
 } from '../../live/liveAdminApi';
+import { LiveAssignmentsEditor, LivePricingMasterEditor, LiveUsersAccessEditor } from './LiveAdminEditableSections';
 
 function FinancialPermissionCell({ state }: { state: 'granted' | 'not_granted' | 'never_hr' }) {
   if (state === 'never_hr') {
@@ -39,14 +34,15 @@ function ErrorBody({ message }: { message: string }) {
 
 export function LiveAdministrationWorkspace({
   area,
+  onFinancialSaved,
+  onColaSaved,
 }: {
   area: string;
+  onFinancialSaved?: () => void;
+  onColaSaved?: () => void;
 }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [users, setUsers] = useState<UsersAccessPayload | null>(null);
-  const [assignments, setAssignments] = useState<AssignmentsPayload | null>(null);
-  const [master, setMaster] = useState<PricingMasterPayload | null>(null);
   const [policy, setPolicy] = useState<ApprovalPolicyPayload | null>(null);
   const [dataImport, setDataImport] = useState<DataImportPayload | null>(null);
   const [status, setStatus] = useState<SystemStatusPayload | null>(null);
@@ -58,10 +54,11 @@ export function LiveAdministrationWorkspace({
     setError('');
     (async () => {
       try {
-        if (area === 'Users & Access') setUsers(await fetchUsersAccess());
-        else if (area === 'Assignments') setAssignments(await fetchAssignments());
-        else if (area === 'Pricing Master') setMaster(await fetchPricingMaster());
-        else if (area === 'Approval Policy') setPolicy(await fetchApprovalPolicy());
+        if (area === 'Users & Access' || area === 'Assignments' || area === 'Pricing Master') {
+          setLoading(false);
+          return;
+        }
+        if (area === 'Approval Policy') setPolicy(await fetchApprovalPolicy());
         else if (area === 'Data Import') setDataImport(await fetchDataImport());
         else if (area === 'System Status') setStatus(await fetchSystemStatus());
         else if (area === 'Audit') setAudit(await fetchAuditLog());
@@ -79,132 +76,12 @@ export function LiveAdministrationWorkspace({
   }, [area]);
 
   let body: React.ReactNode = null;
-  if (loading) body = <LoadingBody />;
+  if (area === 'Users & Access') body = <LiveUsersAccessEditor onSaved={onFinancialSaved} />;
+  else if (area === 'Assignments') body = <LiveAssignmentsEditor onSaved={onColaSaved} />;
+  else if (area === 'Pricing Master') body = <LivePricingMasterEditor onColaSaved={onColaSaved} />;
+  else if (loading) body = <LoadingBody />;
   else if (error) body = <ErrorBody message={error} />;
-  else if (area === 'Users & Access' && users) {
-    body = (
-      <>
-        <div className="note i" style={{ marginBottom: 8 }}>
-          Financial permission is independent of job title — the Admin is <b>not</b> granted cost access by default.
-        </div>
-        {users.financial_keys_unverified ? (
-          <p className="note" style={{ marginBottom: 8 }}>
-            No verified financial permission keys in dbo.access_permission. Financial column reflects role grants only when keys
-            exist.
-          </p>
-        ) : null}
-        <table>
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Role</th>
-              <th>Simulated scope</th>
-              <th>Financial permission</th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.users.map((u) => (
-              <tr key={u.user_id}>
-                <td>{esc(u.name)}</td>
-                <td>{esc(u.role)}</td>
-                <td>{esc(u.scope)}</td>
-                <td>
-                  <FinancialPermissionCell state={u.financial_permission} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </>
-    );
-  } else if (area === 'Assignments' && assignments) {
-    body = (
-      <>
-        <div className="note i" style={{ marginBottom: 8 }}>
-          Single Tech COE owner and BU Head. Client Partner and Sales assignments are preserved in SQL but shown only in the
-          database (read-only).
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>Case</th>
-              <th>Tech COE (single owner)</th>
-              <th>BU Head</th>
-            </tr>
-          </thead>
-          <tbody>
-            {assignments.cases.map((c) => (
-              <tr key={c.case_id}>
-                <td>{esc(c.case_display_id || `PC-${c.proposal_number ?? '—'}`)}</td>
-                <td>{esc(c.tech_coe_name || 'Not assigned')}</td>
-                <td>{esc(c.bu_head_name || 'Not assigned')}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </>
-    );
-  } else if (area === 'Pricing Master' && master) {
-    body = (
-      <>
-        {!master.configured ? (
-          <div className="note e" style={{ marginBottom: 8 }}>
-            No verified pricing master table with hourly costs was found in PriceTrack_Dev. Roster rows below are read-only;
-            configure SQL using <code>local_dev_administration_inspection.sql</code>.
-          </div>
-        ) : (
-          <p className="mut" style={{ marginBottom: 8 }}>
-            Master rates from <code>pt.{esc(master.master_table || '—')}</code> (read-only).
-          </p>
-        )}
-        <div className="tw master-cost-table">
-          <table>
-            <thead>
-              <tr>
-                <th>Category</th>
-                <th>Role</th>
-                <th>Experience</th>
-                <th>Cost $/hr</th>
-              </tr>
-            </thead>
-            <tbody>
-              {master.rates.map((r) => (
-                <tr key={`${r.category}-${r.role}-${r.experience}`}>
-                  <td>{esc(r.category)}</td>
-                  <td>{esc(r.role)}</td>
-                  <td>{esc(r.experience)}</td>
-                  <td className="r">{r.cost_per_hour != null ? esc(r.cost_per_hour) : <span className="mut">—</span>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <h4 style={{ marginTop: 16 }}>Regional COLA</h4>
-        {master.cola.length === 0 ? (
-          <p className="mut">No regional COLA table verified in PriceTrack_Dev.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Region</th>
-                <th>COLA %</th>
-                <th>Set by</th>
-              </tr>
-            </thead>
-            <tbody>
-              {master.cola.map((r) => (
-                <tr key={r.region || 'row'}>
-                  <td>{esc(r.region || '—')}</td>
-                  <td>{r.cola_pct != null ? esc(String(r.cola_pct)) : '—'}</td>
-                  <td>{esc(r.set_by)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </>
-    );
-  } else if (area === 'Approval Policy' && policy) {
+  else if (area === 'Approval Policy' && policy) {
     const bands = policy.governance_active && policy.verified_bands.length ? policy.verified_bands : policy.reference_bands;
     const bandLabel = policy.governance_active && policy.verified_bands.length ? 'Verified SQL governance' : 'Reference requirements';
     body = (

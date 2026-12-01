@@ -117,6 +117,8 @@ export type LiveSessionInfo = {
   /** Login actor id (`claims.actor_sub` when persona switching; else same as sub). */
   actor_user_id?: string;
   expires_at?: number;
+  /** Supplemental pricing:financial:view grant (dbo.user_roles financial_view). */
+  financial_permission?: boolean;
 };
 
 /** Resolve active persona from session; ignores actor fields. */
@@ -234,6 +236,10 @@ export async function fetchFinancialSummary(caseId: string) {
 
 export async function fetchVersions(caseId: string) {
   return api(`/pricing-cases/${caseId}/versions`);
+}
+
+export async function fetchVersionColaSnapshots(caseId: string) {
+  return api(`/pricing-cases/${caseId}/versions/cola-snapshots`);
 }
 
 export async function fetchApprovalReadiness(caseId: string) {

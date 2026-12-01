@@ -11,6 +11,7 @@ from price_track.db.dependencies import price_session
 from price_track.security.dependencies import authenticated_principal
 from price_track.services.resources import ResourceService
 from price_track.db.transactions import price_transaction
+from price_track.security.financial_guard import FinancialGuard
 
 router=APIRouter(tags=['additional-costs'])
 
@@ -24,7 +25,11 @@ class CostSave(BaseModel):
 def additional_costs(case_id:UUID,principal=Depends(authenticated_principal),session=Depends(price_session)):
     with price_transaction(session):
         draft_id=ResourceService(session,principal).scope(case_id)
-        return [dict(row) for row in session.execute(text('''
+        rows = [
+            dict(row)
+            for row in session.execute(
+                text(
+                    '''
             SELECT t.cost_type_id,t.cost_code,t.cost_item_name,t.fixed_notes,
                    c.committed_quantity AS quantity,c.committed_unit_cost AS unit_cost,
                    c.committed_months AS months,c.committed_total_cost,c.saved_by,c.saved_at
@@ -32,13 +37,22 @@ def additional_costs(case_id:UUID,principal=Depends(authenticated_principal),ses
             LEFT JOIN pt.draft_additional_cost c
               ON c.cost_type_id=t.cost_type_id AND c.draft_id=:draft_id
             WHERE t.active=1 AND t.cost_code IN ('PT5B_1','PT5B_2','PT5B_3','PT5B_4')
-            ORDER BY t.display_order,t.cost_type_id'''),{'draft_id':str(draft_id)}).mappings()]
+            ORDER BY t.display_order,t.cost_type_id'''
+                ),
+                {'draft_id': str(draft_id)},
+            ).mappings()
+        ]
+        guard = FinancialGuard(session, principal)
+        if guard.can_view_costs():
+            return rows
+        return [guard.redact_additional_cost_row(row) for row in rows]
 
 
 @router.put('/pricing-cases/{case_id}/draft/additional-costs')
 def save_additional_costs(case_id:UUID,payload:CostSave,principal=Depends(authenticated_principal),
                           session=Depends(price_session)):
     with price_transaction(session):
+        FinancialGuard(session, principal).require_view_costs_for_write()
         draft_id=ResourceService(session,principal).scope(case_id,write=True)
         repo=ScenarioRepository(session)
         state=repo.current_state(draft_id)

@@ -81,6 +81,18 @@ export type ApiAdditionalCost = {
   saved_at: string | null;
 };
 
+export type ApiVersionColaSnapshot = {
+  version_cola_id?: string;
+  version_id?: string;
+  version_number?: number | null;
+  region_snapshot?: string | null;
+  cola_pct?: number | string | null;
+  cola_pct_display?: number | null;
+  cola_pct_invalid?: boolean;
+  cola_pct_invalid_reason?: string | null;
+  set_by?: string;
+};
+
 export type ApiPricingVersion = {
   version_id: string;
   version_number: number;

@@ -14,7 +14,9 @@ class ResourceRepository:
     def list(self,draft_id,side=None):
         sql='SELECT '+','.join(COLUMNS)+' FROM pt.draft_resource WHERE draft_id=:draft_id'
         params={'draft_id':str(draft_id)}
-        if side:sql+=' AND delivery_side=:side';params['side']=side
+        if side:
+            sql += ' AND LOWER(LTRIM(RTRIM(delivery_side)))=LOWER(LTRIM(RTRIM(:side)))'
+            params['side'] = side
         return self.session.execute(text(sql+' ORDER BY draft_resource_id'),params).mappings().all()
     def get(self,draft_id,resource_id):
         return self.session.execute(text('SELECT '+','.join(COLUMNS)+' FROM pt.draft_resource WHERE draft_id=:draft_id AND draft_resource_id=:resource_id'),

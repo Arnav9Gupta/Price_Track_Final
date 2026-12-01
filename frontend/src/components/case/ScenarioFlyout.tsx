@@ -551,7 +551,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     rows={stagingWork.odc}
                     staged={ui.additionalDraft ?? stagingWork.odc}
                     editable={mode === 'live' ? false : editable}
-                    expanded={ui.additionalExpanded ?? true}
+                    expanded={ui.additionalExpanded ?? false}
                     pending={!!ui.additionalDraft && JSON.stringify(ui.additionalDraft) !== JSON.stringify(work.odc)}
                     user={user}
                     db={db}

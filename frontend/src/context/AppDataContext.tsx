@@ -64,6 +64,8 @@ export type AppDataContextValue = {
   liveSessionEmail?: string | null;
   liveCaseBundle?: LiveCaseBundle | null;
   liveCaseLoading?: boolean;
+  /** Set when GET hydration fails so the overlay does not keep empty stub rows. */
+  liveCaseHydrateError?: string | null;
   liveActions?: LiveCaseActions;
   signOut?: () => Promise<void>;
   switchDevPersona?: (email: string) => Promise<void>;

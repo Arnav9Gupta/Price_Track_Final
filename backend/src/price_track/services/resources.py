@@ -5,6 +5,16 @@ from price_track.db.transactions import price_transaction
 from price_track.repositories.resources import ResourceRepository, COLUMNS
 from price_track.services.case_access import CaseAccessContext, CaseAccessService
 
+
+def _canonical_delivery_side(value) -> str:
+    text = str(value or '').strip().lower()
+    if text == 'onshore':
+        return 'Onshore'
+    if text == 'offshore':
+        return 'Offshore'
+    return str(value or '').strip()
+
+
 class ResourceService:
     def __init__(self,session,principal,repository=None,case_access=None):
         self.session=session; self.principal=principal
@@ -23,7 +33,9 @@ class ResourceService:
             write=write,
         )
         return draft['draft_id']
-    def list(self,case_id,side=None):return self.repo.list(self.scope(case_id),side)
+    def list(self, case_id, side=None):
+        rows = self.repo.list(self.scope(case_id), side)
+        return [{**dict(row), 'delivery_side': _canonical_delivery_side(row['delivery_side'])} for row in rows]
     def get(self,case_id,resource_id):return self.require_resource(self.scope(case_id),resource_id)
     def require_resource(self,draft,resource):
         row=self.repo.get(draft,resource)

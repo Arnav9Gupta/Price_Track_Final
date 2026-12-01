@@ -81,6 +81,7 @@ export function LiveProvider({
   const [bootstrapError, setBootstrapError] = useState('');
   const [liveCaseBundle, setLiveCaseBundle] = useState<LiveCaseBundle | null>(null);
   const [liveCaseLoading, setLiveCaseLoading] = useState(false);
+  const [liveCaseHydrateError, setLiveCaseHydrateError] = useState<string | null>(null);
   const oppIndexRef = useRef(new Map<string, ApiOpportunity>());
   const dialogResolver = useRef<((v: string) => void) | null>(null);
   const additionalSaveInFlight = useRef(false);
@@ -308,23 +309,23 @@ export function LiveProvider({
   const openCaseHydrated = useCallback(
     async (id: string, anchor?: string) => {
       const epoch = personaEpochRef.current;
-      const stub = findCase(db, id);
-      if (stub) {
-        const stubV = viewVersion(stub, { id, v: stub.vs[stub.vs.length - 1]?.n ?? 1 });
-        if (stalePersona(epoch)) return;
-        setUi((prev) => ({
-          ...prev,
-          open: { id, v: stubV.n, an: anchor },
-          work: openCaseWork(stub, stubV),
-          dirty: false,
-        }));
-      }
+      if (stalePersona(epoch)) return;
+      setLiveCaseHydrateError(null);
+      setLiveCaseBundle(null);
+      setUi((prev) => ({
+        ...prev,
+        open: { id, v: prev.open?.id === id ? prev.open.v : (findCase(db, id)?.vs.at(-1)?.n ?? 1), an: anchor },
+        work: null,
+        dirty: false,
+        additionalDraft: null,
+      }));
       setLiveCaseLoading(true);
       try {
         const { pricingCase, bundle } = await hydratePricingCase(id, oppIndexRef.current);
         if (stalePersona(epoch)) return;
         setDbState((d) => ({ ...d, cases: upsertCase(d.cases, pricingCase) }));
         setLiveCaseBundle(bundle);
+        setLiveCaseHydrateError(null);
         const c = pricingCase;
         const v = latest(c);
         const work = openCaseWork(c, v);
@@ -341,7 +342,13 @@ export function LiveProvider({
           overlayExpanded: false,
         }));
       } catch (e) {
-        if (!stalePersona(epoch)) toast(liveApiErrorMessage(e));
+        const message = liveApiErrorMessage(e);
+        if (!stalePersona(epoch)) {
+          setLiveCaseHydrateError(message);
+          setLiveCaseBundle(null);
+          setUi((prev) => (prev.open?.id === id ? { ...prev, work: null, dirty: false } : prev));
+          toast(message);
+        }
       } finally {
         if (!stalePersona(epoch)) setLiveCaseLoading(false);
       }
@@ -367,6 +374,7 @@ export function LiveProvider({
 
   const closeCase = useCallback(() => {
     setLiveCaseBundle(null);
+    setLiveCaseHydrateError(null);
     setUiState((prev) => {
       if (prev.open) {
         return { ...prev, open: null, work: null, dirty: false, scenarioOpen: null, scenarioStagingWork: null, additionalDraft: null, overlayExpanded: false };
@@ -662,6 +670,7 @@ export function LiveProvider({
 
         setLiveCaseLoading(false);
         setLiveCaseBundle(null);
+        setLiveCaseHydrateError(null);
         compareInFlightRef.current = null;
         compareFailedAtRef.current.clear();
         compareErrorToastedRef.current.clear();
@@ -737,6 +746,7 @@ export function LiveProvider({
       liveSessionEmail: activeSessionEmail,
       liveCaseBundle,
       liveCaseLoading,
+      liveCaseHydrateError,
       liveActions,
       signOut,
       switchDevPersona: switchDevPersonaLive,
@@ -760,6 +770,7 @@ export function LiveProvider({
       activeSessionEmail,
       liveCaseBundle,
       liveCaseLoading,
+      liveCaseHydrateError,
       liveActions,
       signOut,
       switchDevPersonaLive,

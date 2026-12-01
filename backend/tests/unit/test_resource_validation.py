@@ -8,7 +8,16 @@ from pydantic import ValidationError
 from price_track.schemas.resources import ResourceCreate, ResourcePatch, ResourceResponse
 from price_track.services.resources import ResourceService
 
-PAYLOAD=dict(delivery_side='Onshore',role_ref='Example role',people='1.25',months='3.5',billability_pct='0.75',unused_capacity_covered=True)
+PAYLOAD=dict(
+    delivery_side='Onshore',
+    category_snapshot='Analytics',
+    role_ref='Analyst',
+    experience_snapshot='3-5 yrs',
+    people='1.25',
+    months='3.5',
+    billability_pct='0.75',
+    unused_capacity_covered=True,
+)
 
 @pytest.mark.parametrize('side',['Onshore','Offshore'])
 def test_valid_sides(side):

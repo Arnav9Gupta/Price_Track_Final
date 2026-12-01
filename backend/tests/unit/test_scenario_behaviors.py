@@ -21,7 +21,7 @@ class Store:
         self.unrelated_resources=[{'draft_resource_id':str(uuid4()),'people':D(20)}]
         self.state=dict(draft=dict(draft_id=str(self.draft),case_id=str(self.case),draft_status='Editable',vertical='Example',
             hours_per_month=D(160),bench_loading_pct=D('.05'),discount_pct=None,currency_code='USD',calculation_revision='existing-revision',applied_scenario_id=None),
-            resources=[dict(draft_resource_id=str(uuid4()),draft_id=str(self.draft),delivery_side='Onshore',role_ref='Example',people=D(2),months=D(6),billability_pct=D('.8'),unused_capacity_covered=False,effective_cost_rate=D(50),effective_price_rate=D(100),original_cost_rate=D(40),original_price_rate=D(80),rate_source_ref='verified-example-source',experience_snapshot='Senior',location_type='Onshore',notes='Preserved source notes',rate_currency='USD')],
+            resources=[dict(draft_resource_id=str(uuid4()),draft_id=str(self.draft),delivery_side='Onshore',category_snapshot='Analytics',role_ref='Analyst',people=D(2),months=D(6),billability_pct=D('.8'),unused_capacity_covered=False,effective_cost_rate=D(50),effective_price_rate=D(100),original_cost_rate=D(40),original_price_rate=D(80),rate_source_ref='verified-example-source',experience_snapshot='3-5 yrs',location_type='Onshore',notes='Preserved source notes',rate_currency='USD')],
             costs=[],catalog=[dict(cost_type_id=str(uuid4()),cost_code='PT5B_'+str(i),active=True,cost_item_name='Example '+str(i),fixed_notes='Fixed notes',display_order=i) for i in (1,2,5)])
         for i,t in enumerate(self.state['catalog']):
             self.state['costs'].append(dict(draft_cost_id=str(uuid4()),draft_id=str(self.draft),cost_type_id=t['cost_type_id'],
@@ -153,7 +153,7 @@ def test_save_never_applies():
 def test_explicit_apply_fidelity_cost_isolation_and_staleness():
     s=Store();second=deepcopy(s.input[0]);second['draft_resource_id']=str(uuid4());s.input.append(second)
     v=create(s);body=save_body(v,4);removed=body.resources[1].source_draft_resource_id;body.resources=body.resources[:1]
-    body.resources.append(ScenarioLine(delivery_side='Offshore',role_ref='New role',people=1,months=2,billability_pct=D('.5'),unused_capacity_covered=True,effective_cost_rate=20,effective_price_rate=50,rate_currency='USD'))
+    body.resources.append(ScenarioLine(delivery_side='Offshore',category_snapshot='Data Engineering',role_ref='Lead Analyst',experience_snapshot='6-9 yrs',people=1,months=2,billability_pct=D('.5'),unused_capacity_covered=True,effective_cost_rate=20,effective_price_rate=50,rate_currency='USD'))
     body.additional_costs[0].quantity=D(3)
     saved=svc(s).save(s.case,v['scenario_id'],body)
     before=deepcopy(s.state);unrelated=deepcopy(s.unrelated_resources)

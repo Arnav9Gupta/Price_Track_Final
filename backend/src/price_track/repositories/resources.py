@@ -1,6 +1,6 @@
 from sqlalchemy import text
 
-COLUMNS = ('draft_resource_id','draft_id','delivery_side','role_ref','experience_snapshot',
+COLUMNS = ('draft_resource_id','draft_id','delivery_side','category_snapshot','role_ref','experience_snapshot',
            'location_type','people','months','billability_pct','unused_capacity_covered',
            'original_cost_rate','original_price_rate','effective_cost_rate','effective_price_rate',
            'rate_source_ref','rate_currency','notes')

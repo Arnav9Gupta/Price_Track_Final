@@ -1,4 +1,12 @@
 import { CATS, COLS, EXPS } from '../../domain/constants';
+import {
+  LIVE_RESOURCE_CATEGORIES,
+  LIVE_RESOURCE_COLUMN_LABELS,
+  LIVE_RESOURCE_EXPERIENCE,
+  LIVE_RESOURCE_PLACEHOLDERS,
+  LIVE_RESOURCE_ROLES,
+  normalizeLiveExperience,
+} from '../../live/liveResourceOptions';
 import { calcRow, totals } from '../../domain/calc';
 import { esc, money, rt } from '../../domain/format';
 import { costOk } from '../../domain/permissions';
@@ -39,6 +47,7 @@ export function ResourceTable({
   onDel,
   demoRateEd,
   liveRoleText,
+  liveEstimationDropdowns,
 }: {
   side: Side;
   rows: ResourceRow[];
@@ -52,11 +61,18 @@ export function ResourceTable({
   onDup: (index: number) => void;
   onDel: (index: number) => void;
   liveRoleText?: boolean;
+  /** Live Mode: fixed estimation dropdown contract (Preview unchanged). */
+  liveEstimationDropdowns?: boolean;
 }) {
   const t = totals(work.on, work.off, work.bench, work.odc, work.legacyODC, work.legacyAdditionalCost)[
     side === 'Onshore' ? 'on' : 'off'
   ];
-  const cats = Object.keys(CATS);
+  const cats = liveEstimationDropdowns ? [...LIVE_RESOURCE_CATEGORIES] : Object.keys(CATS);
+  const exps = liveEstimationDropdowns ? [...LIVE_RESOURCE_EXPERIENCE] : [...EXPS];
+  const rolesForRow = (row: ResourceRow) =>
+    liveEstimationDropdowns ? [...LIVE_RESOURCE_ROLES] : CATS[row.cat] || [];
+  const colLabel = (key: string, defaultLabel: string) =>
+    liveEstimationDropdowns ? LIVE_RESOURCE_COLUMN_LABELS[key] ?? defaultLabel : defaultLabel;
 
   return (
     <>
@@ -80,7 +96,7 @@ export function ResourceTable({
               <th className="f2">Manage</th>
               {COLS[side].map((c, i) => (
                 <th key={c[0]} className={i <= 2 ? `f${i + 1}` : ''}>
-                  {c[1]}
+                  {colLabel(c[0], c[1])}
                 </th>
               ))}
             </tr>
@@ -112,7 +128,9 @@ export function ResourceTable({
                 <td className="f3">
                   {editable ? (
                     <select className="ed" value={r.cat} onChange={(e) => onChange(side, i, 'cat', e.target.value)}>
-                      <option value="">Select category</option>
+                      <option value="">
+                        {liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.cat : 'Select category'}
+                      </option>
                       {cats.map((c) => (
                         <option key={c} value={c}>
                           {c}
@@ -125,7 +143,7 @@ export function ResourceTable({
                 </td>
                 <td>
                   {editable ? (
-                    liveRoleText ? (
+                    liveRoleText && !liveEstimationDropdowns ? (
                       <input
                         className="ed"
                         type="text"
@@ -136,8 +154,10 @@ export function ResourceTable({
                       />
                     ) : (
                       <select className="ed" value={r.role} onChange={(e) => onChange(side, i, 'role', e.target.value)}>
-                        <option value="">Select role</option>
-                        {(CATS[r.cat] || []).map((role) => (
+                        <option value="">
+                          {liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.role : 'Select role'}
+                        </option>
+                        {rolesForRow(r).map((role) => (
                           <option key={role} value={role}>
                             {role}
                           </option>
@@ -150,9 +170,15 @@ export function ResourceTable({
                 </td>
                 <td>
                   {editable ? (
-                    <select className="ed" value={r.exp} onChange={(e) => onChange(side, i, 'exp', e.target.value)}>
-                      <option value="">Select experience</option>
-                      {EXPS.map((e) => (
+                    <select
+                      className="ed"
+                      value={liveEstimationDropdowns ? normalizeLiveExperience(r.exp) : r.exp}
+                      onChange={(e) => onChange(side, i, 'exp', e.target.value)}
+                    >
+                      <option value="">
+                        {liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.exp : 'Select experience'}
+                      </option>
+                      {exps.map((e) => (
                         <option key={e} value={e}>
                           {e}
                         </option>
@@ -212,7 +238,7 @@ export function ResourceTable({
                       value={Number(r.bill) === 100 ? '' : r.covered || ''}
                       onChange={(e) => onChange(side, i, 'covered', e.target.value)}
                     >
-                      <option value="">{Number(r.bill) === 100 ? 'Not Applicable' : 'Select'}</option>
+                      <option value="">{Number(r.bill) === 100 ? 'Not Applicable' : liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.covered : 'Select'}</option>
                       <option value="Yes">Yes</option>
                       <option value="No">No</option>
                     </select>

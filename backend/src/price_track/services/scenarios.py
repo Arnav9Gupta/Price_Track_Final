@@ -19,7 +19,7 @@ from price_track.uuid_canonical import coerce_uuid
 
 SNAPSHOT_CONTRACT_VERSION=1
 IMMUTABLE=('source_draft_resource_id','original_cost_rate','original_price_rate','rate_source_ref')
-RESOURCE_KEYS=('delivery_side','role_ref','people','months','billability_pct','unused_capacity_covered',
+RESOURCE_KEYS=('delivery_side','category_snapshot','role_ref','people','months','billability_pct','unused_capacity_covered',
     'effective_cost_rate','effective_price_rate','original_cost_rate','original_price_rate','rate_source_ref',
     'experience_snapshot','location_type','notes','rate_currency','source_draft_resource_id')
 EDITABLE_KEYS=tuple(k for k in RESOURCE_KEYS if k not in IMMUTABLE)

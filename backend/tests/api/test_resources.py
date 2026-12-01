@@ -28,7 +28,16 @@ class Repo:
     def touch(self,draft):
         if self.session.fail:raise RuntimeError('simulated failure')
 
-BODY=dict(delivery_side='Offshore',role_ref='Fictional role',people=2,months=3,billability_pct=.75,unused_capacity_covered=False)
+BODY=dict(
+    delivery_side='Offshore',
+    category_snapshot='AIML',
+    role_ref='Analyst',
+    experience_snapshot='0-2 yrs',
+    people=2,
+    months=3,
+    billability_pct=.75,
+    unused_capacity_covered=False,
+)
 
 def test_api_resource_flow(settings):
     actor=SimpleNamespace(user_id=uuid4());session=Session();repo=Repo(session,actor.user_id)

@@ -8,7 +8,7 @@ from price_track.uuid_canonical import coerce_uuid, uuid_key
 
 HEADER=('scenario_id','case_id','draft_id','scenario_name','scenario_kind','input_fingerprint',
         'created_by','created_at','deleted_at','captured_draft_revision','snapshot_contract_version')
-RESOURCE_MAP={key:key for key in ('scenario_resource_id','source_draft_resource_id','delivery_side','role_ref',
+RESOURCE_MAP={key:key for key in ('scenario_resource_id','source_draft_resource_id','delivery_side','category_snapshot','role_ref',
     'people','months','billability_pct','unused_capacity_covered','original_cost_rate','original_price_rate',
     'rate_source_ref','experience_snapshot','location_type','notes','rate_currency')}
 RESOURCE_MAP.update(effective_cost_rate='cost_rate',effective_price_rate='price_rate')

@@ -51,6 +51,7 @@ export type ApiResource = {
   draft_resource_id: string;
   draft_id: string;
   delivery_side: 'Onshore' | 'Offshore';
+  category_snapshot?: string | null;
   role_ref: string;
   experience_snapshot: string | null;
   location_type: string | null;

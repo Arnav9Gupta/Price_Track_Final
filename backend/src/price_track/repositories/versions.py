@@ -116,7 +116,7 @@ class VersionRepository:
         cols = tuple(header)
         self.execute('INSERT INTO pt.pricing_version ('+','.join(cols)+
                      ') VALUES ('+','.join(':'+col for col in cols)+')', header)
-        resource_columns = ('delivery_side', 'role_ref', 'experience_snapshot',
+        resource_columns = ('delivery_side', 'category_snapshot', 'role_ref', 'experience_snapshot',
             'location_type', 'people', 'months', 'billability_pct',
             'unused_capacity_covered', 'original_cost_rate', 'original_price_rate',
             'effective_cost_rate', 'effective_price_rate', 'rate_source_ref',

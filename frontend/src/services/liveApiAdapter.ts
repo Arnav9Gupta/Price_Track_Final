@@ -234,6 +234,16 @@ export async function fetchFinancialSummary(caseId: string) {
   return api(`/pricing-cases/${caseId}/draft/financial-summary`);
 }
 
+export async function postFinancialCalculate(
+  caseId: string,
+  body: Record<string, unknown>,
+): Promise<import('../live/apiTypes').ApiFinancialPreview> {
+  return api(`/pricing-cases/${caseId}/draft/financial-calculate`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }) as Promise<import('../live/apiTypes').ApiFinancialPreview>;
+}
+
 export async function fetchVersions(caseId: string) {
   return api(`/pricing-cases/${caseId}/versions`);
 }

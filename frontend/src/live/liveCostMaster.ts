@@ -17,9 +17,16 @@ export async function fetchCostMasterIntoDb(): Promise<CostMasterHydration> {
       configured = configured || payload.configured === true;
       for (const row of payload.rates ?? []) {
         const cost = row.cost_per_hour != null && row.cost_per_hour !== '' ? Number(row.cost_per_hour) : NaN;
-        if (!Number.isFinite(cost)) continue;
+        const price =
+          row.price_per_hour != null && row.price_per_hour !== '' ? Number(row.price_per_hour) : NaN;
+        if (!Number.isFinite(cost) && !Number.isFinite(price)) continue;
         const key = costMasterKey(side, row.category, row.role, row.experience);
-        out[key] = { cost, by: 'Pricing Master', ts: '' };
+        out[key] = {
+          cost: Number.isFinite(cost) ? cost : NaN,
+          price: Number.isFinite(price) ? price : undefined,
+          by: 'Pricing Master',
+          ts: '',
+        };
         configured = true;
       }
     } catch {

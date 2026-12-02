@@ -23,7 +23,9 @@ export type ResourceRow = {
   roleLabel?: string;
   missingLocation?: boolean;
   hrValidated?: boolean;
-  rateSnapshot?: { cost: number; price: number; v?: Record<string, number> };
+  rateSnapshot?: { cost: number; price: number; v?: Record<string, number>; originalCost?: number };
+  /** Original saved cost baseline for fixed-overhead warning (not master reference). */
+  originalSavedCost?: number;
   rateKey?: string;
   scenarioPinnedRate?: boolean;
   demoRateOverride?: boolean;
@@ -237,7 +239,7 @@ export type AppDatabase = {
   adminLog: string[];
   importLog: string[];
   cola?: { region: string; pct: number | null; by: string; effective: string; annual: string }[];
-  costMaster?: Record<string, { cost: number; by: string; ts: string }>;
+  costMaster?: Record<string, { cost: number; price?: number; by: string; ts: string }>;
   /** True after Live hydrate when pt.master_cost_rate returned configured rows (disables prototype CTC fallback). */
   costMasterConfigured?: boolean;
 };

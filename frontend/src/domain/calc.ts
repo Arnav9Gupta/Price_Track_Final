@@ -73,6 +73,41 @@ function pickMasterCost(
   return null;
 }
 
+function pickMasterPrice(
+  side: 'Onshore' | 'Offshore',
+  category: string,
+  role: string,
+  experience: string,
+  db?: AppDatabase,
+): number | null {
+  if (!db?.costMaster) return null;
+  const expKey = normalizeLiveExperience(experience);
+  const exact = costMasterKey(side, category.trim(), role.trim(), expKey);
+  const entry = db.costMaster[exact];
+  if (entry?.price != null && Number.isFinite(entry.price)) return entry.price;
+  return null;
+}
+
+/** Reference master selling rate ($/hr) — independent of effective row rates. */
+export function resolveReferencePrice(
+  side: 'Onshore' | 'Offshore',
+  cat: string,
+  role: string,
+  exp: string,
+  db?: AppDatabase,
+): number | null {
+  if (!cat.trim() || !(role || '').trim() || !normalizeLiveExperience(exp)) return null;
+  const fromMaster = pickMasterPrice(side, cat, role, exp, db);
+  if (fromMaster != null) return fromMaster;
+  if (db?.costMasterConfigured) return null;
+  const roleResolved = resolvePrototypeRole(cat, role);
+  const catResolved = resolvePrototypeCategory(cat);
+  const expResolved = prototypeExperience(String(exp));
+  if (!roleResolved || !expResolved) return null;
+  const m = lookup(side, catResolved, roleResolved, expResolved, db);
+  return m?.price ?? null;
+}
+
 /** Reference master hourly cost and Annual CTC (reference × 2080) — not editable row rates. */
 export function resolveReferenceCost(
   side: 'Onshore' | 'Offshore',
@@ -130,13 +165,15 @@ export function lookup(side: 'Onshore' | 'Offshore', cat: string, role: string, 
 }
 
 export type CalcRowResult = {
-  err?: 'select' | 'rate' | 'input';
+  err?: 'select' | 'input';
+  refMissing?: boolean;
   m?: { cost: number; price: number; v?: Record<string, number> } | null;
   cost?: number;
   rev?: number;
   unused?: number;
   unusedCost?: number;
   coveragePending?: boolean;
+  fixedOverheadWarning?: boolean;
 };
 
 function sqlBackedResourceRow(r: ResourceRow): boolean {
@@ -174,74 +211,109 @@ function displayRates(
   };
 }
 
+function effectiveRates(
+  side: 'Onshore' | 'Offshore',
+  r: ResourceRow,
+  db?: AppDatabase,
+): { cost: number | null; price: number | null; fromMaster: { cost: number; price: number } | null } {
+  const snap = ratesFromSnapshot(r, side);
+  if (snap) {
+    return { cost: snap.cost, price: snap.price, fromMaster: null };
+  }
+  if (r.scenarioPinnedRate && r.rateSnapshot) {
+    return { cost: r.rateSnapshot.cost, price: r.rateSnapshot.price, fromMaster: null };
+  }
+  const role = (r.role || r.roleLabel || '').trim();
+  const cat = r.cat.trim();
+  const exp = normalizeLiveExperience(String(r.exp));
+  if (cat && role && exp) {
+    const mc = pickMasterCost(side, cat, role, exp, db);
+    const mp = pickMasterPrice(side, cat, role, exp, db);
+    if (mc != null && mp != null) return { cost: mc, price: mp, fromMaster: { cost: mc, price: mp } };
+  }
+  if (!sqlBackedResourceRow(r)) {
+    const protoRole = resolvePrototypeRole(r.cat, role);
+    const base =
+      protoRole &&
+      lookup(side, resolvePrototypeCategory(r.cat), protoRole, prototypeExperience(String(r.exp)), db);
+    if (base) return { cost: base.cost, price: base.price, fromMaster: null };
+  }
+  return { cost: null, price: null, fromMaster: null };
+}
+
 export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDatabase): CalcRowResult {
   if (r.demoRateOverride && r.demoRateInputs && ['cost', 'price'].some((k) => r.demoRateInputs![k as 'cost' | 'price'] == null)) {
-    return { err: 'rate', m: r.rateSnapshot ?? null };
+    return { err: 'input', m: r.rateSnapshot ?? null };
   }
 
-  let m = r.scenarioPinnedRate && r.rateSnapshot ? r.rateSnapshot : null;
-  if (!m) {
-    m = ratesFromSnapshot(r, side);
-  }
-  if (!m) {
-    if (sqlBackedResourceRow(r)) {
-      m = ratesFromSnapshot(r, side);
-    } else {
-      const protoRole = resolvePrototypeRole(r.cat, r.role || r.roleLabel || '');
-      const base =
-        protoRole &&
-        lookup(
-          side,
-          resolvePrototypeCategory(r.cat),
-          protoRole,
-          prototypeExperience(String(r.exp)),
-          db,
-        );
-      m = base ? { cost: base.cost, price: base.price, v: {} } : null;
+  const role = (r.role || r.roleLabel || '').trim();
+  const savedRates = ratesFromSnapshot(r, side) != null;
+  if (!savedRates) {
+    if (!sqlBackedResourceRow(r)) {
+      if (!r.cat || !role || !r.exp) return { err: 'select' };
+    } else if (!role) {
+      return { err: 'select' };
     }
-  } else {
-    m = { cost: m.cost, price: m.price, v: m.v ?? {} };
+  } else if (!role) {
+    return { err: 'select' };
+  }
+
+  const rates = effectiveRates(side, r, db);
+  let effCost = rates.cost;
+  let effPrice = rates.price;
+  if (r.demoRateInputs) {
+    if (r.demoRateInputs.cost != null) effCost = Number(r.demoRateInputs.cost);
+    if (r.demoRateInputs.price != null) effPrice = Number(r.demoRateInputs.price);
   }
 
   const bad =
     [r.ppl, r.mo, r.bill].some((x) => x === '' || x == null || isNaN(+x) || +x < 0) ||
     +r.bill > 100 ||
     !Number.isInteger(+r.ppl);
-
-  const role = (r.role || r.roleLabel || '').trim();
-  const savedRates = ratesFromSnapshot(r, side) != null;
-  if (!savedRates) {
-    if (!sqlBackedResourceRow(r)) {
-      if (!r.cat || !r.role || !r.exp) return { err: 'select', m };
-    } else if (!role) {
-      return { err: 'select', m };
-    }
-  } else if (!role) {
-    return { err: 'select', m };
+  if (bad) {
+    const stubCost = effCost ?? 0;
+    const stubPrice = effPrice ?? 0;
+    return {
+      err: 'input',
+      m: displayRates(side, r, stubCost, stubPrice, db),
+      refMissing: resolveReferenceCost(side, r.cat, role, String(r.exp), db) == null,
+    };
   }
-  if (!m) return { err: 'rate', m };
-  if (bad) return { err: 'input', m };
 
-  let effCost = m.cost;
-  let effPrice = m.price;
-  if (r.demoRateInputs) {
-    if (r.demoRateInputs.cost != null) effCost = Number(r.demoRateInputs.cost);
-    if (r.demoRateInputs.price != null) effPrice = Number(r.demoRateInputs.price);
-  }
-  m = displayRates(side, r, effCost, effPrice, db);
+  const ref = resolveReferenceCost(side, r.cat, role, String(r.exp), db);
+  const refMissing = ref == null && !!r.cat && !!role && !!normalizeLiveExperience(String(r.exp));
 
-  const h = +r.ppl * +r.mo * HPM * (+r.bill / 100);
-  let cost = h * effCost;
-  let rev = h * effPrice;
+  const displayCost = effCost ?? ref?.refCostPerHour ?? 0;
+  const displayPrice = effPrice ?? resolveReferencePrice(side, r.cat, role, String(r.exp), db) ?? 0;
+  const m = displayRates(side, r, displayCost, displayPrice, db);
 
+  const available = +r.ppl * +r.mo * HPM;
+  const billable = available * (+r.bill / 100);
   const unused = 100 - Number(r.bill);
-  const extra =
-    unused > 0 && r.covered === 'No'
-      ? Number(r.ppl) * Number(r.mo) * HPM * (unused / 100) * m.cost
-      : 0;
+  const coveredYes = r.covered === 'Yes' || (unused <= 0 && r.covered !== 'No');
+  const costHours = coveredYes ? available : billable;
+  const cost = Number.isFinite(effCost!) ? costHours * (effCost as number) : undefined;
+  const rev = Number.isFinite(effPrice!) ? billable * (effPrice as number) : undefined;
   const coveragePending = unused > 0 && r.covered !== 'Yes' && r.covered !== 'No';
 
-  return { m, cost: cost + extra, rev, unused, unusedCost: extra, coveragePending };
+  const baseline = r.originalSavedCost ?? r.rateSnapshot?.originalCost;
+  const fixedOverheadWarning =
+    baseline != null &&
+    Number.isFinite(baseline) &&
+    effCost != null &&
+    Number.isFinite(effCost) &&
+    effCost <= baseline * 0.5;
+
+  return {
+    m,
+    cost,
+    rev,
+    unused,
+    unusedCost: coveredYes ? Math.max(0, (cost ?? 0) - (billable * (effCost as number))) : 0,
+    coveragePending,
+    refMissing,
+    fixedOverheadWarning,
+  };
 }
 
 export type Totals = {
@@ -263,6 +335,7 @@ type SideTotals = {
   err?: CalcRowResult;
   cost: number | null;
   rev: number | null;
+  cm: number | null;
   n: number;
 };
 
@@ -281,27 +354,30 @@ export function totals(
 ): Totals {
   const side = (s: 'Onshore' | 'Offshore', a: ResourceRow[]) => {
     const xs = a.map((r) => calcRow(s, r, db));
+    const cost = xs.every((x) => x.cost == null) ? null : xs.reduce((p, x) => p + (x.cost ?? 0), 0);
+    const rev = xs.every((x) => x.rev == null) ? null : xs.reduce((p, x) => p + (x.rev ?? 0), 0);
+    const cm = cost != null && rev != null && rev > 0 ? (rev - cost) / rev : null;
     return {
       people: a.reduce((p, r) => p + (isNaN(+r.ppl) || r.ppl === '' ? 0 : +r.ppl), 0),
       err: xs.find((x) => x.err),
-      cost: xs.some((x) => x.err) ? null : xs.reduce((p, x) => p + (x.cost ?? 0), 0),
-      rev: xs.some((x) => x.err) ? null : xs.reduce((p, x) => p + (x.rev ?? 0), 0),
+      cost,
+      rev,
+      cm,
       n: a.length,
     };
   };
 
   const t: Totals = { rows: on.length + off.length, on: side('Onshore', on), off: side('Offshore', off) } as Totals;
-  const ok = t.on.cost != null && t.off.cost != null && t.rows > 0;
-  t.sub = ok ? t.on.cost! + t.off.cost! : null;
-  t.bench = ok ? Math.round(t.sub! * (+bench || 0) / 100) : null;
-  t.resourceCost = ok ? t.sub! + (t.bench ?? 0) : null;
+  const sub = t.on.cost != null && t.off.cost != null ? t.on.cost + t.off.cost : null;
+  t.sub = sub;
+  t.bench = sub != null && t.rows > 0 ? sub * (+bench || 0) / 100 : null;
+  t.resourceCost = sub != null && t.bench != null ? sub + t.bench : null;
 
   const odc = odcResult(odcRows, legacyODC);
   if (legacyODC && legacyAdditionalCost) odc.cost = legacyAdditionalCost;
   t.odc = odc;
-  t.cost =
-    t.resourceCost === null || odc.cost === null ? null : t.resourceCost + odc.cost;
-  t.rev = ok ? t.on.rev! + t.off.rev! : null;
+  t.cost = t.resourceCost === null || odc.cost === null ? null : t.resourceCost + odc.cost;
+  t.rev = t.on.rev != null && t.off.rev != null ? t.on.rev + t.off.rev : null;
   t.cm = t.cost != null && t.rev != null && t.rev > 0 ? (t.rev - t.cost) / t.rev : null;
   t.people = t.on.people + t.off.people;
   return t;

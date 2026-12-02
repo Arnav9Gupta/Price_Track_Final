@@ -74,6 +74,7 @@ class MasterRateRow(BaseModel):
     role: str
     experience: str
     cost_per_hour: str | None = None
+    price_per_hour: str | None = None
 
 
 class ColaRow(BaseModel):
@@ -103,6 +104,7 @@ class MasterRateSaveRow(BaseModel):
     role: str
     experience: str
     cost_per_hour: str | None = None
+    price_per_hour: str | None = None
 
 
 class MasterRateSave(BaseModel):
@@ -136,6 +138,35 @@ class RegionalColaMasterPayload(BaseModel):
     rules: list[RegionalColaMasterRow]
     read_only: bool = True
     master_configured: bool = False
+
+
+class VerticalGmMasterRow(BaseModel):
+    project_vertical: str
+    onshore_gm_ratio: float | None = None
+    offshore_gm_ratio: float | None = None
+    overall_gm_ratio: float | None = None
+    vertical_gm_ratio_id: str | None = None
+    configured: bool = False
+
+
+class VerticalGmMasterPayload(BaseModel):
+    rows: list[VerticalGmMasterRow]
+    read_only: bool = True
+    can_edit: bool = False
+    master_configured: bool = False
+    roster_unverified: bool = False
+    derivation_note: str | None = None
+
+
+class VerticalGmSaveRow(BaseModel):
+    project_vertical: str
+    onshore_gm_ratio: float
+    offshore_gm_ratio: float
+    overall_gm_ratio: float
+
+
+class VerticalGmSave(BaseModel):
+    rows: list[VerticalGmSaveRow]
 
 
 class ApprovalBandRow(BaseModel):

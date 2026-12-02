@@ -48,6 +48,7 @@ export type PricingMasterPayload = {
     role: string;
     experience: string;
     cost_per_hour: string | null;
+    price_per_hour?: string | null;
   }[];
   cola_table: string | null;
   cola: {
@@ -144,6 +145,42 @@ export type RegionalColaMasterPayload = {
 
 export async function fetchRegionalColaMaster(): Promise<RegionalColaMasterPayload> {
   return (await api('/administration/regional-cola')) as RegionalColaMasterPayload;
+}
+
+export type VerticalGmMasterRow = {
+  project_vertical: string;
+  onshore_gm_ratio: number | null;
+  offshore_gm_ratio: number | null;
+  overall_gm_ratio: number | null;
+  vertical_gm_ratio_id?: string | null;
+  configured: boolean;
+};
+
+export type VerticalGmMasterPayload = {
+  rows: VerticalGmMasterRow[];
+  read_only: boolean;
+  can_edit: boolean;
+  master_configured: boolean;
+  roster_unverified?: boolean;
+  derivation_note?: string | null;
+};
+
+export async function fetchVerticalGmMaster(): Promise<VerticalGmMasterPayload> {
+  return (await api('/administration/vertical-gm')) as VerticalGmMasterPayload;
+}
+
+export async function saveVerticalGmMaster(
+  rows: Array<{
+    project_vertical: string;
+    onshore_gm_ratio: number;
+    offshore_gm_ratio: number;
+    overall_gm_ratio: number;
+  }>,
+) {
+  return api('/administration/vertical-gm', {
+    method: 'PUT',
+    body: JSON.stringify({ rows }),
+  });
 }
 
 export async function saveFinancialPermissions(

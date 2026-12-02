@@ -67,6 +67,8 @@ class Repo:
         return datetime(2026,1,1) if any(str(row[1])==str(id) and row[3]!='ScenarioApplied' for row in self.s.events) else None
     def allowed_costs(self):
         return {coerce_uuid(r['cost_type_id']) for r in self.s.state['catalog'] if r['active'] and r['cost_code'] in APPROVED_COST_CODES}
+    def financial_snapshot_columns_ok(self):return False
+    def upsert_financial_snapshot(self,scenario_id,snapshot):return None
     def insert(self,row,a,r,c):
         self.s.headers[row['scenario_id']]=dict(row,deleted_at=None)
         self.s.lines[row['scenario_id']]=deepcopy(r);self.s.costs[row['scenario_id']]=deepcopy(c)
@@ -243,11 +245,14 @@ def test_comparison_finance_isolated_and_lineage_matched():
     nonusd=svc(s).save(s.case,b['scenario_id'],body)
     assert nonusd['financial_preview'].provisional_total_revenue is None
     # Snapshot assumptions are retained even when the existing engine cannot implement them.
-    for key,value in (('bench_loading_pct',D('.1')),('discount_pct',D('.1')),('currency_code','EUR')):
+    for key,value in (('bench_loading_pct',D('.1')), ('currency_code','EUR')):
         different=Store();different.state['draft'][key]=value;snapshot=create(different)
         assert snapshot['stored_result'][key]==value
         assert snapshot['financial_preview'].provisional_total_cost is None
         assert snapshot['financial_blockers']
+    discounted=Store();discounted.state['draft']['discount_pct']=D('.1');snapshot=create(discounted)
+    assert snapshot['stored_result']['discount_pct']==D('.1')
+    assert snapshot['financial_preview'].provisional_total_cost is not None
 
 # TC-6F-05
 def test_view_edit_persistence_and_incomplete_legacy_guards():

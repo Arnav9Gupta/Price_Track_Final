@@ -144,6 +144,7 @@ class AdministrationWriteRepository:
         role: str,
         experience: str,
         cost_per_hour: Decimal | None,
+        price_per_hour: Decimal | None = None,
         actor_id: UUID,
     ) -> dict:
         side = delivery_side.strip()
@@ -153,10 +154,17 @@ class AdministrationWriteRepository:
             raise ValueError('Invalid master key')
         if cost_per_hour is not None and cost_per_hour < 0:
             raise ValueError('Cost must be nonnegative')
+        if price_per_hour is not None and price_per_hour < 0:
+            raise ValueError('Price must be nonnegative')
+        has_price = self.session.scalar(
+            text(
+                "SELECT CASE WHEN COL_LENGTH(OBJECT_ID(N'pt.master_cost_rate'), N'price_per_hour') IS NOT NULL THEN 1 ELSE 0 END"
+            ),
+        )
         row = self.session.execute(
             text(
                 '''
-            SELECT master_cost_rate_id, cost_per_hour
+            SELECT master_cost_rate_id, cost_per_hour, price_per_hour
             FROM pt.master_cost_rate
             WHERE delivery_side = :side AND category_snapshot = :cat
               AND role_ref = :role AND experience_snapshot = :exp
@@ -169,44 +177,70 @@ class AdministrationWriteRepository:
                 'exp': experience,
             },
         ).mappings().first()
-        previous = str(row['cost_per_hour']) if row and row.get('cost_per_hour') is not None else None
-        new_val = str(cost_per_hour) if cost_per_hour is not None else None
+        previous_cost = str(row['cost_per_hour']) if row and row.get('cost_per_hour') is not None else None
+        previous_price = (
+            str(row['price_per_hour']) if row and row.get('price_per_hour') is not None else None
+        )
+        new_cost = str(cost_per_hour) if cost_per_hour is not None else None
+        new_price = str(price_per_hour) if price_per_hour is not None else None
         if row:
+            sets = ['cost_per_hour = :cost', 'updated_at = SYSUTCDATETIME()', 'updated_by = :actor']
+            params = {'cost': cost_per_hour, 'actor': str(actor_id), 'id': str(row['master_cost_rate_id'])}
+            if has_price:
+                sets.append('price_per_hour = :price')
+                params['price'] = price_per_hour
             self.session.execute(
-                text(
-                    '''
-                UPDATE pt.master_cost_rate
-                SET cost_per_hour = :cost, updated_at = SYSUTCDATETIME(), updated_by = :actor
-                WHERE master_cost_rate_id = :id
-                '''
-                ),
-                {
-                    'cost': cost_per_hour,
-                    'actor': str(actor_id),
-                    'id': str(row['master_cost_rate_id']),
-                },
+                text(f"UPDATE pt.master_cost_rate SET {', '.join(sets)} WHERE master_cost_rate_id = :id"),
+                params,
             )
         else:
-            self.session.execute(
-                text(
-                    '''
+            if has_price:
+                self.session.execute(
+                    text(
+                        '''
+                INSERT INTO pt.master_cost_rate (
+                    master_cost_rate_id, delivery_side, category_snapshot, role_ref,
+                    experience_snapshot, cost_per_hour, price_per_hour, updated_at, updated_by
+                )
+                VALUES (NEWID(), :side, :cat, :role, :exp, :cost, :price, SYSUTCDATETIME(), :actor)
+                '''
+                    ),
+                    {
+                        'side': side,
+                        'cat': category,
+                        'role': role,
+                        'exp': experience,
+                        'cost': cost_per_hour,
+                        'price': price_per_hour,
+                        'actor': str(actor_id),
+                    },
+                )
+            else:
+                self.session.execute(
+                    text(
+                        '''
                 INSERT INTO pt.master_cost_rate (
                     master_cost_rate_id, delivery_side, category_snapshot, role_ref,
                     experience_snapshot, cost_per_hour, updated_at, updated_by
                 )
                 VALUES (NEWID(), :side, :cat, :role, :exp, :cost, SYSUTCDATETIME(), :actor)
                 '''
-                ),
-                {
-                    'side': side,
-                    'cat': category,
-                    'role': role,
-                    'exp': experience,
-                    'cost': cost_per_hour,
-                    'actor': str(actor_id),
-                },
-            )
-        return {'previous_cost_per_hour': previous, 'new_cost_per_hour': new_val}
+                    ),
+                    {
+                        'side': side,
+                        'cat': category,
+                        'role': role,
+                        'exp': experience,
+                        'cost': cost_per_hour,
+                        'actor': str(actor_id),
+                    },
+                )
+        return {
+            'previous_cost_per_hour': previous_cost,
+            'new_cost_per_hour': new_cost,
+            'previous_price_per_hour': previous_price,
+            'new_price_per_hour': new_price,
+        }
 
     def upsert_cola_rule(
         self,

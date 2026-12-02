@@ -44,21 +44,21 @@ def test_provisional_overall_only_regional_unchanged():
     r = preview_inputs(uuid4(), D('160'), [resource(), resource('Offshore')],
                        saved_additional_cost=D('1000'), saved_cost_items=4)
     assert r.status == 'blocked' and r.total_cost is None
-    assert r.provisional_regions['Onshore']['resource_cost'] == D('6400')
-    assert r.provisional_regions['Offshore']['resource_cost'] == D('6400')
-    assert r.provisional_bench_cost == D('640')
-    assert r.provisional_total_cost == D('14440')
+    assert r.provisional_regions['Onshore']['resource_cost'] == D('8000')
+    assert r.provisional_regions['Offshore']['resource_cost'] == D('8000')
+    assert r.provisional_bench_cost == D('800')
+    assert r.provisional_total_cost == D('17800')
     assert r.provisional_total_revenue == D('25600')
-    assert r.provisional_overall_cm_pct == (D('25600') - D('14440')) / D('25600')
+    assert r.provisional_overall_cm_pct == (D('25600') - D('17800')) / D('25600')
     assert r.saved_cost_items == 4
     assert r.projected_onshore_gm_pct == D('0.35')
     assert r.projected_offshore_gm_pct == D('0.40')
 
 
-def test_without_verified_saved_cost_overall_unavailable():
+def test_without_explicit_saved_cost_defaults_to_zero():
     r = preview_inputs(uuid4(), D('160'), [resource()])
-    assert r.provisional_total_cost is None
-    assert r.saved_additional_cost is None
+    assert r.provisional_total_cost is not None
+    assert r.saved_additional_cost == D('0')
 
 
 def test_bad_save_metadata_blocks_overall():

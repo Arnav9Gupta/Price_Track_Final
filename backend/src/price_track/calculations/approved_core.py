@@ -59,7 +59,9 @@ def calculate_resource(row: ApprovedResourceInput) -> ApprovedResourceResult:
     with localcontext() as ctx:
         ctx.prec = 60
         h = effort(row.effort_inputs)
-        cost_hours = h['billable_hours'] if row.unused_capacity_covered else h['committed_hours']
+        # Yes (covered): project bears unused hours → cost on all committed (available) hours.
+        # No: cost on billable hours only.
+        cost_hours = h['committed_hours'] if row.unused_capacity_covered else h['billable_hours']
         cost = cost_hours * row.effective_cost_rate
         revenue = h['billable_hours'] * row.effective_price_rate
         return ApprovedResourceResult(row.side, h['committed_hours'], h['billable_hours'],

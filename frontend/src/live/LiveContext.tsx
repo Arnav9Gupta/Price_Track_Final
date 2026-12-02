@@ -21,9 +21,11 @@ import {
   logout,
   switchDevPersona,
   postApprovalSubmit,
+  postFinancialCalculate,
   putAdditionalCosts,
   saveDraftRevision,
 } from '../services/liveApiAdapter';
+import { buildFinancialCalculateBody } from './liveFinancialCalculate';
 import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
@@ -58,6 +60,7 @@ import type { ApiScenarioComparison } from './apiTypes';
 import { fetchAdministrationAccess, fetchAdministrationMeta, fetchRegionalColaMaster } from './liveAdminApi';
 
 const COMPARE_FAIL_COOLDOWN_MS = 12_000;
+const STAGED_FINANCIAL_DEBOUNCE_MS = 450;
 
 type ToastFn = AppDataContextValue['toast'];
 
@@ -96,6 +99,8 @@ export function LiveProvider({
   const compareInFlightRef = useRef<string | null>(null);
   const compareFailedAtRef = useRef<Map<string, number>>(new Map());
   const compareErrorToastedRef = useRef<Set<string>>(new Set());
+  const stagedFinancialSeqRef = useRef(0);
+  const stagedFinancialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const personaEpochRef = useRef(0);
   const sessionBootstrapRef = useRef(0);
 
@@ -677,9 +682,23 @@ export function LiveProvider({
         }
       },
       compareScenariosApi,
+      reconcileStagedFinancial: async (work: WorkCopy) => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        const body = buildFinancialCalculateBody(work);
+        const seq = ++stagedFinancialSeqRef.current;
+        try {
+          const fin = await postFinancialCalculate(caseId, body);
+          if (seq !== stagedFinancialSeqRef.current) return;
+          setLiveCaseBundle((b) => (b ? { ...b, financial: fin as Record<string, unknown> } : b));
+        } catch {
+          /* Client totals remain authoritative for responsiveness */
+        }
+      },
     }),
     [
       compareScenariosApi,
+      db.cases,
       liveCaseBundle?.draftRevision,
       openCaseHydrated,
       refreshScenariosForCase,

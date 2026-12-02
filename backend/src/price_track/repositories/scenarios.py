@@ -13,6 +13,14 @@ RESOURCE_MAP={key:key for key in ('scenario_resource_id','source_draft_resource_
     'rate_source_ref','experience_snapshot','location_type','notes','rate_currency')}
 RESOURCE_MAP.update(effective_cost_rate='cost_rate',effective_price_rate='price_rate')
 ASSUMPTIONS=('hours_per_month','bench_loading_pct','discount_pct','currency_code','calculation_revision')
+FINANCIAL_SNAPSHOT_COLUMNS=(
+    'is_renewal_snapshot',
+    'cola_fraction_snapshot',
+    'project_vertical_snapshot',
+    'onshore_gm_ratio_snapshot',
+    'offshore_gm_ratio_snapshot',
+    'overall_gm_ratio_snapshot',
+)
 
 class UnsafeResourceDelete(RuntimeError):
     """A cascading FK could modify protected records outside Apply's intended rows."""
@@ -21,6 +29,23 @@ class UnsafeResourceDelete(RuntimeError):
 class ScenarioRepository:
     def __init__(self,session):self.session=session
     def execute(self,sql,params):return self.session.execute(text(sql),params)
+    def financial_snapshot_columns_ok(self)->bool:
+        rows=self.execute(
+            "SELECT name FROM sys.columns WHERE object_id=OBJECT_ID(N'pt.scenario_result') AND name IN ("
+            +','.join(f"N'{c}'" for c in FINANCIAL_SNAPSHOT_COLUMNS)+')',{},
+        ).scalars().all()
+        return len({str(r) for r in rows})==len(FINANCIAL_SNAPSHOT_COLUMNS)
+    def upsert_financial_snapshot(self,scenario_id,snapshot:dict):
+        if not self.financial_snapshot_columns_ok():
+            return
+        binds={k:snapshot.get(k) for k in FINANCIAL_SNAPSHOT_COLUMNS}
+        binds['s']=str(scenario_id)
+        self.execute(
+            'UPDATE pt.scenario_result SET '
+            +','.join(f'{c}=:{c}' for c in FINANCIAL_SNAPSHOT_COLUMNS)
+            +' WHERE scenario_id=:s',
+            binds,
+        )
     def draft_save_contract(self):
         """Verify deployed save columns at runtime; no schema mutation or assumptions."""
         rows=self.execute("SELECT name,system_type_id,max_length FROM sys.columns WHERE object_id=OBJECT_ID(N'pt.working_draft') AND name IN (N'saved_at',N'saved_by',N'saved_revision')",{}).mappings().all()
@@ -55,7 +80,13 @@ class ScenarioRepository:
     def costs(self,scenario_id):
         return [dict(r) for r in self.execute('SELECT cost_type_id,quantity,unit_cost,months FROM pt.scenario_additional_cost WITH (HOLDLOCK) WHERE scenario_id=:s ORDER BY cost_type_id',{'s':str(scenario_id)}).mappings()]
     def result(self,scenario_id):
-        return self.execute('SELECT '+','.join(ASSUMPTIONS)+' FROM pt.scenario_result WITH (HOLDLOCK) WHERE scenario_id=:s',{'s':str(scenario_id)}).mappings().first()
+        cols=list(ASSUMPTIONS)
+        if self.financial_snapshot_columns_ok():
+            cols=list(ASSUMPTIONS)+list(FINANCIAL_SNAPSHOT_COLUMNS)
+        return self.execute(
+            'SELECT '+','.join(cols)+' FROM pt.scenario_result WITH (HOLDLOCK) WHERE scenario_id=:s',
+            {'s':str(scenario_id)},
+        ).mappings().first()
     def current_state(self,draft_id):
         """Hold row and key-range locks through stale check and Apply commit.
 

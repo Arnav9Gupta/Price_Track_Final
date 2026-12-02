@@ -114,20 +114,40 @@ def saved_rows(state):
         for row in state['costs'] if catalog.get(str(row['cost_type_id'])) in APPROVED_COST_CODES]
 
 
-def provisional(case_id,assumptions,resources,costs):
+def provisional(
+    case_id,
+    assumptions,
+    resources,
+    costs,
+    *,
+    is_renewal: bool = False,
+    cola_fraction=None,
+    project_vertical: str | None = None,
+    gm_ratios: dict | None = None,
+):
     """Only snapshot inputs reach the unchanged Step 6E engine."""
     if not assumptions_valid(assumptions):return None,['Incomplete snapshot financial assumptions; no Current Draft fallback used']
     rows=[dict(r,draft_resource_id=r.get('scenario_resource_id',r.get('draft_resource_id'))) for r in resources]
     try:
         total=sum((cost_total(cost) for cost in costs),Decimal(0))
-        preview=preview_inputs(case_id,assumptions['hours_per_month'],rows,
-            saved_additional_cost=total,saved_cost_items=len(costs))
+        discount=assumptions.get('discount_pct')
+        preview=preview_inputs(
+            case_id,
+            assumptions['hours_per_month'],
+            rows,
+            saved_additional_cost=total,
+            saved_cost_items=len(costs),
+            is_renewal=is_renewal,
+            cola_fraction=cola_fraction,
+            discount_fraction=discount if discount is not None else Decimal(0),
+            project_vertical=project_vertical,
+            gm_ratios=gm_ratios,
+        )
     except (ValueError,ValidationError,HTTPException):
         return None,['Invalid or incomplete snapshot financial inputs']
     unsupported=[]
     if assumptions['currency_code']!='USD':unsupported.append('Snapshot reporting currency requires an approved FX source')
     if assumptions['bench_loading_pct']!=BENCH_RATE:unsupported.append('Snapshot bench assumption differs from the approved Step 6E 5% calculation')
-    if assumptions['discount_pct'] not in (None,Decimal(0)):unsupported.append('Non-zero snapshot discount has no implemented calculation contract')
     if unsupported:
         # Never let the fixed-policy engine silently ignore a saved assumption.
         for field in ('provisional_regions','provisional_bench_cost','saved_additional_cost','saved_cost_items',
@@ -139,8 +159,9 @@ def provisional(case_id,assumptions,resources,costs):
 
 
 class ScenarioService:
-    def __init__(self,session,principal,repository=None,scope_service=None):
+    def __init__(self,session,principal,repository=None,scope_service=None,*,opportunity_reader=None):
         self.session=session;self.principal=principal
+        self.opportunity_reader=opportunity_reader
         self.repo=repository if repository is not None else ScenarioRepository(session)
         self.scope=scope_service if scope_service is not None else ResourceService(session,principal)
 
@@ -184,7 +205,25 @@ class ScenarioService:
         h,r,c,a=self._snapshot(case_id,scenario_id)
         complete=self._complete(h,r,c,a)
         state=self.repo.current_state(h['draft_id']);current=current_revision(state)
-        if complete:preview,blockers=provisional(case_id,a,r,c)
+        from price_track.services.financial import _draft_context
+
+        ctx = _draft_context(
+            self.session,
+            case_id,
+            h['draft_id'],
+            opportunity_reader=self.opportunity_reader,
+            stored_result=a,
+        )
+        if complete:
+            preview, blockers = provisional(
+                case_id, a, r, c,
+                is_renewal=ctx['is_renewal'],
+                cola_fraction=ctx['cola_fraction'],
+                project_vertical=ctx['project_vertical'],
+                gm_ratios=ctx['gm_ratios'],
+            )
+            if ctx.get('context_blockers') and preview is not None:
+                preview.blockers.extend(ctx['context_blockers'])
         else:preview,blockers=None,['Legacy/incomplete snapshot cannot be edited, applied or independently recalculated']
         return dict(**h,revision=revision(h,r,c,a),resources=r,additional_costs=c,
             last_modified_at=self.repo.modified(case_id,scenario_id),snapshot_contract='full-v1' if complete else 'legacy-unverified',
@@ -248,6 +287,16 @@ class ScenarioService:
                     created_at=datetime.now(timezone.utc).replace(tzinfo=None),captured_draft_revision=captured,
                     snapshot_contract_version=SNAPSHOT_CONTRACT_VERSION)
                 self.repo.insert(row,a,resources,costs)
+                from price_track.services.financial import _draft_context
+                from price_track.services.draft_financial_context import snapshot_context_for_persist
+
+                ctx = _draft_context(
+                    self.session,
+                    case_id,
+                    draft,
+                    opportunity_reader=self.opportunity_reader,
+                )
+                self.repo.upsert_financial_snapshot(row['scenario_id'], snapshot_context_for_persist(ctx))
                 self.repo.audit(case_id,row['scenario_id'],self.principal.user_id,'ScenarioCreated')
                 return self._financial_guard().apply_scenario_detail(self._detail(case_id,row['scenario_id']))
         except IntegrityError:raise HTTPException(409,'Concurrent scenario input conflict') from None
@@ -426,7 +475,20 @@ class ScenarioService:
                         resources,
                         costs,
                     )
-    
+                    from price_track.services.financial import _draft_context
+                    from price_track.services.draft_financial_context import snapshot_context_for_persist
+
+                    ctx = _draft_context(
+                        self.session,
+                        case_id,
+                        h['draft_id'],
+                        opportunity_reader=self.opportunity_reader,
+                    )
+                    self.repo.upsert_financial_snapshot(
+                        scenario_id,
+                        snapshot_context_for_persist(ctx),
+                    )
+
                     self.repo.audit(
                         case_id,
                         scenario_id,
@@ -508,7 +570,23 @@ class ScenarioService:
                 if cost_total(cost)!=row['committed_total_cost']:
                     raise ValueError('Committed cost tuple and authoritative saved total disagree')
                 costs.append(cost)
-            preview,blockers=provisional(case_id,state['draft'],state['resources'],costs)
+            from price_track.services.financial import _draft_context
+            ctx = _draft_context(
+                self.session,
+                case_id,
+                state['draft']['draft_id'],
+                opportunity_reader=self.opportunity_reader,
+            )
+            preview, blockers = provisional(
+                case_id,
+                state['draft'],
+                state['resources'],
+                costs,
+                is_renewal=ctx['is_renewal'],
+                cola_fraction=ctx['cola_fraction'],
+                project_vertical=ctx['project_vertical'],
+                gm_ratios=ctx['gm_ratios'],
+            )
         except (ValueError,ValidationError,HTTPException):preview,blockers=None,['Inconsistent committed Additional Costs']
         return dict(scenario_id='current',draft_id=str(draft),resources=[dict(x,scenario_resource_id=x['draft_resource_id'],source_draft_resource_id=x['draft_resource_id']) for x in state['resources']],
             additional_costs=[{k:row[k] for k in ('cost_type_id','quantity','unit_cost','months')} for row in committed if row['saved_at'] is not None],
@@ -541,7 +619,13 @@ class ScenarioService:
                             numerical[field]=None if first[field] is None or last[field] is None else last[field]-first[field]
                 diffs.append(dict(resource_id=key,left=first,right=last,differences=numerical,
                     change='added' if first is None else 'removed' if last is None else 'matched'))
-            metrics=('provisional_total_cost','provisional_total_revenue','provisional_overall_cm_pct','saved_additional_cost')
+            metrics=(
+                'provisional_total_cost',
+                'provisional_total_revenue',
+                'provisional_net_revenue',
+                'provisional_overall_cm_pct',
+                'saved_additional_cost',
+            )
             amounts={}
 
             def _preview_metric(preview, metric):

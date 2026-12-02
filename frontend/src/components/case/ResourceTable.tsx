@@ -47,8 +47,12 @@ function cellValue(
     if (v == null) return '—';
     return rt(v);
   }
-  if (x.err) return <span className="miss">Incomplete</span>;
-  return money(key === 'tc' ? x.cost : x.rev);
+  if (key === 'tc') {
+    if (x.cost == null) return <span className="miss">Incomplete</span>;
+    return money(x.cost);
+  }
+  if (x.rev == null) return <span className="miss">Incomplete</span>;
+  return money(x.rev);
 }
 
 export function ResourceTable({
@@ -87,7 +91,7 @@ export function ResourceTable({
   resourceLoadError?: string | null;
   onRetryLoad?: () => void;
 }) {
-  const t = totals(work.on, work.off, work.bench, work.odc, work.legacyODC, work.legacyAdditionalCost)[
+  const t = totals(work.on, work.off, work.bench, work.odc, work.legacyODC, work.legacyAdditionalCost, db)[
     side === 'Onshore' ? 'on' : 'off'
   ];
   const cats = liveEstimationDropdowns ? [...LIVE_RESOURCE_CATEGORIES] : Object.keys(CATS);

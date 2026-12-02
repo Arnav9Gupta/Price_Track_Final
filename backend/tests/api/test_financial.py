@@ -7,4 +7,6 @@ def test_financial_requires_auth(settings):
     app=create_app(settings,databases=SimpleNamespace())
     with TestClient(app) as client:
         assert client.get(f'/pricing-cases/{uuid4()}/draft/financial-summary').status_code==401
-        assert '/pricing-cases/{case_id}/draft/financial-summary' in client.get('/openapi.json').json()['paths']
+        paths = client.get('/openapi.json').json()['paths']
+        assert '/pricing-cases/{case_id}/draft/financial-summary' in paths
+        assert '/pricing-cases/{case_id}/draft/financial-calculate' in paths

@@ -16,6 +16,8 @@ from price_track.schemas.administration import (
     RegionalColaMasterPayload,
     SystemStatusPayload,
     UsersAccessPayload,
+    VerticalGmMasterPayload,
+    VerticalGmSave,
 )
 from price_track.security.dependencies import Principal, authenticated_principal
 from price_track.services.administration import AdministrationService, administration_access_for_header
@@ -131,6 +133,26 @@ def regional_cola_master(
     session=Depends(price_session),
 ):
     return AdministrationService(session, principal).regional_cola_master()
+
+
+@router.get('/vertical-gm', response_model=VerticalGmMasterPayload)
+def vertical_gm_master(
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    return AdministrationService(session, principal).vertical_gm_master()
+
+
+@router.put('/vertical-gm')
+def save_vertical_gm(
+    body: VerticalGmSave,
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    with session.begin():
+        return AdministrationEditService(session, principal).save_vertical_gm_ratios(
+            [row.model_dump() for row in body.rows],
+        )
 
 
 @router.get('/approval-policy', response_model=ApprovalPolicyPayload)

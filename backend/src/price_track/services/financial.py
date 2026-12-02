@@ -18,9 +18,10 @@ from price_track.calculations.workbook import contribution_margin
 
 
 class FinancialService:
-    def __init__(self, session, principal):
+    def __init__(self, session, principal, *, opportunity_reader=None):
         self.session = session
         self.principal = principal
+        self.opportunity_reader = opportunity_reader
         self.resources = ResourceService(session, principal)
 
     def preview(self, case_id):
@@ -38,13 +39,16 @@ class FinancialService:
             try:
                 saved_total, saved_count = aggregate_saved_costs(committed)
             except ValueError:
-                payload = preview_inputs(case_id, hours, rows, saved_cost_error=True)
+                payload = self._preview_from_rows(
+                    case_id, draft_id, hours, rows, saved_cost_error=True
+                )
                 if not guard.can_view_costs():
                     redacted = guard.redact_financial_preview(payload.model_dump())
                     return FinancialPreview.model_validate(redacted)
                 return payload
-            payload = preview_inputs(
+            payload = self._preview_from_rows(
                 case_id,
+                draft_id,
                 hours,
                 rows,
                 saved_additional_cost=saved_total,
@@ -55,20 +59,115 @@ class FinancialService:
                 return FinancialPreview.model_validate(redacted)
             return payload
 
+    def calculate_staged(self, case_id, *, hours_per_month, resource_lines):
+        """Non-persisting preview for staged resource inputs; committed Additional Costs only."""
+        from price_track.security.financial_guard import FinancialGuard
 
-def preview_inputs(case_id, hours, rows, *, saved_additional_cost=None,
-                   saved_cost_items=None, saved_cost_error=False):
+        guard = FinancialGuard(self.session, self.principal)
+        with self.session.begin():
+            draft_id = self.resources.scope(case_id)
+            if hours_per_month is None:
+                hours_per_month = self.session.scalar(
+                    text('SELECT hours_per_month FROM pt.working_draft WHERE draft_id=:id'),
+                    {'id': str(draft_id)},
+                )
+            rows = [dict(line) for line in resource_lines]
+            committed = AdditionalCostRepository(self.session).rows_for_draft(draft_id)
+            try:
+                saved_total, saved_count = aggregate_saved_costs(committed)
+            except ValueError:
+                payload = self._preview_from_rows(
+                    case_id, draft_id, hours_per_month, rows, saved_cost_error=True
+                )
+            else:
+                payload = self._preview_from_rows(
+                    case_id,
+                    draft_id,
+                    hours_per_month,
+                    rows,
+                    saved_additional_cost=saved_total,
+                    saved_cost_items=saved_count,
+                )
+            if not guard.can_view_costs():
+                redacted = guard.redact_financial_preview(payload.model_dump())
+                return FinancialPreview.model_validate(redacted)
+            return payload
+
+    def _preview_from_rows(
+        self,
+        case_id,
+        draft_id,
+        hours,
+        rows,
+        *,
+        saved_additional_cost=None,
+        saved_cost_items=None,
+        saved_cost_error=False,
+    ):
+        ctx = _draft_context(
+            self.session,
+            case_id,
+            draft_id,
+            opportunity_reader=self.opportunity_reader,
+        )
+        payload = preview_inputs(
+            case_id,
+            hours,
+            rows,
+            saved_additional_cost=saved_additional_cost,
+            saved_cost_items=saved_cost_items,
+            saved_cost_error=saved_cost_error,
+            is_renewal=ctx['is_renewal'],
+            cola_fraction=ctx['cola_fraction'],
+            discount_fraction=ctx['discount_fraction'],
+            project_vertical=ctx['project_vertical'],
+            gm_ratios=ctx['gm_ratios'],
+        )
+        if ctx.get('context_blockers'):
+            payload.blockers.extend(ctx['context_blockers'])
+        if ctx.get('context_warnings'):
+            payload.warnings.extend(ctx['context_warnings'])
+        return payload
+
+
+def preview_inputs(
+    case_id,
+    hours,
+    rows,
+    *,
+    saved_additional_cost=None,
+    saved_cost_items=None,
+    saved_cost_error=False,
+    is_renewal: bool = False,
+    cola_fraction=None,
+    discount_fraction=None,
+    project_vertical: str | None = None,
+    gm_ratios: dict | None = None,
+):
     """Regional values are provisional; overall totals require saved-cost evidence."""
-    blockers = [
-        'FIN-05: saved Additional Costs not verified for this preview' if saved_additional_cost is None else None,
-        'FIN-06: fixed-overhead threshold source unavailable',
-        'FIN-07: achieved/projected GM methodology unavailable',
-        'FIN-12: rounding mode and non-USD FX source not established',
-        'SQL read consistency: snapshot isolation not verified',
-    ]
-    blockers = [item for item in blockers if item is not None]
+    from decimal import Decimal
+
+    if saved_additional_cost is None and not saved_cost_error and rows:
+        saved_additional_cost = Decimal(0)
+        saved_cost_items = saved_cost_items if saved_cost_items is not None else 0
+
+    blockers: list[str] = []
+    if saved_additional_cost is None:
+        blockers.append('FIN-05: saved Additional Costs not verified for this preview')
     if saved_cost_error:
         blockers.append('FIN-05: inconsistent committed Additional Costs metadata')
+
+    quote_blockers: list[str] = [
+        'FIN-06: fixed-overhead threshold review not completed for official quote',
+        'FIN-07: actual GM requires configured Vertical GM Master ratios for official quote',
+        'FIN-12: non-USD FX and display rounding policy not established for official quote',
+        'SQL read consistency: snapshot isolation not verified for official quote',
+    ]
+    warnings = [
+        'FIN-06: fixed-overhead warnings use original saved cost when present on the resource row',
+        'FIN-07: actual GM unavailable when Vertical GM Master ratio is missing',
+        'FIN-12: calculations use full decimal precision; UI may round for display',
+    ]
     if not rows:
         blockers.append('No resource estimates')
     lines = []
@@ -98,16 +197,22 @@ def preview_inputs(case_id, hours, rows, *, saved_additional_cost=None,
                 invalid = True
                 blockers.append('Missing approved USD rate/FX for resource ' + str(row['draft_resource_id']))
                 continue
-            if type(row.get('unused_capacity_covered')) is not bool:
-                invalid = True
-                blockers.append('Missing unused-capacity coverage for resource ' + str(row['draft_resource_id']))
-                continue
+            covered = row.get('unused_capacity_covered')
+            bill = row.get('billability_pct')
+            if type(covered) is not bool:
+                if bill is not None and bill >= 1:
+                    covered = True
+                else:
+                    invalid = True
+                    blockers.append(
+                        'Missing unused-capacity coverage for resource ' + str(row['draft_resource_id']))
+                    continue
             try:
                 result = calculate_resource(ApprovedResourceInput(
                     side=side, effort_inputs=inputs,
                     effective_cost_rate=row['effective_cost_rate'],
                     effective_price_rate=row['effective_price_rate'],
-                    unused_capacity_covered=row['unused_capacity_covered'],
+                    unused_capacity_covered=covered,
                     rate_currency=row['rate_currency'],
                 ))
             except ValueError:
@@ -117,34 +222,115 @@ def preview_inputs(case_id, hours, rows, *, saved_additional_cost=None,
             money[side]['resource_cost'] += result.resource_cost
             money[side]['revenue'] += result.revenue
 
-    # The overall figures are PROVISIONAL only. Project quote totals stay blocked
-    # until all non-cost dependencies (GM, floor, rounding, FX) are resolved.
+    from price_track.calculations.financial_contract import (
+        actual_gm_pct,
+        apply_cola_and_discount,
+        regional_cm,
+    )
+
     cost_available = not invalid and bool(rows) and not saved_cost_error and saved_additional_cost is not None
+    provisional_total_cost = provisional_total_revenue = provisional_cm = None
+    provisional_base_revenue = provisional_net_revenue = None
+    cola_applied = discount_applied = None
     if cost_available:
         from price_track.calculations.workbook import require_decimal
+
         require_decimal(saved_additional_cost)
         if saved_additional_cost < 0:
             raise HTTPException(422, 'Invalid saved Additional Costs')
         resource_cost = sum((r['resource_cost'] for r in money.values()), Decimal(0))
         bench = resource_cost * BENCH_RATE
         provisional_total_cost = resource_cost + bench + saved_additional_cost
-        provisional_total_revenue = sum((r['revenue'] for r in money.values()), Decimal(0))
-        provisional_cm = contribution_margin(provisional_total_cost, provisional_total_revenue)
+        provisional_base_revenue = sum((r['revenue'] for r in money.values()), Decimal(0))
+        effective_cola = cola_fraction if is_renewal and cola_fraction is not None else None
+        effective_discount = discount_fraction if discount_fraction is not None else Decimal(0)
+        provisional_net_revenue, _cola_warn = apply_cola_and_discount(
+            provisional_base_revenue,
+            cola_fraction=effective_cola,
+            discount_fraction=effective_discount,
+        )
+        warnings.extend(_cola_warn)
+        cola_applied = effective_cola
+        discount_applied = effective_discount
+        provisional_total_revenue = provisional_net_revenue
+        provisional_cm = contribution_margin(provisional_total_cost, provisional_net_revenue)
     else:
         provisional_total_cost = provisional_total_revenue = provisional_cm = None
     # Do not expose misleading partial regional totals when any line is invalid.
+    provisional_regions = None if invalid or not rows else money
+    onshore_cm = (
+        regional_cm(money['Onshore']['resource_cost'], money['Onshore']['revenue'])
+        if provisional_regions
+        else None
+    )
+    offshore_cm = (
+        regional_cm(money['Offshore']['resource_cost'], money['Offshore']['revenue'])
+        if provisional_regions
+        else None
+    )
+
+    ratios = gm_ratios or {}
+    actual_on = actual_gm_pct(onshore_cm, ratios.get('onshore'))
+    actual_off = actual_gm_pct(offshore_cm, ratios.get('offshore'))
+    actual_all = actual_gm_pct(provisional_cm, ratios.get('overall'))
+
+    if project_vertical and not gm_ratios:
+        quote_blockers.append(
+            f'FIN-07: no Vertical GM Master row for project vertical {project_vertical!r}'
+        )
+
     return FinancialPreview(
         case_id=case_id, lines=lines, regions=regions, blockers=blockers,
-        warnings=['Provisional regional resource values only; overall quote remains blocked.',
-                  'Bench is 5% of resource cost but cannot establish a complete project total.'],
-        provisional_regions=None if invalid or not rows else money,
+        warnings=warnings,
+        quote_blockers=quote_blockers,
+        provisional_regions=provisional_regions,
+        provisional_onshore_cm_pct=onshore_cm,
+        provisional_offshore_cm_pct=offshore_cm,
         provisional_bench_cost=None if invalid or not rows else
             sum((r['resource_cost'] for r in money.values()), Decimal(0)) * BENCH_RATE,
         saved_additional_cost=saved_additional_cost if cost_available else None,
         saved_cost_items=saved_cost_items if cost_available else None,
         provisional_total_cost=provisional_total_cost,
         provisional_total_revenue=provisional_total_revenue,
+        provisional_base_revenue=provisional_base_revenue,
+        provisional_net_revenue=provisional_net_revenue,
+        cola_fraction_applied=cola_applied,
+        discount_fraction_applied=discount_applied,
         provisional_overall_cm_pct=provisional_cm,
         projected_onshore_gm_pct=ONSHORE_GM_TARGET if cost_available else None,
         projected_offshore_gm_pct=OFFSHORE_GM_TARGET if cost_available else None,
+        actual_onshore_gm_pct=actual_on if cost_available else None,
+        actual_offshore_gm_pct=actual_off if cost_available else None,
+        actual_overall_gm_pct=actual_all if cost_available else None,
+    )
+
+
+def _empty_draft_context():
+    from price_track.services.draft_financial_context import _empty_draft_context as empty
+
+    return empty()
+
+
+def _draft_context(session, case_id, draft_id, *, opportunity_reader=None, stored_result=None):
+    """Discount, vertical and renewal COLA context for authoritative preview."""
+    from price_track.services.draft_financial_context import (
+        resolve_draft_financial_context,
+        resolve_scenario_financial_context,
+    )
+
+    if not hasattr(session, 'execute'):
+        return _empty_draft_context()
+    if stored_result is not None:
+        return resolve_scenario_financial_context(
+            session,
+            case_id,
+            draft_id,
+            stored_result,
+            opportunity_reader=opportunity_reader,
+        )
+    return resolve_draft_financial_context(
+        session,
+        case_id,
+        draft_id,
+        opportunity_reader=opportunity_reader,
     )

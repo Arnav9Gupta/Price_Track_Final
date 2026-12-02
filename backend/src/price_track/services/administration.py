@@ -16,6 +16,7 @@ ADMIN_AREAS = (
     'Users & Access',
     'Assignments',
     'Pricing Master',
+    'Vertical GM Master',
     'Approval Policy',
     'Data Import',
     'System Status',
@@ -175,30 +176,34 @@ class AdministrationService:
         side = delivery_side if delivery_side in ('Onshore', 'Offshore') else 'Onshore'
         table, rate_rows = self.repo.discover_master_rate_rows()
         cola_table, cola_rows = self.repo.discover_cola_rows()
-        rates_by_key: dict[tuple[str, str, str], Decimal | None] = {}
+        rates_by_key: dict[tuple[str, str, str], dict] = {}
         for row in rate_rows:
             row_side = row.get('delivery_side')
             if row_side and row_side != side:
                 continue
             key = (row.get('category') or '', row.get('role') or '', row.get('experience') or '')
-            rates_by_key[key] = row.get('cost_per_hour')
+            rates_by_key[key] = row
 
         grid: list[dict] = []
         for category in LIVE_ROSTER['categories']:
             for role in LIVE_ROSTER['roles']:
                 for experience in LIVE_ROSTER['experience']:
-                    cost = rates_by_key.get((category, role, experience))
+                    hit = rates_by_key.get((category, role, experience), {})
+                    cost = hit.get('cost_per_hour')
+                    price = hit.get('price_per_hour')
                     grid.append(
                         {
                             'category': category,
                             'role': role,
                             'experience': experience,
                             'cost_per_hour': str(cost) if cost is not None else None,
+                            'price_per_hour': str(price) if price is not None else None,
                         }
                     )
         if not guard.can_view_costs():
             for row in grid:
                 row['cost_per_hour'] = None
+                row['price_per_hour'] = None
         return {
             'master_table': table,
             'configured': table is not None and bool(rate_rows),
@@ -242,6 +247,30 @@ class AdministrationService:
                 if verified_rows
                 else 'No active pt.governance_version band rows verified; showing reference requirements only.'
             ),
+        }
+
+    def vertical_gm_master(self) -> dict:
+        from price_track.repositories.vertical_gm import VerticalGmRepository
+
+        repo = VerticalGmRepository(self.session)
+        if not repo.table_ok():
+            return {
+                'rows': [],
+                'read_only': True,
+                'master_configured': False,
+                'roster_unverified': True,
+            }
+        can_edit = self.repo.active_admin_role(self.principal.user_id) or self.access_control.user_has_permission(
+            self.principal.user_id,
+            PRICING_ADMIN_WRITE,
+        )
+        return {
+            'rows': repo.roster_payload(),
+            'read_only': not can_edit,
+            'can_edit': can_edit,
+            'master_configured': bool(repo.active_ratios()),
+            'roster_unverified': False,
+            'derivation_note': 'Synthetic development ratios for MVP — not company policy',
         }
 
     def regional_cola_master(self) -> dict:

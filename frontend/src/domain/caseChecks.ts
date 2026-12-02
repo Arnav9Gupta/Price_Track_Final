@@ -24,7 +24,7 @@ export function runCaseChecks(
       if (x.err) {
         out.push([
           false,
-          `${side} row ${i + 1}: ${x.err === 'rate' ? 'No rate available → exception; resolve before submission' : 'Complete valid resource inputs'}`,
+          `${side} row ${i + 1}: ${x.cost == null || x.rev == null ? 'No effective rates → resolve before submission' : 'Complete valid resource inputs'}`,
           `r-${side}-${i}`,
         ]);
       }

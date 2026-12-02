@@ -39,6 +39,7 @@ export type LiveCaseActions = {
   applyScenarioApi: (scenarioId: string, revision: string, scenarioLabel: string) => Promise<void>;
   deleteScenarioApi: (scenarioId: string, revision: string) => Promise<void>;
   compareScenariosApi: (fromKey: string, toKey: string) => Promise<void>;
+  reconcileStagedFinancial?: (work: WorkCopy) => Promise<void>;
 };
 
 export type AppDataContextValue = {

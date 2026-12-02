@@ -56,7 +56,12 @@ export function financialToResult(fp: ApiFinancialPreview | null | undefined): S
   if (!fp) return { cost: null, rev: null, cm: null, gm: null };
   return {
     cost: fp.provisional_total_cost != null ? Number(fp.provisional_total_cost) : null,
-    rev: fp.provisional_total_revenue != null ? Number(fp.provisional_total_revenue) : null,
+    rev:
+      fp.provisional_net_revenue != null
+        ? Number(fp.provisional_net_revenue)
+        : fp.provisional_total_revenue != null
+          ? Number(fp.provisional_total_revenue)
+          : null,
     cm: fp.provisional_overall_cm_pct != null ? Number(fp.provisional_overall_cm_pct) : null,
     gm: null,
   };

@@ -82,25 +82,39 @@ export function FinancialSummary({
           ? 'Saved with incomplete inputs (unavailable)'
           : `Revenue ${money(v.savedRes.rev)}${cost && v.savedRes.cm != null ? ` · CM ${pc(v.savedRes.cm)}` : ''} · saved ${fT(v.savedRes.ts)}`
         : 'Not saved yet';
-  const heroRevenue =
-    mode === 'live' && liveFin ? formatLiveMoney(liveFin.provisionalRevenue ?? liveFin.totalRevenue) : t.rev == null ? 'Not calculated' : money(t.rev);
-  const heroCost =
-    mode === 'live' && liveFin ? formatLiveMoney(liveFin.provisionalCost ?? liveFin.totalCost) : cost ? (t.cost == null ? 'Not calculated' : money(t.cost)) : 'Restricted';
-  const heroCm =
-    mode === 'live' && liveFin ? formatLiveCm(liveFin.provisionalCm ?? liveFin.cm) : cost ? pc(t.cm) : 'Restricted';
+  const useClientTotals = mode === 'live' && cost;
+  const heroRevenue = useClientTotals
+    ? t.rev == null
+      ? 'Not calculated'
+      : money(t.rev)
+    : t.rev == null
+      ? 'Not calculated'
+      : money(t.rev);
+  const heroCost = useClientTotals
+    ? t.cost == null
+      ? 'Not calculated'
+      : money(t.cost)
+    : cost
+      ? t.cost == null
+        ? 'Not calculated'
+        : money(t.cost)
+      : 'Restricted';
+  const heroCm = useClientTotals ? pc(t.cm) : cost ? pc(t.cm) : 'Restricted';
 
-  const liveOnCost =
-    mode === 'live' && liveFin?.onshoreResourceCost != null ? formatLiveMoney(liveFin.onshoreResourceCost) : null;
-  const liveOffCost =
-    mode === 'live' && liveFin?.offshoreResourceCost != null ? formatLiveMoney(liveFin.offshoreResourceCost) : null;
-  const liveBenchAmount =
-    mode === 'live' && liveFin?.benchCost != null ? formatLiveMoney(liveFin.benchCost) : null;
-  const liveTotalCost =
-    mode === 'live' && liveFin?.provisionalCost != null ? formatLiveMoney(liveFin.provisionalCost) : null;
-  const liveTotalRev =
-    mode === 'live' && liveFin?.provisionalRevenue != null ? formatLiveMoney(liveFin.provisionalRevenue) : null;
-  const liveTableCm =
-    mode === 'live' && liveFin ? formatLiveCm(liveFin.provisionalCm ?? liveFin.cm) : cost ? (t.cm == null ? unavail(why) : pc(t.cm)) : 'Restricted';
+  const liveOnCost = useClientTotals ? null : liveFin?.onshoreResourceCost != null ? formatLiveMoney(liveFin.onshoreResourceCost) : null;
+  const liveOffCost = useClientTotals ? null : liveFin?.offshoreResourceCost != null ? formatLiveMoney(liveFin.offshoreResourceCost) : null;
+  const liveBenchAmount = useClientTotals ? null : liveFin?.benchCost != null ? formatLiveMoney(liveFin.benchCost) : null;
+  const liveTotalCost = useClientTotals ? null : liveFin?.provisionalCost != null ? formatLiveMoney(liveFin.provisionalCost) : null;
+  const liveTotalRev = useClientTotals ? null : liveFin?.provisionalRevenue != null ? formatLiveMoney(liveFin.provisionalRevenue) : null;
+  const liveTableCm = useClientTotals
+    ? t.cm == null
+      ? unavail(why)
+      : pc(t.cm)
+    : cost
+      ? t.cm == null
+        ? unavail(why)
+        : pc(t.cm)
+      : 'Restricted';
 
   const row = (a: [string, ReactNode], b: [string, ReactNode], c2: [string, ReactNode]) => (
     <tr key={a[0] + b[0] + c2[0]}>
@@ -171,7 +185,7 @@ export function FinancialSummary({
         <div>
           <small>TOTAL REVENUE · {mode === 'live' ? 'FASTAPI PROVISIONAL' : 'ESTIMATE'}</small>
           <b>{heroRevenue}</b>
-          <small>{mode === 'live' ? 'From GET /draft/financial-summary' : 'Based on resource requirements'}</small>
+          <small>{mode === 'live' ? 'Current workspace inputs (Additional Costs use last saved commit)' : 'Based on resource requirements'}</small>
         </div>
         <div>
           <small>TOTAL COST · INCLUDING BENCH</small>

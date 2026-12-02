@@ -1,18 +1,24 @@
 """Current Draft is not a saved scenario. No write endpoint implicitly applies."""
 from typing import Annotated
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from price_track.db.dependencies import price_session
 from price_track.security.dependencies import authenticated_principal
 from price_track.schemas.scenarios import ScenarioCreate, ScenarioSave, RevisionRequest, ScenarioView, ScenarioHeader, ScenarioComparison
+from price_track.repositories.opportunities import OpportunityReader
 from price_track.services.scenarios import ScenarioService
 
 router=APIRouter(prefix='/pricing-cases/{case_id}/scenarios',tags=['scenarios'])
 
-def service(principal=Depends(authenticated_principal),session=Depends(price_session)):
-    return ScenarioService(session,principal)
+def service(
+    request: Request,
+    principal=Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    reader = OpportunityReader(request.app.state.databases.project_sessions)
+    return ScenarioService(session, principal, opportunity_reader=reader)
 
 def run(call,*args):
     try:return call(*args)

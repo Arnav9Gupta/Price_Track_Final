@@ -88,17 +88,53 @@ class AdministrationEditService(AdministrationService):
         updated: list[dict] = []
         for row in rates:
             cost = writer.parse_rate(row.get('cost_per_hour'))
+            price = writer.parse_rate(row.get('price_per_hour'))
             delta = writer.upsert_master_rate(
                 delivery_side=delivery_side,
                 category=str(row['category']),
                 role=str(row['role']),
                 experience=str(row['experience']),
                 cost_per_hour=cost,
+                price_per_hour=price,
                 actor_id=actor,
             )
-            if delta['previous_cost_per_hour'] != delta['new_cost_per_hour']:
+            if (
+                delta['previous_cost_per_hour'] != delta['new_cost_per_hour']
+                or delta.get('previous_price_per_hour') != delta.get('new_price_per_hour')
+            ):
                 updated.append({**row, **delta, 'delivery_side': delivery_side})
         return {'updated_count': len(updated), 'updated': updated}
+
+    def save_vertical_gm_ratios(self, rows: list[dict]) -> dict:
+        from decimal import Decimal
+
+        from price_track.repositories.vertical_gm import VerticalGmRepository
+
+        self.authorize_write()
+        repo = VerticalGmRepository(self.session)
+        if not repo.table_ok():
+            raise HTTPException(503, 'pt.vertical_gm_ratio is not available')
+        actor = self.principal.user_id
+        updated: list[dict] = []
+        for row in rows:
+            try:
+                on = Decimal(str(row['onshore_gm_ratio']))
+                off = Decimal(str(row['offshore_gm_ratio']))
+                overall = Decimal(str(row['overall_gm_ratio']))
+            except (KeyError, ValueError) as exc:
+                raise HTTPException(422, 'Invalid GM ratio values') from exc
+            try:
+                delta = repo.upsert_ratios(
+                    str(row['project_vertical']),
+                    onshore=on,
+                    offshore=off,
+                    overall=overall,
+                    actor_id=actor,
+                )
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            updated.append(delta)
+        return {'updated': updated}
 
     def save_cola_rules(self, rules: list[dict]) -> dict:
         from decimal import Decimal

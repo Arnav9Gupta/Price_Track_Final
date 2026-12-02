@@ -152,7 +152,7 @@ export function tasks(user: DemoUser, cases: PricingCase[]) {
         const hit = [
           ...v.on.map((r, i) => ['Onshore', i, calcRow('Onshore', r)] as const),
           ...v.off.map((r, i) => ['Offshore', i, calcRow('Offshore', r)] as const),
-        ].find((x) => x[2].err === 'rate');
+        ].find((x) => x[2].cost == null || x[2].rev == null);
         if (hit) o.push([c, c.id + ': resolve missing rate (row ' + (hit[1] + 1) + ')', 'r-' + hit[0] + '-' + hit[1]]);
         else o.push([c, c.id + ': finish and submit for BU approval', 'sec-eff']);
       }

@@ -20,6 +20,7 @@ import { submitPreviewHtml, valueApprovalPlan } from '../../domain/valueApproval
 import { runCaseChecks } from '../../domain/caseChecks';
 import { buildCaseCsv } from '../../domain/caseExport';
 import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
+import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
 import { LiveEffortPricingPanel } from '../../live/LiveEffortPricingPanel';
 import { totalsWithRenewalCola } from '../../domain/renewalCola';
 import { TYPES, TBC } from '../../domain/constants';
@@ -89,6 +90,15 @@ export function CaseOverlay() {
     if (ui.caseScrollAnchor) el.scrollTop = ui.caseScrollAnchor;
   }, [open, ui.work, ui.open?.id, ui.open?.v, ui.open?.an, ui.caseScrollAnchor, setUi, ui.open]);
 
+  const stagedFinancialSig = ui.work ? workSig(ui.work) : '';
+  useEffect(() => {
+    if (mode !== 'live' || !ui.work || !ui.open?.id || !liveActions?.reconcileStagedFinancial) return;
+    const timer = window.setTimeout(() => {
+      void liveActions.reconcileStagedFinancial?.(ui.work!);
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [mode, ui.open?.id, stagedFinancialSig, liveActions, ui.work]);
+
   if (!ui.open || !open) return null;
   if (!ui.work) {
     if (mode === 'live' && liveCaseLoading) {
@@ -152,7 +162,8 @@ export function CaseOverlay() {
       }
       if (field === 'role') row.exp = '';
     }
-    arr[index] = row;
+    arr[index] =
+      mode === 'live' ? applyMasterDefaultsOnEdit(side, row, field, db) : row;
     const saved = latest(c);
     setUi({ work, dirty: workSig(work) !== versionSig({ ...saved, odc: work.odc }) });
   };

@@ -24,7 +24,7 @@ export type ResourceRow = {
   missingLocation?: boolean;
   hrValidated?: boolean;
   rateSnapshot?: { cost?: number; price?: number; v?: Record<string, number>; originalCost?: number };
-  /** Original saved cost baseline for fixed-overhead warning (not master reference). */
+  /** Original saved cost baseline for saved-version comparison (not master reference). */
   originalSavedCost?: number;
   rateKey?: string;
   scenarioPinnedRate?: boolean;

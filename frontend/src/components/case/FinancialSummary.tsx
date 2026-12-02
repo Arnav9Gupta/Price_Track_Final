@@ -10,7 +10,19 @@ import { workSig } from '../../domain/scenario';
 import type { AppDataMode } from '../../context/AppDataContext';
 import { formatLiveCm, formatLiveMoney, parseLiveFinancial } from '../../live/liveFinancial';
 import { formatLiveSavedCalculation } from '../../live/liveSavedCalculation';
+import {
+  LOW_OVERALL_CM_WARNING,
+  overallCmLowWarning,
+  resolveWorkspaceOverallCm,
+} from '../../live/liveLowContributionMargin';
 import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../../domain/types';
+
+const CM_WARN_ICON = (
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+    <path d="M12 8v5m0 3h.01" strokeLinecap="round" />
+    <path d="M10.3 4.3 2.4 18.1A2 2 0 0 0 4.1 21h15.8a2 2 0 0 0 1.7-2.9L13.7 4.3a2 2 0 0 0-3.4 0z" />
+  </svg>
+);
 
 const SIMULATION_ICON = (
   <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -98,6 +110,13 @@ export function FinancialSummary({
         ? 'Not calculated'
         : finMoney(t.cost)!
       : 'Restricted';
+  const overallCmForWarning =
+    mode === 'live'
+      ? resolveWorkspaceOverallCm(c, v, work, db)
+      : t.cm != null && Number.isFinite(t.cm)
+        ? t.cm
+        : null;
+  const lowCmWarning = mode === 'live' && overallCmLowWarning(overallCmForWarning);
   const heroCm =
     useClientTotals
       ? formatLiveCm(t.cm)
@@ -106,6 +125,14 @@ export function FinancialSummary({
           ? formatLiveCm(t.cm)
           : pc(t.cm)
         : 'Restricted';
+  const heroCmNode = lowCmWarning ? (
+    <span className="low-cm-warn" style={{ color: '#9b2323', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      {CM_WARN_ICON}
+      <b>{heroCm}</b>
+    </span>
+  ) : (
+    <b>{heroCm}</b>
+  );
 
   const liveOnCost = useClientTotals
     ? t.on.cost == null
@@ -162,15 +189,28 @@ export function FinancialSummary({
   const liveTableCm = useClientTotals
     ? t.cm == null
       ? unavail(why)
-      : formatLiveCm(t.cm)
+      : lowCmWarning
+        ? (
+            <span style={{ color: '#9b2323', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              {CM_WARN_ICON}
+              {formatLiveCm(t.cm)}
+            </span>
+          )
+        : formatLiveCm(t.cm)
     : cost
       ? t.cm == null
         ? unavail(why)
         : mode === 'live'
-          ? formatLiveCm(t.cm)
+          ? lowCmWarning
+            ? (
+                <span style={{ color: '#9b2323', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  {CM_WARN_ICON}
+                  {formatLiveCm(t.cm)}
+                </span>
+              )
+            : formatLiveCm(t.cm)
           : pc(t.cm)
       : 'Restricted';
-
   const row = (a: [string, ReactNode], b: [string, ReactNode], c2: [string, ReactNode]) => (
     <tr key={a[0] + b[0] + c2[0]}>
       <td className="mut">{a[0]}</td>
@@ -205,6 +245,11 @@ export function FinancialSummary({
           Cost visibility: {permissionBlockers.join(' · ')} — run financial_view grant or sign in with financial permission.
         </div>
       ) : null}
+      {mode === 'live' && lowCmWarning ? (
+        <div className="note e" role="status" style={{ marginBottom: 6 }}>
+          {CM_WARN_ICON} {LOW_OVERALL_CM_WARNING}
+        </div>
+      ) : null}
       {coveragePending && (
         <div className="note i unused-pending" role="status">
           Resource cost is provisional until Unused Capacity Covered in the Project is selected for every applicable row.{' '}
@@ -234,7 +279,7 @@ export function FinancialSummary({
         </div>
         <div>
           <small>CONTRIBUTION MARGIN</small>
-          <b>{heroCm}</b>
+          {heroCmNode}
           <small>{mode === 'live' ? 'Backend provisional CM' : t.cm == null ? 'Complete resource inputs' : 'Approval policy pending confirmation'}</small>
         </div>
       </div>

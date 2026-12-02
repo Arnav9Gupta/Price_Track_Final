@@ -20,6 +20,7 @@ from price_track.api.v1.resources import router as resources_router
 from price_track.api.v1.health import router as health_router
 from price_track.api.v1.cases import router as cases_router
 from price_track.api.v1.administration import router as administration_router
+from price_track.api.v1.notifications import router as notifications_router
 
 from price_track.config import Settings, get_settings
 from price_track.db.connections import create_connections
@@ -84,6 +85,7 @@ def create_app(
     app.include_router(scenarios_router)
     app.include_router(financial_router)
     app.include_router(approvals_router)
+    app.include_router(notifications_router)
     app.include_router(agreements_router)
     app.include_router(additional_costs_router)
     app.include_router(versions_router)

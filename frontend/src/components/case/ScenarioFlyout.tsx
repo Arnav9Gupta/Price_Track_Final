@@ -33,6 +33,10 @@ import { ResourceTable } from './ResourceTable';
 import { AdditionalCosts } from './AdditionalCosts';
 import { clone } from '../../domain/format';
 import { caseUserLabel } from '../../domain/caseDisplay';
+import {
+  liveFinancialWarningsForDisplay,
+  resolveWorkspaceOverallCm,
+} from '../../live/liveLowContributionMargin';
 
 export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   const { db, ui, setUi, user, setDb, toast, ask, mode, liveActions, liveCaseBundle } = usePreview();
@@ -118,12 +122,15 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
           ? ((liveCaseBundle.financial as { blockers: string[] }).blockers ?? [])
           : [])
       : [];
-  const draftFinancialWarnings =
-    mode === 'live' && liveCaseBundle?.financial
-      ? (Array.isArray((liveCaseBundle.financial as { warnings?: unknown }).warnings)
-          ? ((liveCaseBundle.financial as { warnings: string[] }).warnings ?? [])
-          : [])
+  const draftFinancialWarnings = useMemo(() => {
+    if (mode !== 'live' || !liveCaseBundle?.financial || !c || !v) return [];
+    const raw = Array.isArray((liveCaseBundle.financial as { warnings?: unknown }).warnings)
+      ? ((liveCaseBundle.financial as { warnings: string[] }).warnings ?? [])
       : [];
+    const cmSource = editingCurrentDraft ? stagingWork : work;
+    const cm = resolveWorkspaceOverallCm(c, v, cmSource, db);
+    return liveFinancialWarningsForDisplay(raw, cm);
+  }, [mode, liveCaseBundle?.financial, c, v, editingCurrentDraft, stagingWork, work, db]);
 
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
     if (mode === 'live' && !editingCurrentDraft) return;

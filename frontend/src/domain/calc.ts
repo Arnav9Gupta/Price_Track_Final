@@ -173,7 +173,6 @@ export type CalcRowResult = {
   unused?: number;
   unusedCost?: number;
   coveragePending?: boolean;
-  fixedOverheadWarning?: boolean;
 };
 
 function sqlBackedResourceRow(r: ResourceRow): boolean {
@@ -352,14 +351,6 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
     coveredYes && unused > 0 && Number.isFinite(effCost!) ? unusedHours * (effCost as number) : 0;
   const coveragePending = unused > 0 && r.covered !== 'Yes' && r.covered !== 'No';
 
-  const baseline = r.originalSavedCost ?? r.rateSnapshot?.originalCost;
-  const fixedOverheadWarning =
-    baseline != null &&
-    Number.isFinite(baseline) &&
-    effCost != null &&
-    Number.isFinite(effCost) &&
-    effCost <= baseline * 0.5;
-
   return {
     m,
     cost,
@@ -368,7 +359,6 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
     unusedCost: chargeableUnused,
     coveragePending,
     refMissing,
-    fixedOverheadWarning,
   };
 }
 

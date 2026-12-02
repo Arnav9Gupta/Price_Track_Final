@@ -158,13 +158,11 @@ def preview_inputs(
         blockers.append('FIN-05: inconsistent committed Additional Costs metadata')
 
     quote_blockers: list[str] = [
-        'FIN-06: fixed-overhead threshold review not completed for official quote',
         'FIN-07: actual GM requires configured Vertical GM Master ratios for official quote',
         'FIN-12: non-USD FX and display rounding policy not established for official quote',
         'SQL read consistency: snapshot isolation not verified for official quote',
     ]
     warnings = [
-        'FIN-06: fixed-overhead warnings use original saved cost when present on the resource row',
         'FIN-07: actual GM unavailable when Vertical GM Master ratio is missing',
         'FIN-12: calculations use full decimal precision; UI may round for display',
     ]
@@ -258,6 +256,13 @@ def preview_inputs(
         discount_applied = effective_discount
         provisional_total_revenue = provisional_net_revenue
         provisional_cm = contribution_margin(provisional_total_cost, provisional_net_revenue)
+        from price_track.calculations.low_contribution_margin import (
+            overall_cm_below_warning_threshold,
+            format_notification_warning_context,
+        )
+
+        if overall_cm_below_warning_threshold(provisional_cm):
+            warnings.append(format_notification_warning_context())
     else:
         provisional_total_cost = provisional_total_revenue = provisional_cm = None
     # Do not expose misleading partial regional totals when any line is invalid.

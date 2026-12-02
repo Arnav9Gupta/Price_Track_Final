@@ -1217,7 +1217,7 @@ function ChecksRail({
           <div id="checks-details" hidden={collapsed}>
             {checks.map(([ok, text], i) => (
               <div key={i} className="check-line">
-                {ok ? '✓' : '•'} {text}
+                {ok ? (text.includes('Overall Contribution Margin is at or below 10%') ? '⚠' : '✓') : '•'} {text}
               </div>
             ))}
           </div>

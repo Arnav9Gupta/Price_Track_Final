@@ -1,10 +1,11 @@
 """Case-scoped approval reads and explicit blocked write contracts."""
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 from price_track.db.dependencies import price_session
 from price_track.security.dependencies import authenticated_principal
+from price_track.repositories.opportunities import OpportunityReader
 from price_track.services.approvals import ApprovalService
 
 
@@ -14,8 +15,13 @@ class ApprovalDecisionBody(BaseModel):
 router = APIRouter(prefix='/pricing-cases/{case_id}/approvals', tags=['approvals'])
 
 
-def service(principal=Depends(authenticated_principal), session=Depends(price_session)):
-    return ApprovalService(session, principal)
+def service(
+    request: Request,
+    principal=Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    reader = OpportunityReader(request.app.state.databases.project_sessions)
+    return ApprovalService(session, principal, opportunity_reader=reader)
 
 
 def run(call, *args):

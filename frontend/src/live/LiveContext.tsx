@@ -21,6 +21,7 @@ import {
   logout,
   switchDevPersona,
   postApprovalSubmit,
+  fetchNotificationInbox,
   postFinancialCalculate,
   fetchAdditionalCosts,
   putAdditionalCosts,
@@ -68,6 +69,7 @@ import { nextScenarioName } from './liveScenarioNaming';
 import { duplicateScenarioUserMessage, parseDuplicateScenarioConflict } from './liveScenarioDuplicate';
 import { normalizePersonaEmail } from './livePersonaAuth';
 import { demoUserForSessionEmail, LOCAL_DEV_PERSONAS, personaUidForEmail } from './localDevPersonas';
+import { mapInboxNotifications } from './liveNotifications';
 import { defaultFilters } from '../state/defaultUi';
 import type { ApiScenarioComparison } from './apiTypes';
 import { fetchAdministrationAccess, fetchAdministrationMeta, fetchRegionalColaMaster } from './liveAdminApi';
@@ -185,11 +187,20 @@ export function LiveProvider({
   useEffect(() => {
     const bootstrapId = ++sessionBootstrapRef.current;
     void fetchSession()
-      .then((s) => {
+      .then(async (s) => {
         if (bootstrapId !== sessionBootstrapRef.current) return;
         const active = activePersonaFromSession(s);
         if (!active) return;
         applyActivePersona(active.email, active.user_id, s.actor_user_id ?? null);
+        try {
+          const inbox = (await fetchNotificationInbox()) as { notifications?: unknown[] };
+          const mapped = mapInboxNotifications(inbox?.notifications);
+          if (mapped.length) {
+            setDbState((d) => ({ ...d, notifs: mapped }));
+          }
+        } catch {
+          /* inbox unavailable without notification_event */
+        }
       })
       .catch(() => undefined);
     // Initial session only — do not resync from LiveApp prop (stays at login email after persona switch).
@@ -725,7 +736,22 @@ export function LiveProvider({
           return;
         }
         try {
-          await postApprovalSubmit(caseId);
+          const result = (await postApprovalSubmit(caseId)) as { ready?: boolean; low_cm_notification_recorded?: boolean };
+          try {
+            const inbox = (await fetchNotificationInbox()) as { notifications?: unknown[] };
+            const mapped = mapInboxNotifications(inbox?.notifications);
+            if (mapped.length) {
+              setDbState((d) => ({ ...d, notifs: mapped }));
+            }
+          } catch {
+            /* inbox optional when notification_event not deployed */
+          }
+          if (result?.low_cm_notification_recorded) {
+            toast('Submitted for approval · EVP low-margin notification recorded');
+          } else {
+            toast('Submitted for approval');
+          }
+          await openCaseHydrated(caseId);
         } catch (e) {
           toast(`Approval submit blocked: ${liveApiErrorMessage(e)}`);
         }

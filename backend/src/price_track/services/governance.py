@@ -16,11 +16,21 @@ def select_band(bands, revenue, gm):
         return ((lower is None or (value >= lower if lower_closed else value > lower))
                 and (upper is None or (value <= upper if upper_closed else value < upper)))
 
+    def includes_gm(value, row):
+        gmin = row.get('gm_min')
+        gmax = row.get('gm_max')
+        gmin_inclusive = bool(row.get('gm_min_inclusive', True))
+        gmax_inclusive = bool(row.get('gm_max_inclusive', True))
+        if gmin is not None and not includes(value, gmin, None, gmin_inclusive, True):
+            return False
+        if gmax is not None and not includes(value, None, gmax, True, gmax_inclusive):
+            return False
+        return True
+
     matches = []
     for row in bands:
         if includes(revenue, row['revenue_min'], row['revenue_max'],
-                    bool(row['min_inclusive']), bool(row['max_inclusive'])) and includes(
-                        gm, row['gm_min'], row['gm_max']):
+                    bool(row['min_inclusive']), bool(row['max_inclusive'])) and includes_gm(gm, row):
             matches.append(row)
     if len(matches) != 1:
         raise HTTPException(409, 'Governance configuration has a missing or ambiguous route')
@@ -30,7 +40,8 @@ def select_band(bands, revenue, gm):
 def validate_approvers(rows):
     """A route is displayable only if its ordered role contract is unambiguous."""
     if not rows or any(r['sequence_number'] is None or not r['approver_role_key']
-                       or r['approval_mode'] not in ('All', 'Any') for r in rows):
+                       or str(r['approval_mode']).casefold() not in ('all', 'any', 'sequential')
+                       for r in rows):
         raise HTTPException(409, 'Governance approver order or mode is unresolved')
     if len({r['approver_role_key'] for r in rows}) != len(rows):
         raise HTTPException(409, 'Duplicate governance approver role')

@@ -37,6 +37,7 @@ class DraftSaveService:
                     'current_revision':current_revision(self.repo.current_state(draft_id)),
                     'draft_status':draft_row['draft_status'],
                     'resources_writable':self.scope.case_access.can_write_resources(ctx),
+                    'effective_rates_writable':self.scope.case_access.can_write_effective_rates(ctx),
                 }
         except SQLAlchemyError:
             raise HTTPException(503,'Working Draft revision is unavailable') from None

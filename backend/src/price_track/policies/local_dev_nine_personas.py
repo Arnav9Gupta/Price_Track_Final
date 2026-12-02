@@ -48,6 +48,11 @@ def dev_persona_shared_case_read_enabled(settings: Settings, email: str | None) 
     return is_nine_persona_email(email)
 
 
+def dev_persona_effective_rate_write_enabled(settings: Settings, email: str | None) -> bool:
+    """Local-dev only: nine demo identities may PATCH effective hourly rates on editable drafts."""
+    return dev_persona_shared_case_read_enabled(settings, email)
+
+
 def hr_demo_financial_exception_active(settings: Settings) -> bool:
     """HR may honor financial_view only on PriceTrack_Dev local development (not production)."""
     if settings.price_track_database != 'PriceTrack_Dev':

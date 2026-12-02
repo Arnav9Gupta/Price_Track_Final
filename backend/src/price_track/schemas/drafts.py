@@ -20,3 +20,4 @@ class DraftRevisionResult(BaseModel):
     current_revision: str
     draft_status: str
     resources_writable: bool
+    effective_rates_writable: bool

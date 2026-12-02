@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { VALUE_POLICY } from '../../domain/constants';
 import { esc, fT, money, pc } from '../../domain/format';
 import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
-import { costOk, canEditCase, revOk, demoRateEditable } from '../../domain/permissions';
+import { costOk, canEditCase, revOk, demoRateEditable, canEditLiveRateFields } from '../../domain/permissions';
 import { currentDraftScenarioResult, formatScenarioMetric } from '../../live/liveScenarioMappers';
 import { displayScenarioLabel } from '../../live/liveScenarioNaming';
 import {
@@ -491,7 +491,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     rows={stagingWork.on}
                     work={stagingWork}
                     editable={editable}
-                    demoRateEd={demoRateEditable(c, ui.open!.v, mode)}
+                    demoRateEd={canEditLiveRateFields(c, user, ui.open!.v, mode, liveCaseBundle)}
                     liveEstimationDropdowns={mode === 'live'}
                     liveRoleText={false}
                     user={user}
@@ -522,7 +522,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     rows={stagingWork.off}
                     work={stagingWork}
                     editable={editable}
-                    demoRateEd={demoRateEditable(c, ui.open!.v, mode)}
+                    demoRateEd={canEditLiveRateFields(c, user, ui.open!.v, mode, liveCaseBundle)}
                     liveEstimationDropdowns={mode === 'live'}
                     liveRoleText={false}
                     user={user}

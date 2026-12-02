@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from price_track.config import Settings
 from price_track.policies.local_dev_nine_personas import (
     NINE_DEV_PERSONA_EMAILS,
+    dev_persona_effective_rate_write_enabled,
     dev_persona_shared_case_read_enabled,
     is_nine_persona_email,
 )
@@ -32,6 +33,7 @@ def test_dev_policy_flag_requires_development_db():
         project_track_database='sandbox_project-track',
     )
     assert dev_persona_shared_case_read_enabled(settings, 'ceo@example.com')
+    assert dev_persona_effective_rate_write_enabled(settings, 'hr.spoc1@example.com')
     settings_prod = settings.model_copy(update={'app_env': 'test'})
     assert not dev_persona_shared_case_read_enabled(settings_prod, 'ceo@example.com')
 
@@ -90,3 +92,23 @@ def test_case_access_dev_policy_denied_when_flag_off(monkeypatch):
     with pytest.raises(HTTPException) as err:
         service.authorize(CaseAccessContext(uuid4(), uuid4(), uuid4(), 'Editable'), write=False)
     assert err.value.status_code == 403
+
+
+def test_can_write_effective_rates_dev_persona(monkeypatch):
+    from price_track.services.case_access import CaseAccessContext
+
+    settings = SimpleNamespace(
+        local_dev_nine_personas_case_access=True,
+        app_env='development',
+        price_track_database='PriceTrack_Dev',
+        allow_remote_sql_server=False,
+    )
+    monkeypatch.setattr('price_track.services.case_access.get_settings', lambda: settings)
+    service = CaseAccessService(
+        session=None,
+        principal=SimpleNamespace(user_id=uuid4(), email='hr.spoc1@example.com'),
+        access_control=SimpleNamespace(user_has_permission=lambda *_: False),
+    )
+    editable = CaseAccessContext(uuid4(), uuid4(), uuid4(), 'Editable')
+    assert service.can_write_resources(editable) is False
+    assert service.can_write_effective_rates(editable) is True

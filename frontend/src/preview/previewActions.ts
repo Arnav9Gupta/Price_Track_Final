@@ -119,8 +119,8 @@ export function freezeDraftCosts(db: AppDatabase, c: PricingCase) {
         v: {
           ...m.v,
           ctc: Math.round(entry.cost * 2080),
-          c1: side === 'Onshore' ? entry.cost : m.v?.c1 ?? m.price,
-          rph: side === 'Offshore' ? entry.cost : m.v?.rph ?? m.price,
+          c1: side === 'Onshore' ? entry.cost : (m.v?.c1 ?? m.price ?? 0),
+          rph: side === 'Offshore' ? entry.cost : (m.v?.rph ?? m.price ?? 0),
         },
       };
       r.rateKey = [r.cat, r.role, r.exp].join('|');

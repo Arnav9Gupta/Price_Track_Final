@@ -45,4 +45,21 @@ assert.equal(isPersistedResourceId('local-1'), false);
 assert.equal(liveApiErrorMessage(new LiveApiError(403, 'denied')), 'Resource access denied');
 assert.equal(liveApiErrorMessage(new LiveApiError(409, 'stale')), 'stale');
 
+const costOnly: ResourceRow = {
+  ...sample,
+  rateSnapshot: { cost: 37.25 },
+  demoRateInputs: { cost: 37.25, price: null },
+};
+const costBody = rowToCreatePayload(costOnly, 'Offshore');
+assert.equal(costBody.effective_cost_rate, '37.25');
+assert.equal(costBody.effective_price_rate, undefined);
+
+const priceOnly: ResourceRow = {
+  ...sample,
+  rateSnapshot: { price: 83.5 },
+};
+const priceBody = rowToCreatePayload(priceOnly, 'Onshore');
+assert.equal(priceBody.effective_price_rate, '83.5');
+assert.equal(priceBody.effective_cost_rate, undefined);
+
 console.log('liveResourcePayload.selfcheck: ok');

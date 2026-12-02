@@ -16,6 +16,7 @@ export type LiveCaseBundle = {
   draftRevision: string | null;
   draftStatus: string | null;
   resourcesWritable: boolean | null;
+  effectiveRatesWritable: boolean | null;
   financial: Record<string, unknown> | null;
   approvalReadiness: Record<string, unknown> | null;
   approvalHistory: unknown[] | null;

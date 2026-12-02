@@ -23,7 +23,7 @@ export type ResourceRow = {
   roleLabel?: string;
   missingLocation?: boolean;
   hrValidated?: boolean;
-  rateSnapshot?: { cost: number; price: number; v?: Record<string, number>; originalCost?: number };
+  rateSnapshot?: { cost?: number; price?: number; v?: Record<string, number>; originalCost?: number };
   /** Original saved cost baseline for fixed-overhead warning (not master reference). */
   originalSavedCost?: number;
   rateKey?: string;

@@ -28,13 +28,14 @@ function billabilityPercent(raw: string | number | null | undefined): string {
   return String(Math.round(pct));
 }
 
-function mapResourceRow(row: ApiResource): ResourceRow {
+export function mapResourceRow(row: ApiResource): ResourceRow {
   return {
     id: String(row.draft_resource_id),
     cat: row.category_snapshot ?? '',
     role: row.role_ref,
     roleLabel: row.role_ref,
     exp: normalizeLiveExperience(row.experience_snapshot),
+  // Preserve full numeric precision in workspace state (rounding is display-only in ResourceTable).
     ppl: row.people != null ? String(row.people) : '',
     mo: row.months != null ? String(row.months) : '',
     bill: billabilityPercent(row.billability_pct as string | number),
@@ -55,12 +56,18 @@ function mapResourceRow(row: ApiResource): ResourceRow {
           : row.original_price_rate != null
             ? Number(row.original_price_rate)
             : null;
-      if (cost == null || price == null || !Number.isFinite(cost) || !Number.isFinite(price)) return undefined;
+      const hasCost = cost != null && Number.isFinite(cost);
+      const hasPrice = price != null && Number.isFinite(price);
+      if (!hasCost && !hasPrice) return undefined;
       const originalCost =
         row.original_cost_rate != null && Number.isFinite(Number(row.original_cost_rate))
           ? Number(row.original_cost_rate)
           : undefined;
-      return { cost, price, originalCost };
+      return {
+        ...(hasCost ? { cost } : {}),
+        ...(hasPrice ? { price } : {}),
+        ...(originalCost != null ? { originalCost } : {}),
+      } as ResourceRow['rateSnapshot'];
     })(),
     originalSavedCost:
       row.original_cost_rate != null && Number.isFinite(Number(row.original_cost_rate))

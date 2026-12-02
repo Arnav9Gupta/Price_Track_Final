@@ -27,7 +27,7 @@ import {
   saveDraftRevision,
 } from '../services/liveApiAdapter';
 import { buildFinancialCalculateBody } from './liveFinancialCalculate';
-import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
+import { saveAdditionalCostsOnly } from './liveAdditionalCostsSave';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
 import { removePersistedResource } from './liveResourceSync';
@@ -620,61 +620,41 @@ export function LiveProvider({
       },
       saveAdditionalCosts: async (staged: OdcRow[]) => {
         const caseId = ui.open?.id;
-        const rev = liveCaseBundle?.draftRevision;
+        const rev = liveCaseBundleRef.current?.draftRevision;
         if (!caseId) return;
         if (!rev) {
           toast('Working draft revision unavailable — reload the case and try again');
           return;
         }
         if (additionalSaveInFlight.current) return;
-        const { costs, error } = validateAndBuildAdditionalCosts(staged);
-        if (error) {
-          toast(error);
-          return;
-        }
+        const resourceDirty = uiRef.current.dirty;
         additionalSaveInFlight.current = true;
         try {
-          const result = await putAdditionalCosts(caseId, { expected_revision: rev, costs });
-          const costsRaw = await fetchAdditionalCosts(caseId);
+          const { result, costsRaw } = await saveAdditionalCostsOnly(
+            { putAdditionalCosts, fetchAdditionalCosts },
+            caseId,
+            rev,
+            staged,
+          );
           const rows = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];
           const odc = mapAdditionalCosts(rows);
-          const priorWork = uiRef.current.work;
-          const mergedWork =
-            priorWork && uiRef.current.open?.id === caseId ? { ...priorWork, odc } : null;
           setUi((prev) => {
             if (!prev.work || prev.open?.id !== caseId) return prev;
             return {
               ...prev,
               work: { ...prev.work, odc },
               additionalDraft: null,
+              dirty: resourceDirty,
             };
           });
-          if (mergedWork) {
-            const body = buildFinancialCalculateBody(mergedWork);
-            const seq = ++stagedFinancialSeqRef.current;
-            try {
-              const fin = await postFinancialCalculate(caseId, body);
-              if (seq === stagedFinancialSeqRef.current) {
-                setLiveCaseBundle((b) =>
-                  b
-                    ? {
-                        ...b,
-                        financial: fin as Record<string, unknown>,
-                        draftRevision: result.current_revision ?? b.draftRevision,
-                      }
-                    : b,
-                );
-              }
-            } catch {
-              setLiveCaseBundle((b) =>
-                b ? { ...b, draftRevision: result.current_revision ?? b.draftRevision } : b,
-              );
-            }
-          } else {
-            setLiveCaseBundle((b) =>
-              b ? { ...b, draftRevision: result.current_revision ?? b.draftRevision } : b,
-            );
-          }
+          setLiveCaseBundle((b) =>
+            b
+              ? {
+                  ...b,
+                  draftRevision: result.current_revision ?? b.draftRevision,
+                }
+              : b,
+          );
           toast('Additional Costs saved');
         } catch (e) {
           toast(liveApiErrorMessage(e));
@@ -784,6 +764,7 @@ export function LiveProvider({
       },
       compareScenariosApi,
       reconcileStagedFinancial: async (work: WorkCopy) => {
+        if (additionalSaveInFlight.current) return;
         const caseId = ui.open?.id;
         if (!caseId) return;
         const body = buildFinancialCalculateBody(work);

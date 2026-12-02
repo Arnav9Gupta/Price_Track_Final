@@ -121,7 +121,11 @@ export function AdditionalCosts({
                 className="btn p sm"
                 disabled={saving}
                 title={saving ? 'Saving Additional Costs…' : undefined}
-                onClick={onSave}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onSave();
+                }}
               >
                 {saving ? 'Saving…' : 'Save'}
               </button>

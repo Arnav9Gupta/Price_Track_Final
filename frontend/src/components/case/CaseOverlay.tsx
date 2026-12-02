@@ -97,11 +97,12 @@ export function CaseOverlay() {
   const stagedFinancialSig = ui.work ? workSig(ui.work) : '';
   useEffect(() => {
     if (mode !== 'live' || !ui.work || !ui.open?.id || !liveActions?.reconcileStagedFinancial) return;
+    if (additionalSaving) return;
     const timer = window.setTimeout(() => {
       void liveActions.reconcileStagedFinancial?.(ui.work!);
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [mode, ui.open?.id, stagedFinancialSig, liveActions, ui.work]);
+  }, [mode, ui.open?.id, stagedFinancialSig, liveActions, ui.work, additionalSaving]);
 
   if (!ui.open || !open) return null;
   if (!ui.work) {
@@ -605,7 +606,9 @@ export function CaseOverlay() {
                       if (mode === 'live' && liveActions) {
                         if (additionalSaving) return;
                         setAdditionalSaving(true);
-                        void liveActions.saveAdditionalCosts(staged).finally(() => setAdditionalSaving(false));
+                        void liveActions
+                          .saveAdditionalCosts(staged)
+                          .finally(() => setAdditionalSaving(false));
                         return;
                       }
                       const err = saveAdditionalCosts(db, { ...ui, additionalDraft: staged }, setUi, persist);
@@ -635,6 +638,8 @@ export function CaseOverlay() {
                     db={db}
                     mode={mode}
                     apiFinancial={liveCaseBundle?.financial ?? null}
+                    savedFinancial={liveCaseBundle?.savedFinancial ?? null}
+                    draftSavedAt={liveCaseBundle?.draftSavedAt ?? null}
                     editable={editable}
                     onBench={(bench) => setUi({ work: { ...ui.work!, bench }, dirty: true })}
                     onOpenSimulation={openSimulation}

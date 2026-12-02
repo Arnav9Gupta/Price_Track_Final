@@ -111,19 +111,6 @@ function workingDraftVersion(
       ? header.version_number + 1
       : Math.max(1, ...versions.map((v) => v.version_number ?? 0), 1);
   const state = 'Working Draft';
-  const savedRes =
-    financial && financial.provisional_total_revenue != null
-      ? {
-          cost: financial.provisional_total_cost != null ? Number(financial.provisional_total_cost) : null,
-          rev: Number(financial.provisional_total_revenue),
-          cm:
-            financial.provisional_overall_cm_pct != null
-              ? Number(financial.provisional_overall_cm_pct)
-              : null,
-          ts: new Date().toISOString(),
-          odc: null,
-        }
-      : null;
   return {
     n,
     state,
@@ -133,11 +120,11 @@ function workingDraftVersion(
     by: UNAVAIL,
     ts: new Date().toISOString(),
     savedSig: null,
-    savedRes,
+    savedRes: null,
     odc: costs,
     legacyODC: false,
-    gm: savedRes?.cm ?? null,
-    gmSource: financial?.status === 'blocked' ? 'api-blocked' : 'api',
+    gm: null,
+    gmSource: 'api',
   };
 }
 

@@ -33,12 +33,14 @@ class DraftSaveService:
                 )
                 self.scope.case_access.authorize(ctx,write=False)
                 draft_id=draft_row['draft_id']
+                state = self.repo.current_state(draft_id)
                 payload = {
                     'draft_id': str(draft_id),
-                    'current_revision': current_revision(self.repo.current_state(draft_id)),
+                    'current_revision': current_revision(state),
                     'draft_status': draft_row['draft_status'],
                     'resources_writable': self.scope.case_access.can_write_resources(ctx),
                     'effective_rates_writable': self.scope.case_access.can_write_effective_rates(ctx),
+                    'draft_saved_at': state['draft'].get('saved_at'),
                 }
                 return WorkingDraftReviseService(self.session, self.principal, self.repo, self.scope).enrich_revision(
                     case_id, draft_row, payload,

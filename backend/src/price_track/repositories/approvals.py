@@ -76,6 +76,18 @@ class ApprovalReadRepository:
             ORDER BY s.sequence_number,s.step_id'''),
             {'case_id': str(case_id), 'actor': str(actor_id)}).mappings()]
 
+    def latest_request_status(self, case_id: UUID) -> str | None:
+        row = self.session.execute(
+            text(
+                '''SELECT TOP (1) r.status FROM pt.approval_request r
+                   JOIN pt.pricing_version v ON v.version_id=r.version_id
+                   WHERE v.case_id=:case_id
+                   ORDER BY r.submitted_at DESC,r.approval_request_id DESC''',
+            ),
+            {'case_id': str(case_id)},
+        ).scalar()
+        return str(row) if row is not None else None
+
     def latest_version_for_draft(self, case_id: UUID, draft_id: UUID):
         return self.session.execute(text('''SELECT TOP (1) version_id,version_number,
             version_status,captured_draft_revision FROM pt.pricing_version

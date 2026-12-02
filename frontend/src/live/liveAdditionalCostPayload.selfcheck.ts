@@ -18,7 +18,16 @@ const row = (patch: Partial<OdcRow>): OdcRow => ({
   ...patch,
 });
 
-assert.equal(validateAndBuildAdditionalCosts([row({})]).costs.length, 0);
+const unchanged = validateAndBuildAdditionalCosts([row({ quantity: '2', unitCost: '10', months: '1' })]);
+assert.equal(unchanged.costs.length, 1);
+assert.equal(unchanged.costs[0]?.quantity, '2');
+const allZero = validateAndBuildAdditionalCosts([
+  row({ quantity: '0', unitCost: '0', months: '0' }),
+]);
+assert.equal(allZero.costs[0]?.quantity, '0');
+const emptyCommit = validateAndBuildAdditionalCosts([row({})]);
+assert.equal(emptyCommit.costs.length, 1);
+assert.equal(emptyCommit.costs[0]?.quantity, '0');
 assert.equal(
   validateAndBuildAdditionalCosts([row({ quantity: '2', unitCost: '100', months: '3' })]).error,
   null,

@@ -24,14 +24,32 @@ export function validateAndBuildAdditionalCosts(staged: OdcRow[]): {
   error: string | null;
 } {
   const costs: ScenarioCostPayload[] = [];
+  const typedRows = staged.filter((row) => row.costTypeId);
+  const anyTypedInput = typedRows.some((row) =>
+    (['quantity', 'unitCost', 'months'] as const).some((k) => rHasInput(row[k])),
+  );
+
   for (const row of staged) {
-    const anyField = (['quantity', 'unitCost', 'months'] as const).some((k) => rHasInput(row[k]));
-    if (!anyField) continue;
     if (!row.costTypeId) {
-      return {
-        costs: [],
-        error: `"${row.item}" is not backed by PT5B additional-cost types on the working draft.`,
-      };
+      if ((['quantity', 'unitCost', 'months'] as const).some((k) => rHasInput(row[k]))) {
+        return {
+          costs: [],
+          error: `"${row.item}" is not backed by PT5B additional-cost types on the working draft.`,
+        };
+      }
+      continue;
+    }
+    const anyField = (['quantity', 'unitCost', 'months'] as const).some((k) => rHasInput(row[k]));
+    if (!anyField) {
+      if (!anyTypedInput && typedRows.length) {
+        costs.push({
+          cost_type_id: row.costTypeId,
+          quantity: '0',
+          unit_cost: '0',
+          months: '0',
+        });
+      }
+      continue;
     }
     const quantity = odcNumber(row.quantity);
     const unit_cost = odcNumber(row.unitCost);

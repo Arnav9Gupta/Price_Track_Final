@@ -7,6 +7,7 @@ import {
   activeStep,
   canEditCase,
   canEditLiveAdditionalCosts,
+  canSaveLiveWorkspace,
   liveEditBlockReason,
   canViewClientCard,
   costOk,
@@ -23,6 +24,7 @@ import { buildCaseCsv } from '../../domain/caseExport';
 import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
 import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
 import { applyDemoRateFieldChange } from '../../live/liveRateInput';
+import { liveWorkspaceSaveBlockedReason } from '../../live/liveWorkspaceSave';
 import { LiveEffortPricingPanel } from '../../live/LiveEffortPricingPanel';
 import { totalsWithRenewalCola } from '../../domain/renewalCola';
 import { TYPES, TBC } from '../../domain/constants';
@@ -141,6 +143,8 @@ export function CaseOverlay() {
   const editable = canEditCase(c, user, ui.open.v, mode, liveCaseBundle);
   const rateFieldsEditable = canEditLiveRateFields(c, user, ui.open.v, mode, liveCaseBundle);
   const additionalEditable = canEditLiveAdditionalCosts(c, user, ui.open.v, db, mode, liveCaseBundle);
+  const workspaceSavable =
+    mode === 'live' ? canSaveLiveWorkspace(c, user, ui.open.v, db, liveCaseBundle) : editable;
   const hist = v.n !== latest(c).n;
   const t = isRenewal(c)
     ? totalsWithRenewalCola(c, v, ui.work, db)
@@ -385,6 +389,10 @@ export function CaseOverlay() {
             disabled={!(user.cls === 'est' && c.est === user.name && v.n === latest(c).n)}
             title="Edit current draft; submitted versions require a revised draft"
             onClick={() => {
+              if (mode === 'live') {
+                document.getElementById('sec-eff')?.scrollIntoView({ block: 'start' });
+                return;
+              }
               if (v.state !== 'Draft' && v.n === latest(c).n) {
                 reviseCase(db, ui, persist, user.name);
                 toast('Revised draft created (Preview Only)');
@@ -653,6 +661,7 @@ export function CaseOverlay() {
               user={user}
               db={db}
               ui={ui}
+              mode={mode}
               setUi={setUi}
               persist={persist}
               onValidateHrPrice={(id) => void handleValidateHrPriceRequest(id)}
@@ -711,10 +720,12 @@ export function CaseOverlay() {
             ui={ui}
             mode={mode}
             editable={editable}
+            workspaceSavable={workspaceSavable}
             rateFieldsEditable={rateFieldsEditable}
             liveCaseBundle={liveCaseBundle}
             openVersion={ui.open.v}
             blockers={blockers}
+            additionalPending={additionalPending}
             onSaveResources={() => {
               if (mode === 'live' && liveActions && ui.work) void liveActions.saveResourceChanges(ui.work);
             }}
@@ -923,6 +934,7 @@ function ReviewSection({
   user,
   db,
   ui,
+  mode,
   setUi,
   persist,
   onValidateHrPrice,
@@ -936,6 +948,7 @@ function ReviewSection({
   user: import('../../domain/types').DemoUser;
   db: import('../../domain/types').AppDatabase;
   ui: import('../../domain/types').UiState;
+  mode: import('../../context/AppDataContext').AppDataMode;
   setUi: (p: Partial<import('../../domain/types').UiState>) => void;
   persist: () => void;
   onValidateHrPrice: (requestId: string) => void;
@@ -959,7 +972,7 @@ function ReviewSection({
       <div className="cardh">
         <b>Review & History</b>
         <span className="mut">Versions: {c.vs.map((x) => 'V' + x.n + ' ' + x.state).join(' · ')}</span>
-        {user.cls === 'est' && c.est === user.name && cur && (
+        {mode !== 'live' && user.cls === 'est' && c.est === user.name && cur && (
           <button type="button" className="btn sm" data-a="revise" onClick={onRevise}>
             Create revised draft
           </button>
@@ -1188,7 +1201,9 @@ function ActionBar({
   ui,
   mode,
   editable,
+  workspaceSavable,
   rateFieldsEditable,
+  additionalPending,
   liveCaseBundle,
   openVersion,
   blockers,
@@ -1206,7 +1221,9 @@ function ActionBar({
   ui: import('../../domain/types').UiState;
   mode: import('../../context/AppDataContext').AppDataMode;
   editable: boolean;
+  workspaceSavable: boolean;
   rateFieldsEditable: boolean;
+  additionalPending: boolean;
   liveCaseBundle?: import('../../context/AppDataContext').LiveCaseBundle | null;
   openVersion: number;
   blockers: ReturnType<typeof runCaseChecks>;
@@ -1237,15 +1254,40 @@ function ActionBar({
     );
   }
 
-  if (editable || (mode === 'live' && rateFieldsEditable)) {
+  if (editable || (mode === 'live' && (rateFieldsEditable || workspaceSavable))) {
     if (mode === 'live') {
       const dirtyTitle = ui.dirty ? 'Save resource changes first' : 'Submit for approval';
       const fullDraftEditor = editable;
+      const blockedReopen = liveWorkspaceSaveBlockedReason(liveCaseBundle?.draftStatus, {
+        permitted: liveCaseBundle?.reopenPermitted,
+        blockReason: liveCaseBundle?.reopenBlockReason,
+      });
+      const workspaceDirty = ui.dirty || additionalPending;
       return (
         <>
-          <span className="mut">{ui.dirty ? '● Unsaved resource changes' : '✔ Resources match server'}</span>
+          <span className="mut">
+            {blockedReopen
+              ? blockedReopen
+              : workspaceDirty
+                ? '● Unsaved workspace changes'
+                : liveCaseBundle?.draftStatus === 'Locked' && liveCaseBundle?.reopenPermitted
+                  ? 'Locked working draft — Save reopens it for revision when authorized'
+                  : '✔ Workspace matches server'}
+          </span>
           <span className="sp" style={{ flex: 1 }} />
-          <button type="button" className="btn" disabled={!ui.dirty} onClick={onSaveResources}>
+          <button
+            type="button"
+            className="btn"
+            disabled={
+              !!blockedReopen || (!workspaceDirty && !fullDraftEditor && !rateFieldsEditable && !workspaceSavable)
+            }
+            title={
+              workspaceDirty
+                ? undefined
+                : 'Save current workspace values (including unchanged Additional Costs)'
+            }
+            onClick={onSaveResources}
+          >
             Save resource changes
           </button>
           {fullDraftEditor ? (
@@ -1253,8 +1295,8 @@ function ActionBar({
               <button
                 type="button"
                 className="btn"
-                disabled={ui.dirty}
-                title={ui.dirty ? 'Save resource rows before capturing draft revision' : 'Capture working draft revision'}
+                disabled={workspaceDirty}
+                title={workspaceDirty ? 'Save resource rows before capturing draft revision' : 'Capture working draft revision'}
                 onClick={onSave}
               >
                 Save draft revision
@@ -1262,7 +1304,7 @@ function ActionBar({
               <button
                 type="button"
                 className="btn p"
-                disabled={ui.dirty || blockers.length > 0}
+                disabled={workspaceDirty || blockers.length > 0}
                 title={blockers[0]?.[1] || dirtyTitle}
                 onClick={onSubmit}
               >
@@ -1322,13 +1364,40 @@ function ActionBar({
       </>
     );
   }
-  if (user.cls === 'est' && c.est === user.name && cur && ['Approved', 'Rework Required', 'Revision Requested'].includes(c.status)) {
+  if (
+    mode !== 'live' &&
+    user.cls === 'est' &&
+    c.est === user.name &&
+    cur &&
+    ['Approved', 'Rework Required', 'Revision Requested'].includes(c.status)
+  ) {
     return (
       <>
         <span className="mut">Submitted snapshots are read-only. Revision creates a new draft under the same opportunity/proposal.</span>
         <span className="sp" style={{ flex: 1 }} />
         <button type="button" className="btn p" onClick={onRevise}>
           Create revised draft V{latest(c).n + 1}
+        </button>
+      </>
+    );
+  }
+  if (
+    mode === 'live' &&
+    liveCaseBundle?.draftStatus &&
+    liveCaseBundle.draftStatus !== 'Editable' &&
+    !workspaceSavable
+  ) {
+    return (
+      <>
+        <span className="mut">
+          {liveWorkspaceSaveBlockedReason(liveCaseBundle.draftStatus, {
+            permitted: liveCaseBundle.reopenPermitted,
+            blockReason: liveCaseBundle.reopenBlockReason,
+          })}
+        </span>
+        <span className="sp" style={{ flex: 1 }} />
+        <button type="button" className="btn" onClick={onClose}>
+          Close
         </button>
       </>
     );

@@ -15,7 +15,8 @@ from price_track.security.dependencies import authenticated_principal, require_p
 require_pricing_case_create = require_permission(PRICING_CASE_CREATE)
 from price_track.services.cases import CaseService
 from price_track.services.drafts import DraftSaveService
-from price_track.schemas.drafts import SaveDraftRequest, SaveDraftResult, DraftRevisionResult
+from price_track.schemas.drafts import SaveDraftRequest, SaveDraftResult, DraftRevisionResult, WorkingDraftReopenResult
+from price_track.services.working_draft_revise import WorkingDraftReviseService
 
 router=APIRouter(dependencies=[Depends(authenticated_principal)])
 
@@ -28,6 +29,12 @@ def draft_revision(case_id: UUID,principal: Principal=Depends(authenticated_prin
 def save_draft(case_id: UUID,payload: SaveDraftRequest,
                principal: Principal=Depends(authenticated_principal),session=Depends(price_session)):
     return DraftSaveService(session,principal).save(case_id,payload.expected_revision)
+
+@router.post('/pricing-cases/{case_id}/draft/reopen', response_model=WorkingDraftReopenResult)
+def reopen_working_draft(case_id: UUID, principal: Principal = Depends(authenticated_principal),
+                         session=Depends(price_session)):
+    """Reopen a Locked Working Draft for revision; does not modify historical pricing versions."""
+    return WorkingDraftReviseService(session, principal).reopen(case_id)
 
 def source(request: Request):return OpportunityReader(request.app.state.databases.project_sessions)
 

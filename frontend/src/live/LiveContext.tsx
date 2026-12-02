@@ -30,7 +30,14 @@ import { buildFinancialCalculateBody } from './liveFinancialCalculate';
 import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
-import { removePersistedResource, syncResourceWork } from './liveResourceSync';
+import { removePersistedResource } from './liveResourceSync';
+import {
+  LiveWorkspaceSaveError,
+  ensureEditableWorkingDraft,
+  liveWorkspaceSaveBlockedReason,
+  saveLiveWorkspace,
+} from './liveWorkspaceSave';
+import { canEditLiveAdditionalCosts } from '../domain/permissions';
 import type { WorkCopy } from '../domain/types';
 import type { ApiOpportunity, ApiPricingCase } from './apiTypes';
 import {
@@ -98,6 +105,8 @@ export function LiveProvider({
   liveCaseBundleRef.current = liveCaseBundle;
   const uiRef = useRef(ui);
   uiRef.current = ui;
+  const dbRef = useRef(db);
+  dbRef.current = db;
   const compareInFlightRef = useRef<string | null>(null);
   const compareFailedAtRef = useRef<Map<string, number>>(new Map());
   const compareErrorToastedRef = useRef<Set<string>>(new Set());
@@ -549,11 +558,63 @@ export function LiveProvider({
       saveResourceChanges: async (work: WorkCopy) => {
         const caseId = ui.open?.id;
         if (!caseId) return;
+        const bundle = liveCaseBundleRef.current;
+        const blocked = liveWorkspaceSaveBlockedReason(bundle?.draftStatus, {
+          permitted: bundle?.reopenPermitted,
+          blockReason: bundle?.reopenBlockReason,
+        });
+        if (blocked) {
+          toast(blocked);
+          return;
+        }
+        const stagedOdc = uiRef.current.additionalDraft ?? work.odc;
+        const c = uiRef.current.open ? findCase(dbRef.current, uiRef.current.open.id) : null;
+        const mappedUser = demoUserForSessionEmail(activeSessionEmail, sessionUserId);
+        const includeAdditionalCosts =
+          !!c &&
+          canEditLiveAdditionalCosts(c, mappedUser, uiRef.current.open?.v ?? null, dbRef.current, 'live', bundle);
+        let draftRevised = false;
         try {
-          await syncResourceWork(caseId, work);
+          const ensured = await ensureEditableWorkingDraft(caseId);
+          draftRevised = ensured.revised;
+          if (draftRevised || ensured.draftStatus !== bundle?.draftStatus) {
+            setLiveCaseBundle((b) =>
+              b
+                ? {
+                    ...b,
+                    draftStatus: ensured.draftStatus,
+                    draftRevision: ensured.currentRevision ?? b.draftRevision,
+                    resourcesWritable: ensured.resourcesWritable,
+                    effectiveRatesWritable: ensured.effectiveRatesWritable,
+                    reopenPermitted: false,
+                    reopenBlockReason: null,
+                  }
+                : b,
+            );
+          }
+          const result = await saveLiveWorkspace(caseId, work, stagedOdc, { includeAdditionalCosts });
+          if (!result.resourcesSaved) throw new Error('Resource save did not complete');
+          if (includeAdditionalCosts && !result.additionalCostsSaved) {
+            throw new LiveWorkspaceSaveError(
+              'Additional Costs could not be saved',
+              { resourcesSaved: true, additionalCostsSaved: false },
+            );
+          }
           await openCaseHydrated(caseId);
-          toast('Resource changes saved');
+          if (draftRevised) {
+            toast('Working draft reopened and workspace saved');
+          } else if (!includeAdditionalCosts && result.resourcesSaved) {
+            toast('Resource changes saved');
+          } else {
+            toast('Workspace saved');
+          }
         } catch (e) {
+          if (e instanceof LiveWorkspaceSaveError && e.resourcesSaved && !e.additionalCostsSaved) {
+            toast(
+              `${liveApiErrorMessage(e)} — resource rows were saved; fix Additional Costs and use Save resource changes again`,
+            );
+            return;
+          }
           toast(liveApiErrorMessage(e));
         }
       },
@@ -746,6 +807,8 @@ export function LiveProvider({
       toast,
       ui.open?.id,
       ui.work,
+      activeSessionEmail,
+      sessionUserId,
     ],
   );
 

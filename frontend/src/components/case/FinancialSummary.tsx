@@ -4,6 +4,7 @@ import { totals, versionSig } from '../../domain/calc';
 import { isRenewal } from '../../domain/deckHelpers';
 import { totalsWithRenewalCola } from '../../domain/renewalCola';
 import { fT, money, pc } from '../../domain/format';
+import { displayMoney } from '../../live/liveDisplay';
 import { costOk, revOk } from '../../domain/permissions';
 import { workSig } from '../../domain/scenario';
 import type { AppDataMode } from '../../context/AppDataContext';
@@ -83,37 +84,95 @@ export function FinancialSummary({
           : `Revenue ${money(v.savedRes.rev)}${cost && v.savedRes.cm != null ? ` · CM ${pc(v.savedRes.cm)}` : ''} · saved ${fT(v.savedRes.ts)}`
         : 'Not saved yet';
   const useClientTotals = mode === 'live' && cost;
+  const finMoney = (n: number | null | undefined) =>
+    n == null || !Number.isFinite(n) ? null : displayMoney(n, mode);
   const heroRevenue = useClientTotals
     ? t.rev == null
       ? 'Not calculated'
-      : money(t.rev)
+      : finMoney(t.rev)!
     : t.rev == null
       ? 'Not calculated'
-      : money(t.rev);
+      : finMoney(t.rev)!;
   const heroCost = useClientTotals
     ? t.cost == null
       ? 'Not calculated'
-      : money(t.cost)
+      : finMoney(t.cost)!
     : cost
       ? t.cost == null
         ? 'Not calculated'
-        : money(t.cost)
+        : finMoney(t.cost)!
       : 'Restricted';
-  const heroCm = useClientTotals ? pc(t.cm) : cost ? pc(t.cm) : 'Restricted';
+  const heroCm =
+    useClientTotals
+      ? formatLiveCm(t.cm)
+      : cost
+        ? mode === 'live'
+          ? formatLiveCm(t.cm)
+          : pc(t.cm)
+        : 'Restricted';
 
-  const liveOnCost = useClientTotals ? null : liveFin?.onshoreResourceCost != null ? formatLiveMoney(liveFin.onshoreResourceCost) : null;
-  const liveOffCost = useClientTotals ? null : liveFin?.offshoreResourceCost != null ? formatLiveMoney(liveFin.offshoreResourceCost) : null;
-  const liveBenchAmount = useClientTotals ? null : liveFin?.benchCost != null ? formatLiveMoney(liveFin.benchCost) : null;
-  const liveTotalCost = useClientTotals ? null : liveFin?.provisionalCost != null ? formatLiveMoney(liveFin.provisionalCost) : null;
-  const liveTotalRev = useClientTotals ? null : liveFin?.provisionalRevenue != null ? formatLiveMoney(liveFin.provisionalRevenue) : null;
+  const liveOnCost = useClientTotals
+    ? t.on.cost == null
+      ? null
+      : finMoney(t.on.cost)
+    : liveFin?.onshoreResourceCost != null
+      ? formatLiveMoney(liveFin.onshoreResourceCost)
+      : null;
+  const liveOffCost = useClientTotals
+    ? t.off.cost == null
+      ? null
+      : finMoney(t.off.cost)
+    : liveFin?.offshoreResourceCost != null
+      ? formatLiveMoney(liveFin.offshoreResourceCost)
+      : null;
+  const benchBaseAmount = useClientTotals
+    ? t.benchBase
+    : liveFin?.benchBaseCost ?? null;
+  const chargeableUnusedAmount = useClientTotals
+    ? t.chargeableUnused
+    : liveFin?.chargeableUnusedCost ?? null;
+  const benchTotalAmount = useClientTotals ? t.bench : liveFin?.benchCost ?? null;
+  const liveTotalCost = useClientTotals
+    ? t.cost == null
+      ? null
+      : finMoney(t.cost)
+    : liveFin?.provisionalCost != null
+      ? formatLiveMoney(liveFin.provisionalCost)
+      : null;
+  const liveTotalRev = useClientTotals
+    ? t.rev == null
+      ? null
+      : finMoney(t.rev)
+    : liveFin?.provisionalRevenue != null
+      ? formatLiveMoney(liveFin.provisionalRevenue)
+      : null;
+  const benchBreakdown = (base: number | null | undefined, chargeable: number | null | undefined, total: number | null | undefined) => {
+    const fmt = (v: number | null | undefined) =>
+      v == null || !Number.isFinite(v) ? unavail(why) : finMoney(v)!;
+    return (
+      <div className="bench-breakdown">
+        <div>
+          <span className="mut">Base</span> {fmt(base)}
+        </div>
+        <div>
+          <span className="mut">Chargeable unused</span> {fmt(chargeable)}
+        </div>
+        <div>
+          <b>Total bench</b> {fmt(total)}
+        </div>
+      </div>
+    );
+  };
   const liveTableCm = useClientTotals
     ? t.cm == null
       ? unavail(why)
-      : pc(t.cm)
+      : formatLiveCm(t.cm)
     : cost
       ? t.cm == null
         ? unavail(why)
-        : pc(t.cm)
+        : mode === 'live'
+          ? formatLiveCm(t.cm)
+          : pc(t.cm)
       : 'Restricted';
 
   const row = (a: [string, ReactNode], b: [string, ReactNode], c2: [string, ReactNode]) => (
@@ -204,29 +263,39 @@ export function FinancialSummary({
             [
               'Onshore cost',
               cost
-                ? liveOnCost ?? (t.on.cost == null ? unavail(why) : money(t.on.cost))
+                ? liveOnCost ?? (t.on.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.on.cost)! : money(t.on.cost))
                 : restricted,
             ],
             [
               'Offshore cost',
               cost
-                ? liveOffCost ?? (t.off.cost == null ? unavail(why) : money(t.off.cost))
+                ? liveOffCost ?? (t.off.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.off.cost)! : money(t.off.cost))
                 : restricted,
             ],
             ['Bench loading %', benchField],
           )}
           {row(
             [
-              'Calculated bench amount',
+              mode === 'live' ? 'Bench loading cost' : 'Calculated bench amount',
               cost
-                ? liveBenchAmount ?? (t.bench == null ? unavail(why) : money(t.bench))
+                ? mode === 'live'
+                  ? benchBreakdown(benchBaseAmount, chargeableUnusedAmount, benchTotalAmount)
+                  : benchTotalAmount == null
+                    ? unavail(why)
+                    : money(benchTotalAmount)
                 : restricted,
             ],
             [
               'Combined total cost',
-              cost ? liveTotalCost ?? (t.cost == null ? unavail(why) : money(t.cost)) : restricted,
+              cost
+                ? liveTotalCost ??
+                  (t.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.cost)! : money(t.cost))
+                : restricted,
             ],
-            ['Total revenue (calculated)', liveTotalRev ?? (t.rev == null ? unavail(why) : money(t.rev))],
+            [
+              'Total revenue (calculated)',
+              liveTotalRev ?? (t.rev == null ? unavail(why) : mode === 'live' ? finMoney(t.rev)! : money(t.rev)),
+            ],
           )}
           {row(
             ['Contribution margin %', liveTableCm],
@@ -253,12 +322,20 @@ export function FinancialSummary({
               {cost
                 ? t.odc?.cost == null
                   ? unavail('Complete the entered Additional Costs')
-                  : money(t.odc.cost)
+                  : mode === 'live'
+                    ? finMoney(t.odc.cost)!
+                    : money(t.odc.cost)
                 : restricted}
             </td>
             <td className="mut">Total project cost · including Additional Costs</td>
             <td className="r">
-              {cost ? (t.cost == null ? unavail('Incomplete') : money(t.cost)) : restricted}
+              {cost
+                ? t.cost == null
+                  ? unavail('Incomplete')
+                  : mode === 'live'
+                    ? finMoney(t.cost)!
+                    : money(t.cost)
+                : restricted}
             </td>
             <td className="mut">Cost treatment</td>
             <td>Additional Costs exclude bench loading</td>

@@ -1,4 +1,5 @@
 import { money, pc } from '../../domain/format';
+import { liveMoney, livePctFromFraction } from '../../live/liveFormatNumbers';
 import { costOk, revOk } from '../../domain/permissions';
 import type { AppDataMode } from '../../context/AppDataContext';
 import type { ApiScenarioComparison } from '../../live/apiTypes';
@@ -23,9 +24,10 @@ function fmtNum(
   const n = Number(val);
   if (!Number.isFinite(n)) return '—';
   const visible = costOk(user, db, mode);
-  if (kind === 'cm') return visible ? pc(n) : 'Restricted';
+  const live = mode === 'live';
+  if (kind === 'cm') return visible ? (live ? livePctFromFraction(n) : pc(n)) : 'Restricted';
   if (kind === 'money' && !revOk(user, db, mode)) return 'Restricted';
-  return money(n);
+  return live ? liveMoney(n) : money(n);
 }
 
 /** Explains provisional_total vs financial-summary when Compare uses scenario engine. */
@@ -109,7 +111,11 @@ export function liveScenarioComparisonRows(
     let diff = '—';
     if (diffVal != null && Number.isFinite(Number(diffVal))) {
       const d = Number(diffVal);
-      diff = d === 0 ? 'No change' : (d > 0 ? '↑ ' : '↓ ') + (kind === 'cm' ? Math.abs(d * 100).toFixed(1) + ' pp' : money(Math.abs(d)));
+      diff =
+        d === 0
+          ? 'No change'
+          : (d > 0 ? '↑ ' : '↓ ') +
+            (kind === 'cm' ? `${Math.round(Math.abs(d * 100))} pp` : (mode === 'live' ? liveMoney(Math.abs(d)) : money(Math.abs(d))));
     } else if (previewBlocked && leftVal == null && rightVal == null) {
       diff = compare.comparison_blockers?.[0] ?? 'Blocked by financial governance';
     }

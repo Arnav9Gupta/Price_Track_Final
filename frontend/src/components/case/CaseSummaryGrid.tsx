@@ -1,4 +1,5 @@
 import { esc, fT, money } from '../../domain/format';
+import { displayMoney } from '../../live/liveDisplay';
 import { latest, revOk } from '../../domain/permissions';
 import { useAppData } from '../../context/AppDataContext';
 import type { PricingCase, Version } from '../../domain/types';
@@ -19,7 +20,7 @@ export function CaseSummaryGrid({ c, v }: { c: PricingCase; v: Version }) {
       label: 'Opportunity amount',
       value: revOk(user)
         ? c.src != null
-          ? `${money(c.src)} ${esc(c.cur || 'USD')}`
+          ? `${displayMoney(c.src, mode)} ${esc(c.cur || 'USD')}`
           : <span className="mut">{esc('—')} {esc(c.cur || 'USD')}</span>
         : 'Restricted',
       tag: source,

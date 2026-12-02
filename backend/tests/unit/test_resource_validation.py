@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from unittest.mock import patch
 from uuid import uuid4
 from decimal import Decimal
 from types import SimpleNamespace
@@ -49,8 +50,9 @@ class Repo:
     def delete(self,draft,id):del self.rows[str(id)]
     def touch(self,*args):pass
 
-def test_resource_crud_and_identity():
-    owner=uuid4();repo=Repo(owner);svc=ResourceService(Session(),SimpleNamespace(user_id=owner),repo)
+@patch('price_track.security.financial_guard.FinancialGuard.can_view_costs', return_value=True)
+def test_resource_crud_and_identity(_mock_fin):
+    owner=uuid4();repo=Repo(owner);svc=ResourceService(Session(),SimpleNamespace(user_id=owner,email='est@example.com'),repo)
     row=svc.mutate(uuid4(),'create',payload=ResourceCreate(**PAYLOAD))
     id=row['draft_resource_id']
     assert len(svc.list(uuid4(),'Offshore'))==0

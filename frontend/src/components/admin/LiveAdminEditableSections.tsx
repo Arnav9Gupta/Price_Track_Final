@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { esc } from '../../domain/format';
+import { displayGmRatio, displayRate, displayPctWhole } from '../../live/liveDisplay';
 import {
   fetchAssignments,
   fetchPricingMaster,
@@ -368,7 +369,9 @@ export function LivePricingMasterEditor({ onColaSaved }: { onColaSaved?: () => v
                         onChange={(e) => setRateDraft((prev) => ({ ...prev, [key]: e.target.value }))}
                       />
                     ) : (
-                      r.cost_per_hour ?? '—'
+                      r.cost_per_hour != null
+                        ? displayRate(Number(r.cost_per_hour), 'live')
+                        : '—'
                     )}
                   </td>
                   <td className="r">
@@ -382,7 +385,9 @@ export function LivePricingMasterEditor({ onColaSaved }: { onColaSaved?: () => v
                         onChange={(e) => setPriceDraft((prev) => ({ ...prev, [key]: e.target.value }))}
                       />
                     ) : (
-                      r.price_per_hour ?? '—'
+                      r.price_per_hour != null
+                        ? displayRate(Number(r.price_per_hour), 'live')
+                        : '—'
                     )}
                   </td>
                 </tr>
@@ -445,7 +450,9 @@ export function LivePricingMasterEditor({ onColaSaved }: { onColaSaved?: () => v
                       onChange={(e) => setColaDraft((prev) => ({ ...prev, [r.region ?? '']: e.target.value }))}
                     />
                   ) : (
-                    r.cola_pct ?? '—'
+                    r.cola_pct != null && Number.isFinite(Number(r.cola_pct))
+                      ? displayPctWhole(Number(r.cola_pct), 'live')
+                      : '—'
                   )}
                 </td>
                 <td>{esc(r.set_by)}</td>
@@ -564,7 +571,13 @@ export function LiveVerticalGmEditor({ onSaved }: { onSaved?: () => void }) {
                       }
                     />
                   ) : (
-                    (key === 'on' ? r.onshore_gm_ratio : key === 'off' ? r.offshore_gm_ratio : r.overall_gm_ratio) ?? '—'
+                    (() => {
+                      const raw =
+                        key === 'on' ? r.onshore_gm_ratio : key === 'off' ? r.offshore_gm_ratio : r.overall_gm_ratio;
+                      return raw != null && Number.isFinite(Number(raw))
+                        ? displayGmRatio(Number(raw), 'live')
+                        : '—';
+                    })()
                   )}
                 </td>
               ))}

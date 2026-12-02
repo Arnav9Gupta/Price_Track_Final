@@ -176,6 +176,7 @@ def preview_inputs(
     money = {side: {'resource_cost': Decimal(0), 'revenue': Decimal(0)}
              for side in ('Onshore', 'Offshore')}
     invalid = False
+    chargeable_unused_total = Decimal(0)
     with localcontext() as ctx:
         ctx.prec = 60
         for row in rows:
@@ -221,6 +222,7 @@ def preview_inputs(
                 continue
             money[side]['resource_cost'] += result.resource_cost
             money[side]['revenue'] += result.revenue
+            chargeable_unused_total += result.chargeable_unused_cost
 
     from price_track.calculations.financial_contract import (
         actual_gm_pct,
@@ -232,6 +234,7 @@ def preview_inputs(
     provisional_total_cost = provisional_total_revenue = provisional_cm = None
     provisional_base_revenue = provisional_net_revenue = None
     cola_applied = discount_applied = None
+    bench = bench_base = None
     if cost_available:
         from price_track.calculations.workbook import require_decimal
 
@@ -239,7 +242,8 @@ def preview_inputs(
         if saved_additional_cost < 0:
             raise HTTPException(422, 'Invalid saved Additional Costs')
         resource_cost = sum((r['resource_cost'] for r in money.values()), Decimal(0))
-        bench = resource_cost * BENCH_RATE
+        bench_base = resource_cost * BENCH_RATE
+        bench = bench_base + chargeable_unused_total
         provisional_total_cost = resource_cost + bench + saved_additional_cost
         provisional_base_revenue = sum((r['revenue'] for r in money.values()), Decimal(0))
         effective_cola = cola_fraction if is_renewal and cola_fraction is not None else None
@@ -286,8 +290,9 @@ def preview_inputs(
         provisional_regions=provisional_regions,
         provisional_onshore_cm_pct=onshore_cm,
         provisional_offshore_cm_pct=offshore_cm,
-        provisional_bench_cost=None if invalid or not rows else
-            sum((r['resource_cost'] for r in money.values()), Decimal(0)) * BENCH_RATE,
+        provisional_bench_cost=bench if cost_available else None,
+        provisional_bench_base_cost=bench_base if cost_available else None,
+        provisional_chargeable_unused_cost=chargeable_unused_total if cost_available else None,
         saved_additional_cost=saved_additional_cost if cost_available else None,
         saved_cost_items=saved_cost_items if cost_available else None,
         provisional_total_cost=provisional_total_cost,

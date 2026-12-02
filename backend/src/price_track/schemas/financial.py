@@ -22,6 +22,8 @@ class FinancialPreview(BaseModel):
     warnings: list[str]
     provisional_regions: dict[str,dict[str,Decimal]]|None=None
     provisional_bench_cost: Decimal|None=None
+    provisional_bench_base_cost: Decimal|None=None
+    provisional_chargeable_unused_cost: Decimal|None=None
     saved_additional_cost: Decimal|None=None
     saved_cost_items: int|None=None
     provisional_total_cost: Decimal|None=None

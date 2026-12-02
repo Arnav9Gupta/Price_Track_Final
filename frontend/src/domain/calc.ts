@@ -1,4 +1,4 @@
-import { CATS, EXPS, HPM } from './constants';
+import { ANNUAL_HOURS, CATS, EXPS, HPM } from './constants';
 import { odcDefaults, odcResult } from './odc';
 import { clone } from './format';
 import { normalizeLiveExperience } from '../live/liveResourceOptions';
@@ -108,7 +108,7 @@ export function resolveReferencePrice(
   return m?.price ?? null;
 }
 
-/** Reference master hourly cost and Annual CTC (reference × 2080) — not editable row rates. */
+/** Reference master hourly cost and Annual CTC (reference × 1920) — master lookup only. */
 export function resolveReferenceCost(
   side: 'Onshore' | 'Offshore',
   cat: string,
@@ -120,7 +120,7 @@ export function resolveReferenceCost(
 
   const fromMaster = pickMasterCost(side, cat, role, exp, db);
   if (fromMaster != null) {
-    return { refCostPerHour: fromMaster, annualCtc: Math.round(fromMaster * 2080) };
+    return { refCostPerHour: fromMaster, annualCtc: Math.round(fromMaster * ANNUAL_HOURS) };
   }
 
   if (db?.costMasterConfigured) return null;
@@ -132,7 +132,7 @@ export function resolveReferenceCost(
 
   const m = lookup(side, catResolved, roleResolved, expResolved, db);
   if (!m) return null;
-  return { refCostPerHour: m.cost, annualCtc: Math.round(m.cost * 2080) };
+  return { refCostPerHour: m.cost, annualCtc: Math.round(m.cost * ANNUAL_HOURS) };
 }
 
 export function costMasterKey(side: 'Onshore' | 'Offshore', cat: string, role: string, exp: string) {
@@ -151,13 +151,13 @@ export function lookup(side: 'Onshore' | 'Offshore', cat: string, role: string, 
   const c = Math.round((on ? 48 + ri * 9 + ej * 12 + ci * 2 : 14 + ri * 3.5 + ej * 4.5 + ci * 0.5) * 100) / 100;
   const p = Math.round(c * (on ? 1.95 : 2.1) * 100) / 100;
   let m = on
-    ? { cost: c, price: p, v: { c1: c, ctc: Math.round(c * 2080), rph: p } }
-    : { cost: c, price: p, v: { c1: p, ctc: Math.round(c * 2080), rph: c } };
+    ? { cost: c, price: p, v: { c1: c, ctc: Math.round(c * ANNUAL_HOURS), rph: p } }
+    : { cost: c, price: p, v: { c1: p, ctc: Math.round(c * ANNUAL_HOURS), rph: c } };
   const entry = db?.costMaster?.[costMasterKey(side, cat, role, exp)];
   if (entry) {
     m = clone(m);
     m.cost = entry.cost;
-    m.v = { ...m.v, ctc: Math.round(entry.cost * 2080) };
+    m.v = { ...m.v, ctc: Math.round(entry.cost * ANNUAL_HOURS) };
     if (on) m.v.c1 = entry.cost;
     else m.v.rph = entry.cost;
   }
@@ -199,13 +199,14 @@ function displayRates(
 ) {
   const on = side === 'Onshore';
   const ref = resolveReferenceCost(side, r.cat, (r.role || r.roleLabel || '').trim(), String(r.exp), db);
+  const annualCtc = Number.isFinite(cost) ? Math.round(cost * ANNUAL_HOURS) : (ref?.annualCtc ?? NaN);
   return {
     cost,
     price,
     v: {
       c1: on ? cost : price,
       rph: on ? price : cost,
-      ctc: ref?.annualCtc ?? NaN,
+      ctc: annualCtc,
     },
     refCost: ref?.refCostPerHour ?? null,
   };
@@ -290,10 +291,12 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
   const available = +r.ppl * +r.mo * HPM;
   const billable = available * (+r.bill / 100);
   const unused = 100 - Number(r.bill);
-  const coveredYes = r.covered === 'Yes' || (unused <= 0 && r.covered !== 'No');
-  const costHours = coveredYes ? available : billable;
-  const cost = Number.isFinite(effCost!) ? costHours * (effCost as number) : undefined;
+  const coveredYes = r.covered === 'Yes';
+  const cost = Number.isFinite(effCost!) ? billable * (effCost as number) : undefined;
   const rev = Number.isFinite(effPrice!) ? billable * (effPrice as number) : undefined;
+  const unusedHours = Math.max(0, available - billable);
+  const chargeableUnused =
+    coveredYes && unused > 0 && Number.isFinite(effCost!) ? unusedHours * (effCost as number) : 0;
   const coveragePending = unused > 0 && r.covered !== 'Yes' && r.covered !== 'No';
 
   const baseline = r.originalSavedCost ?? r.rateSnapshot?.originalCost;
@@ -309,7 +312,7 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
     cost,
     rev,
     unused,
-    unusedCost: coveredYes ? Math.max(0, (cost ?? 0) - (billable * (effCost as number))) : 0,
+    unusedCost: chargeableUnused,
     coveragePending,
     refMissing,
     fixedOverheadWarning,
@@ -322,6 +325,8 @@ export type Totals = {
   off: SideTotals;
   sub: number | null;
   bench: number | null;
+  benchBase: number | null;
+  chargeableUnused: number | null;
   cost: number | null;
   rev: number | null;
   cm: number | null;
@@ -353,6 +358,9 @@ export function totals(
   db?: AppDatabase,
 ): Totals {
   const side = (s: 'Onshore' | 'Offshore', a: ResourceRow[]) => {
+    if (a.length === 0) {
+      return { people: 0, cost: 0, rev: 0, cm: null, n: 0 };
+    }
     const xs = a.map((r) => calcRow(s, r, db));
     const cost = xs.every((x) => x.cost == null) ? null : xs.reduce((p, x) => p + (x.cost ?? 0), 0);
     const rev = xs.every((x) => x.rev == null) ? null : xs.reduce((p, x) => p + (x.rev ?? 0), 0);
@@ -367,10 +375,19 @@ export function totals(
     };
   };
 
+  const onRows = on.map((r) => calcRow('Onshore', r, db));
+  const offRows = off.map((r) => calcRow('Offshore', r, db));
+  const chargeableUnused =
+    [...onRows, ...offRows].every((x) => x.unusedCost == null)
+      ? null
+      : [...onRows, ...offRows].reduce((p, x) => p + (x.unusedCost ?? 0), 0);
   const t: Totals = { rows: on.length + off.length, on: side('Onshore', on), off: side('Offshore', off) } as Totals;
   const sub = t.on.cost != null && t.off.cost != null ? t.on.cost + t.off.cost : null;
   t.sub = sub;
-  t.bench = sub != null && t.rows > 0 ? sub * (+bench || 0) / 100 : null;
+  t.chargeableUnused = chargeableUnused;
+  t.benchBase = sub != null && t.rows > 0 ? sub * (+bench || 0) / 100 : null;
+  t.bench =
+    t.benchBase != null && chargeableUnused != null ? t.benchBase + chargeableUnused : t.benchBase;
   t.resourceCost = sub != null && t.bench != null ? sub + t.bench : null;
 
   const odc = odcResult(odcRows, legacyODC);

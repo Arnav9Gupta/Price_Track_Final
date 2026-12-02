@@ -1,5 +1,6 @@
 import { AWAIT, TYPES } from '../../domain/constants';
 import { esc, fT, money } from '../../domain/format';
+import { displayMoney } from '../../live/liveDisplay';
 import { initials, typeChipClass } from '../../domain/deckHelpers';
 import { canViewClientCard } from '../../domain/permissions';
 import { usePreview } from '../../preview/PreviewContext';
@@ -260,7 +261,7 @@ function CaseCard({
         </div>
         <div className="compact-account-line">
           <b title={c.acc}>{esc(c.acc)}</b>
-          <strong>{c.src != null ? money(c.src) : <span className="mut">{esc('—')}</span>}</strong>
+          <strong>{c.src != null ? displayMoney(c.src, mode) : <span className="mut">{esc('—')}</span>}</strong>
         </div>
         <div className="compact-facts">
           <div>
@@ -293,11 +294,11 @@ function CaseCard({
         <div className="compact-commercial">
           <div>
             <span className="lb">Calculated revenue</span>
-            <b>{calcRevTxt(c, user, db)}</b>
+            <b>{calcRevTxt(c, user, db, mode)}</b>
           </div>
           <div>
             <span className="lb">Approved quote</span>
-            <b>{quoteTxt(c, user)}</b>
+            <b>{quoteTxt(c, user, mode)}</b>
           </div>
         </div>
       </div>
@@ -373,9 +374,9 @@ function CaseTable({
                 <td>{esc(c.cap)}</td>
                 <td>{c.bu}</td>
                 {mode !== 'live' ? <td>{esc(c.est)}</td> : null}
-                <td className="r">{money(c.src)}</td>
-                <td className="r">{calcRevTxt(c, user, db)}</td>
-                <td className="r">{quoteTxt(c, user)}</td>
+                <td className="r">{displayMoney(c.src, mode)}</td>
+                <td className="r">{calcRevTxt(c, user, db, mode)}</td>
+                <td className="r">{quoteTxt(c, user, mode)}</td>
                 <td>
                   <button type="button" className="btn p sm" onClick={() => onOpen(c.id)}>
                     Open

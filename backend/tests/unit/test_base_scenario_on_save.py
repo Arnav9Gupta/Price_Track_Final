@@ -33,6 +33,16 @@ class FakeCaseRepo:
         }
 
 
+class FakeCaseRepository:
+    """Avoid SQLAlchemy session usage inside DraftSaveService.save."""
+
+    def __init__(self, _session, case_repo: FakeCaseRepo):
+        self._case_repo = case_repo
+
+    def get(self, case_id):
+        return self._case_repo.get(case_id)
+
+
 class FakeScenarioRepo:
     def __init__(self):
         self.case = str(uuid4())
@@ -52,7 +62,6 @@ class FakeScenarioRepo:
             category_snapshot='Analytics',
             role_ref='Analyst',
             experience_snapshot='3-5 yrs',
-            experience_snapshot='Senior',
             location_type='Remote',
             people=Decimal('2'),
             months=Decimal('6'),
@@ -223,8 +232,12 @@ def test_first_complete_save_creates_one_base():
     repo = FakeScenarioRepo()
     svc = draft_service(repo)
     fake_case = FakeCaseRepo(ROLLOUT, repo.creator)
+
+    def case_repo_factory(session):
+        return FakeCaseRepository(session, fake_case)
+
     with (
-        patch.object(CaseRepository, 'get', lambda self, cid: fake_case.get(cid)),
+        patch('price_track.services.drafts.CaseRepository', side_effect=case_repo_factory),
         patch(POLICY_ROLLOUT_PATCH, return_value=ROLLOUT),
     ):
         rev = current_revision(repo.current_state(repo.draft))
@@ -240,8 +253,12 @@ def test_repeated_save_does_not_duplicate_base():
     repo = FakeScenarioRepo()
     svc = draft_service(repo)
     fake_case = FakeCaseRepo(ROLLOUT, repo.creator)
+
+    def case_repo_factory(session):
+        return FakeCaseRepository(session, fake_case)
+
     with (
-        patch.object(CaseRepository, 'get', lambda self, cid: fake_case.get(cid)),
+        patch('price_track.services.drafts.CaseRepository', side_effect=case_repo_factory),
         patch(POLICY_ROLLOUT_PATCH, return_value=ROLLOUT),
     ):
         rev = current_revision(repo.current_state(repo.draft))

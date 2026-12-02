@@ -12,6 +12,7 @@ from price_track.calculations.workbook import EffortInputs, effort, require_deci
 BENCH_RATE = Decimal('0.05')  # FIN-03 confirmed
 ONSHORE_GM_TARGET = Decimal('0.35')
 OFFSHORE_GM_TARGET = Decimal('0.40')
+ANNUAL_HOURS = Decimal('1920')  # 160 hours/month × 12 months
 
 
 @dataclass(frozen=True)
@@ -32,18 +33,40 @@ class ApprovedResourceResult:
     resource_cost: Decimal
     revenue: Decimal
     cm_pct: Decimal | None
+    chargeable_unused_cost: Decimal
 
 
 @dataclass(frozen=True)
 class ApprovedProjectResult:
     regions: dict[str, dict[str, Decimal | None]]
     resource_cost: Decimal
+    bench_base_cost: Decimal
+    chargeable_unused_cost: Decimal
     bench_cost: Decimal
     saved_additional_cost: Decimal
     total_cost: Decimal
     total_revenue: Decimal
     overall_cm_pct: Decimal | None
     gm_targets: dict[str, Decimal]
+
+
+def chargeable_unused_cost(
+    committed_hours: Decimal,
+    billability_pct: Decimal,
+    effective_cost_rate: Decimal,
+    *,
+    covered: bool,
+) -> Decimal:
+    """Project-level chargeable unused capacity (excluded from resource line cost)."""
+    if not covered:
+        return Decimal(0)
+    require_decimal(committed_hours, billability_pct, effective_cost_rate)
+    unused_fraction = Decimal(1) - billability_pct
+    if unused_fraction <= 0:
+        return Decimal(0)
+    with localcontext() as ctx:
+        ctx.prec = 60
+        return committed_hours * unused_fraction * effective_cost_rate
 
 
 def calculate_resource(row: ApprovedResourceInput) -> ApprovedResourceResult:
@@ -59,13 +82,23 @@ def calculate_resource(row: ApprovedResourceInput) -> ApprovedResourceResult:
     with localcontext() as ctx:
         ctx.prec = 60
         h = effort(row.effort_inputs)
-        # Yes (covered): project bears unused hours → cost on all committed (available) hours.
-        # No: cost on billable hours only.
-        cost_hours = h['committed_hours'] if row.unused_capacity_covered else h['billable_hours']
-        cost = cost_hours * row.effective_cost_rate
+        cost = h['billable_hours'] * row.effective_cost_rate
         revenue = h['billable_hours'] * row.effective_price_rate
-        return ApprovedResourceResult(row.side, h['committed_hours'], h['billable_hours'],
-                                      cost, revenue, contribution_margin(cost, revenue))
+        chargeable = chargeable_unused_cost(
+            h['committed_hours'],
+            row.effort_inputs.billability_pct,
+            row.effective_cost_rate,
+            covered=row.unused_capacity_covered,
+        )
+        return ApprovedResourceResult(
+            row.side,
+            h['committed_hours'],
+            h['billable_hours'],
+            cost,
+            revenue,
+            contribution_margin(cost, revenue),
+            chargeable,
+        )
 
 
 def calculate_project(rows: list[ApprovedResourceInput], *, saved_additional_cost: Decimal) -> ApprovedProjectResult:
@@ -79,19 +112,31 @@ def calculate_project(rows: list[ApprovedResourceInput], *, saved_additional_cos
         ctx.prec = 60
         regions = {side: {'resource_cost': Decimal(0), 'revenue': Decimal(0), 'cm_pct': None}
                    for side in ('Onshore', 'Offshore')}
+        chargeable_total = Decimal(0)
         for row in rows:
             result = calculate_resource(row)
             regions[result.side]['resource_cost'] += result.resource_cost
             regions[result.side]['revenue'] += result.revenue
+            chargeable_total += result.chargeable_unused_cost
         for data in regions.values():
             data['cm_pct'] = contribution_margin(data['resource_cost'], data['revenue'])
         resource_cost = sum((d['resource_cost'] for d in regions.values()), Decimal(0))
         revenue = sum((d['revenue'] for d in regions.values()), Decimal(0))
-        bench = resource_cost * BENCH_RATE
-        total_cost = resource_cost + bench + saved_additional_cost
-        return ApprovedProjectResult(regions, resource_cost, bench, saved_additional_cost,
-                                     total_cost, revenue, contribution_margin(total_cost, revenue),
-                                     {'Onshore': ONSHORE_GM_TARGET, 'Offshore': OFFSHORE_GM_TARGET})
+        bench_base = resource_cost * BENCH_RATE
+        bench_total = bench_base + chargeable_total
+        total_cost = resource_cost + bench_total + saved_additional_cost
+        return ApprovedProjectResult(
+            regions,
+            resource_cost,
+            bench_base,
+            chargeable_total,
+            bench_total,
+            saved_additional_cost,
+            total_cost,
+            revenue,
+            contribution_margin(total_cost, revenue),
+            {'Onshore': ONSHORE_GM_TARGET, 'Offshore': OFFSHORE_GM_TARGET},
+        )
 
 
 def display_usd(amount: Decimal, *, rounding: str) -> Decimal:

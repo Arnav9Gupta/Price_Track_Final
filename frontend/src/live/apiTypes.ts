@@ -124,6 +124,8 @@ export type ApiFinancialPreview = {
   actual_overall_gm_pct?: string | null;
   quote_blockers?: string[];
   provisional_bench_cost?: string | null;
+  provisional_bench_base_cost?: string | null;
+  provisional_chargeable_unused_cost?: string | null;
   provisional_regions?: Record<
     string,
     { resource_cost?: string | number | null; revenue?: string | number | null }

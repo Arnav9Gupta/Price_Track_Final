@@ -44,12 +44,14 @@ def test_provisional_overall_only_regional_unchanged():
     r = preview_inputs(uuid4(), D('160'), [resource(), resource('Offshore')],
                        saved_additional_cost=D('1000'), saved_cost_items=4)
     assert r.status == 'blocked' and r.total_cost is None
-    assert r.provisional_regions['Onshore']['resource_cost'] == D('8000')
-    assert r.provisional_regions['Offshore']['resource_cost'] == D('8000')
-    assert r.provisional_bench_cost == D('800')
-    assert r.provisional_total_cost == D('17800')
+    assert r.provisional_regions['Onshore']['resource_cost'] == D('6400')
+    assert r.provisional_regions['Offshore']['resource_cost'] == D('6400')
+    assert r.provisional_bench_base_cost == D('640')
+    assert r.provisional_chargeable_unused_cost == D('3200')
+    assert r.provisional_bench_cost == D('3840')
+    assert r.provisional_total_cost == D('17640')
     assert r.provisional_total_revenue == D('25600')
-    assert r.provisional_overall_cm_pct == (D('25600') - D('17800')) / D('25600')
+    assert r.provisional_overall_cm_pct == (D('25600') - D('17640')) / D('25600')
     assert r.saved_cost_items == 4
     assert r.projected_onshore_gm_pct == D('0.35')
     assert r.projected_offshore_gm_pct == D('0.40')

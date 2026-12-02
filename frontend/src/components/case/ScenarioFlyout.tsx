@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { VALUE_POLICY } from '../../domain/constants';
 import { esc, fT, money, pc } from '../../domain/format';
+import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
 import { costOk, canEditCase, revOk, demoRateEditable } from '../../domain/permissions';
 import { currentDraftScenarioResult, formatScenarioMetric } from '../../live/liveScenarioMappers';
 import { displayScenarioLabel } from '../../live/liveScenarioNaming';
@@ -610,7 +611,7 @@ function cell(
   if (kind === 'rev' && !revOk(user, db, mode)) return 'Restricted';
   if ((kind === 'cost' || kind === 'cm') && !costOk(user, db, mode)) return 'Restricted';
   if (val == null) return '—';
-  return kind === 'cm' ? pc(val) : money(val);
+  return kind === 'cm' ? displayPcFraction(val, mode) : displayMoney(val, mode);
 }
 
 function scenarioGm(ref: number) {

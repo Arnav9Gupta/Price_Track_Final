@@ -122,7 +122,7 @@ def test_p2_sql_01_provisional_snapshot_persistence(sandbox):
     assert len(costs)==1 and costs[0]['total_cost']==D(20) and costs[0]['quantity']==D(2)
     preview=session.execute(text('SELECT * FROM pt.version_provisional_result WHERE version_id=:v'),{'v':version}).mappings().one()
     assert preview['financial_status']=='Blocked' and json.loads(preview['blockers_json'])
-    assert json.loads(preview['preview_json'])['projected_onshore_gm_pct'] is None
+    assert str(json.loads(preview['preview_json'])['projected_onshore_gm_pct']) == '0.35'
     assert session.scalar(text('SELECT COUNT_BIG(*) FROM pt.version_financial_result WHERE version_id=:v'),{'v':version})==0
     assert session.scalar(text('SELECT COUNT_BIG(*) FROM pt.approval_request WHERE version_id=:v'),{'v':version})==0
 

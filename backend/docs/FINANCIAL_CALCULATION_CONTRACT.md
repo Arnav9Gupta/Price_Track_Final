@@ -1,102 +1,114 @@
-# Financial Calculation Contract (Live Mode)
+# Financial Calculation Contract (Live Mode v2)
 
-Authoritative rules for Pricing Track Live Mode financial calculations, Financial Summary, and What-If Simulator. **Bench Loading is out of scope** — consume existing bench output only; do not change bench formulas.
+Authoritative rules for Pricing Track **Live Mode** financial calculations, Financial Summary, resource tables, What-If Simulator, and reconciliation with `POST /draft/financial-calculate`. **Frontend Preview / prototype HTML are out of scope** (may retain legacy 2080-hour reference display).
+
+Historical approved versions and saved scenario `financial_preview` snapshots are frozen; do not recompute them with new master rates or formulas.
 
 ## Source of truth
 
 | Layer | Role |
 |-------|------|
-| `backend/src/price_track/calculations/approved_core.py` | Resource and project cost/revenue (backend) |
+| `backend/src/price_track/calculations/approved_core.py` | Resource hours, cost, revenue, chargeable unused, project bench |
 | `backend/src/price_track/calculations/financial_contract.py` | COLA/discount order, regional CM, actual GM, fixed-overhead warnings |
-| `backend/src/price_track/services/financial.py` | Draft financial-summary preview (persisted rows + committed Additional Costs) |
+| `backend/src/price_track/services/financial.py` | Draft financial-summary / `financial-calculate` (persisted resources + committed Additional Costs) |
 | `frontend/src/domain/calc.ts` | Immediate UI calculations (must match backend semantics) |
 | `frontend/src/domain/financialContract.ts` | Client parity helpers |
+| `frontend/src/live/liveFormatNumbers.ts` | Live **display** rounding only |
 
-Historical approved versions and saved scenario `financial_preview` snapshots are frozen; do not recompute them with new master rates.
+## Annual CTC
 
-## Reference vs effective rates
+- **Annual hours** = 160 × 12 = **1920** (`ANNUAL_HOURS`).
+- **Annual CTC ($)** = **Effective Cost $/hr × 1920** (recalculates immediately when effective cost changes).
+- **Cost $/hr** = Annual CTC / 1920 when editing from CTC (where supported).
+- **Price $/hr changes do not change Annual CTC.**
+- Default effective rates come from SQL Pricing Master (`cost_per_hour`, `price_per_hour`); Category / Role / Experience resolve reference keys.
+- Manual override policy unchanged (`demoRateInputs`, effective columns on draft resources).
+- Remove 2080-hour annualization from Live calculations (Preview may still show 2080 in prototype paths).
 
-- **Reference master cost** → `pt.master_cost_rate.cost_per_hour` (or prototype lookup when master not configured).
-- **Reference master price** → `pt.master_cost_rate.price_per_hour` when column present; else prototype selling grid.
-- **Annual CTC** = reference master cost × **2080** (read-only; never uses effective cost).
-- **Effective cost/price** = `pt.draft_resource.effective_*`; editable on working drafts.
-- **Original saved cost** = baseline for fixed-overhead warning (50% threshold).
+## Resource-level (Onshore and Offshore identical)
 
-Missing reference CTC → display **Reference missing**; Total Cost/Revenue still compute from effective rates when effort inputs are valid.
+| Metric | Formula |
+|--------|---------|
+| Available hours | People × Months × Hours per month (160 MVP) |
+| Billable hours | Available × Billability % |
+| Unused capacity % | 100% − Billability % |
+| Unused capacity hours | Available × Unused capacity % |
+| Total resource cost | **Billable hours × Effective cost $/hr** |
+| Total resource revenue | **Billable hours × Effective price $/hr** |
+| Effort (person-months) | People × Months |
 
-## Unused capacity (`unused_capacity_covered` / UI `covered`)
+Resource cost **never** includes unused capacity hours in the row total, regardless of Yes/No on chargeable unused.
 
-| UI | SQL bool | Total cost hours |
-|----|----------|------------------|
-| Yes | `true` | Available = People × Months × 160 |
-| No | `false` | Billable = Available × Billability |
+## Chargeable unused capacity
 
-Total Revenue always uses **billable** hours × effective price. Changing price does not affect cost; changing CTC does not affect revenue.
+- **Yes** (`unused_capacity_covered` = true):  
+  Chargeable unused cost = People × Months × 160 × Unused capacity % × Effective cost $/hr  
+- **No**: Chargeable unused cost = 0  
+- At 100% billability, chargeable unused = 0.  
+- Added **only** to project **Total Bench Loading Cost** (see below).  
+- Excluded from: row Total Cost, regional resource cost subtotals, regional CM/GM.  
+- **Total revenue** unchanged when toggling Yes/No.  
+- Do not double-count; preserve stored Yes/No flags (no auto-invert).
 
-100% billability: coverage choice does not change cost hours.
+## Bench loading
 
-## Effort
+- **Base bench** = (Onshore resource cost + Offshore resource cost) × **Bench loading %** (approved Step 6E: fixed **5%** in `approved_core.BENCH_RATE` for calculation engine).
+- **Total bench loading cost** = Base bench + **Σ chargeable unused** (all resources).
+- `provisional_bench_base_cost` and `provisional_chargeable_unused_cost` exposed separately on financial preview; `provisional_bench_cost` = sum.
 
-- Hours per month = **160** (from `pt.working_draft.hours_per_month` on backend).
-- Billability stored as **fraction** in SQL (0.80 = UI 80%).
+**Known discrepancy (report only — business decision required):**
 
-## Totals
+| Path | Bench % source |
+|------|----------------|
+| Live Financial Summary UI (`work.bench`, `calc.ts` totals) | Editable working-draft / workspace value (e.g. 5, 10, …) |
+| Backend `preview_inputs` / `approved_core` | Fixed `BENCH_RATE = 5%` (`financial.py`; not `working_draft.bench_loading_pct`) |
+| What-If saved scenarios | Snapshot `bench_loading_pct` at save; compare engine rejects non-5% for provisional totals |
 
-- **Regional resource cost/revenue** — sum of rows per side; regional CM = (rev − cost) / rev (resource only).
-- **Bench** — existing **5%** of combined resource cost (unchanged implementation).
-- **Total project cost** = resource + bench + **committed** Additional Costs (PT5B_1–4).
-- **Final net revenue** (Renewals) — COLA on base resource revenue, then discount; see `financial_contract.apply_cola_and_discount`.
+**Decision needed:** Either (A) wire `bench_loading_pct` from SQL into backend preview while keeping chargeable-unused aggregation, or (B) lock the UI bench control to read-only 5% to match Step 6E, or (C) formally allow variable bench in backend and retire the scenario `BENCH_BLOCKER`. No silent change applied in this release.
+
+## Regional
+
+- Regional resource cost / revenue = sum of row totals per side.  
+- Regional CM % = ((Revenue − Resource cost) / Revenue) × 100 — **excludes** bench, chargeable unused, Additional Costs.  
+- **Actual GM** = Regional CM × vertical GM ratio (`pt.vertical_gm_ratio`); **Overall actual GM** = Overall CM × overall ratio.  
+- **Projected GM**: Onshore 35%, Offshore 40% (fixed).  
+- Guard zero revenue (no NaN/Infinity).
+
+## Overall / project
+
+- Base total revenue = Onshore revenue + Offshore revenue.  
+- Renewals: **COLA** then **discount** on eligible net revenue (`apply_cola_and_discount`).  
+- **Total project cost** = Onshore resource cost + Offshore resource cost + Total bench loading cost + **committed** Additional Costs (PT5B_1–4).  
+- **Overall CM %** = ((Final net revenue − Total project cost) / Final net revenue) × 100.  
+- Additional Costs affect Overall CM/GM only.  
+- Fixed-overhead warning when effective cost ≤ 50% of original saved cost.
 
 ## Additional Costs
 
-- Item total = Quantity × Unit Cost × Months.
-- Unsaved staging edits do not affect Financial Summary totals.
-- Empty committed set ⇒ **zero** additional cost (no FIN-05 block for new drafts).
+- Item total = Quantity × Unit Cost × Months.  
+- Unsaved staging **must not** affect committed financial totals.  
+- Empty committed set ⇒ zero additional cost.
 
-## Governance blockers vs calculation
+## Dynamic dependencies (Live UI)
 
-- FIN-05 remains when additional-cost metadata is inconsistent (partial save).
-- FIN-06/07/12 are **warnings** for preview; they do not null valid provisional totals.
-- Official quote approval remains governed separately (`status: blocked` on API).
+Financial values recalculate on input change without Save Resource Changes / Save Draft. Client `calc.ts` is authoritative for **unsaved** resource rows; backend `financial-calculate` reconciles with out-of-order response protection. Changing unused-capacity Yes/No updates bench and overall metrics only (not row cost/revenue or regional CM).
 
 ## What-If Simulator
 
-- Uses same `preview_inputs` / `approved_core` for saved scenarios.
-- Base Scenario = last saved working draft snapshot; Current Draft = live workspace (`calc.ts` + committed ODC).
-- Apply Scenario is explicit; save does not apply.
+Same formulas as workspace; Base Scenario = last saved draft snapshot; Current Draft = live inputs. Scenario Save ≠ Apply. Compare metrics use whole-number display; CM deltas in **percentage points**. Historical saved scenario numbers are not recomputed with current master rates.
 
-## SQL (development)
+## Live display formatting
 
-Execution order (each APPLY file has its own `@CONFIRM_APPLY`):
+- Round **for display only** via `liveFormatNumbers` (money, rates, percentages → whole numbers).  
+- Full precision retained in calculation and SQL storage.  
+- Editable inputs keep underlying fractional values when focused/edited.
 
-1. `local_dev_master_price_column_preview.sql` / `_apply.sql`
-2. `local_dev_master_missing_nine_cost_preview.sql` / `_apply.sql`
-3. Selling-price seed (after price column) — use administration UI or future `local_dev_master_selling_price_*` scripts
-4. Optional Vertical GM master seed (when table created)
+## Governance
 
-Preserve existing 87 cost rows; idempotent inserts only.
+- `status: blocked` on official quote until approval workflow satisfied.  
+- FIN-05 additional-cost metadata failures block overall totals.  
+- Do not modify deployed master seeds (96 cost, 96 price, vertical GM, COLA rule) from application code.
 
-## Net revenue (Renewals)
+## Mandatory acceptance tests
 
-- **Base revenue** = sum of regional resource revenues (billable × effective price).
-- **COLA** (Renewals only, when `version_cola` snapshot or active rule applies): base × (1 + cola_fraction).
-- **Discount** (from `working_draft.discount_pct`, fraction 0–1): result × (1 − discount).
-- **Overall CM** = (total project cost − final net revenue) / final net revenue.
-- **Regional CM** excludes bench and Additional Costs.
-
-## Actual vs projected GM
-
-- **Projected**: fixed 35% Onshore, 40% Offshore (illustrative).
-- **Actual**: Regional CM × normalized ratio from `pt.vertical_gm_ratio` when configured for `working_draft.vertical`.
-- Missing ratio → actual GM null; calculation blockers vs `quote_blockers` separated (`FIN-07` on quote only).
-
-## Pricing Master
-
-- `cost_per_hour` and `price_per_hour` on `pt.master_cost_rate`.
-- Reference Annual CTC from cost only; defaults apply to new rows without overwriting saved effective rates.
-
-## Known limitations
-
-- Live financial-summary GET reflects **persisted** resources until save; Financial Summary UI uses **immediate** `calc.ts` for current inputs.
-- Scenario engine may reject non-5% bench snapshots (by design).
-- Actual GM requires Vertical GM Master data; projected GM fixed at 35% / 40%.
+Implemented in `backend/tests/unit/test_approved_core.py` and `frontend/src/domain/calc.contract.selfcheck.ts` (Tests 1–8).

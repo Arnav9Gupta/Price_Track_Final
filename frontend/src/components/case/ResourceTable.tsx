@@ -18,10 +18,10 @@ import { livePctDisplay } from '../../live/liveFormatNumbers';
 import {
   annualCtcFromEffective,
   columnRateKind,
-  demoInputKind,
   effectiveCostPrice,
   isRateInputColumn,
 } from '../../live/resourceTableColumns';
+import { rateInputDisplayValue } from '../../live/liveRateInput';
 import { costOk } from '../../domain/permissions';
 import type { AppDataMode } from '../../context/AppDataContext';
 import type { DemoUser, AppDatabase, ResourceRow, WorkCopy } from '../../domain/types';
@@ -90,17 +90,6 @@ function financialCell(
   }
 
   return '—';
-}
-
-function rateInputValue(side: Side, r: ResourceRow, colKey: string, db: AppDatabase): string {
-  const kind = demoInputKind(side, colKey);
-  if (!kind) return '';
-  const manual = r.demoRateInputs?.[kind];
-  if (manual != null && Number.isFinite(Number(manual))) return String(manual);
-  const x = calcRow(side, r, db);
-  const val = kind === 'cost' ? x.m?.cost : x.m?.price;
-  if (val != null && Number.isFinite(val)) return String(val);
-  return '';
 }
 
 export function ResourceTable({
@@ -328,20 +317,23 @@ export function ResourceTable({
             {demoRateEd && isRateInputColumn(side, colKey) ? (
               <input
                 className="ed n"
-                type="number"
-                min={0}
-                step="any"
+                type={mode === 'live' ? 'text' : 'number'}
+                inputMode={mode === 'live' ? 'decimal' : undefined}
+                min={mode === 'live' ? undefined : 0}
+                step={mode === 'live' ? undefined : 'any'}
                 data-demo-rate={`${side}|${i}|${colKey}`}
-                value={liveInputNum(
-                  mode,
-                  rateInputValue(side, r, colKey, db),
-                  focusedField === inputKey(i, colKey),
-                )}
+                value={(() => {
+                  const raw = rateInputDisplayValue(side, r, colKey, db);
+                  const focused = focusedField === inputKey(i, colKey);
+                  return mode === 'live' && !focused ? liveInputNum(mode, raw, false) : raw;
+                })()}
                 onFocus={() => setFocusedField(inputKey(i, colKey))}
                 onBlur={() => setFocusedField((cur) => (cur === inputKey(i, colKey) ? null : cur))}
                 onChange={(e) => {
-                  const kind = demoInputKind(side, colKey);
-                  if (kind) onChange(side, i, `demoRate:${kind}`, e.target.value);
+                  const kind = columnRateKind(side, colKey);
+                  if (kind === 'cost' || kind === 'price') {
+                    onChange(side, i, `demoRate:${kind}`, e.target.value);
+                  }
                 }}
               />
             ) : (

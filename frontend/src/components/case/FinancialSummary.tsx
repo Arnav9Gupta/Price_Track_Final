@@ -53,11 +53,6 @@ export function FinancialSummary({
   const liveFin = mode === 'live' ? parseLiveFinancial(apiFinancial ?? null) : null;
   const permissionBlockers =
     liveFin?.blockers.filter((b) => /financial permission/i.test(b)) ?? [];
-  const fin05Blockers = liveFin?.blockers.filter((b) => b.startsWith('FIN-05')) ?? [];
-  const governanceBlockers =
-    liveFin?.blockers.filter(
-      (b) => !/financial permission/i.test(b) && !b.startsWith('FIN-05'),
-    ) ?? [];
   const t = isRenewal(c)
     ? totalsWithRenewalCola(c, v, work, db)
     : totals(work.on, work.off, work.bench, work.odc, work.legacyODC, work.legacyAdditionalCost, db);
@@ -207,21 +202,6 @@ export function FinancialSummary({
       {mode === 'live' && permissionBlockers.length ? (
         <div className="note e" role="status" style={{ marginBottom: 6 }}>
           Cost visibility: {permissionBlockers.join(' · ')} — run financial_view grant or sign in with financial permission.
-        </div>
-      ) : null}
-      {mode === 'live' && fin05Blockers.length ? (
-        <div className="note i" role="status" style={{ marginBottom: 6 }}>
-          Save Additional Costs on the case (zero allowed) to unlock provisional project totals: {fin05Blockers.join(' · ')}
-        </div>
-      ) : null}
-      {mode === 'live' && governanceBlockers.length ? (
-        <div className="note i" role="status" style={{ marginBottom: 6 }}>
-          Official quote governance (provisional totals may still apply): {governanceBlockers.join(' · ')}
-        </div>
-      ) : null}
-      {mode === 'live' && liveFin?.warnings.length ? (
-        <div className="note i" role="status" style={{ marginBottom: 6 }}>
-          {liveFin.warnings.join(' · ')}
         </div>
       ) : null}
       {coveragePending && (

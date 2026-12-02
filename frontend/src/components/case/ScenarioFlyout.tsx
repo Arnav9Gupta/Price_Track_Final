@@ -3,6 +3,8 @@ import { VALUE_POLICY } from '../../domain/constants';
 import { esc, fT, money, pc } from '../../domain/format';
 import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
 import { costOk, canEditCase, revOk, demoRateEditable, canEditLiveRateFields } from '../../domain/permissions';
+import { applyDemoRateFieldChange } from '../../live/liveRateInput';
+import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
 import { currentDraftScenarioResult, formatScenarioMetric } from '../../live/liveScenarioMappers';
 import { displayScenarioLabel } from '../../live/liveScenarioNaming';
 import {
@@ -128,13 +130,19 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
     const next = { ...base, on: [...base.on], off: [...base.off] };
     const arr = side === 'Onshore' ? next.on : next.off;
-    const row = { ...arr[index], [field]: value } as (typeof arr)[0];
-    if (field === 'cat') {
-      row.role = '';
-      row.exp = '';
+    let row = { ...arr[index] } as (typeof arr)[0];
+    if (field.startsWith('demoRate:')) {
+      const kind = field.split(':')[1] as 'cost' | 'price';
+      row = { ...row, ...applyDemoRateFieldChange(row, kind, value, mode) };
+    } else {
+      Object.assign(row, { [field]: value });
+      if (field === 'cat') {
+        row.role = '';
+        row.exp = '';
+      }
+      if (field === 'role') row.exp = '';
     }
-    if (field === 'role') row.exp = '';
-    arr[index] = row;
+    arr[index] = mode === 'live' ? applyMasterDefaultsOnEdit(side, row, field, db) : row;
     if (mode === 'live') setUi({ scenarioStagingWork: next });
     else setUi({ work: next, dirty: true });
   };

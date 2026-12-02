@@ -23,6 +23,7 @@ class DraftRevisionResult(BaseModel):
     effective_rates_writable: bool
     reopen_permitted: bool = False
     reopen_block_reason: str | None = None
+    draft_saved_at: datetime | None = None
 
 
 class WorkingDraftReopenResult(DraftRevisionResult):

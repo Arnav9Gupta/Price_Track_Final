@@ -9,6 +9,7 @@ import { costOk, revOk } from '../../domain/permissions';
 import { workSig } from '../../domain/scenario';
 import type { AppDataMode } from '../../context/AppDataContext';
 import { formatLiveCm, formatLiveMoney, parseLiveFinancial } from '../../live/liveFinancial';
+import { formatLiveSavedCalculation } from '../../live/liveSavedCalculation';
 import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../../domain/types';
 
 const SIMULATION_ICON = (
@@ -36,6 +37,8 @@ export function FinancialSummary({
   editable,
   mode = 'preview',
   apiFinancial,
+  savedFinancial,
+  draftSavedAt,
   onBench,
   onOpenSimulation,
 }: {
@@ -47,6 +50,8 @@ export function FinancialSummary({
   editable: boolean;
   mode?: AppDataMode;
   apiFinancial?: Record<string, unknown> | null;
+  savedFinancial?: Record<string, unknown> | null;
+  draftSavedAt?: string | null;
   onBench: (v: string) => void;
   onOpenSimulation: () => void;
 }) {
@@ -67,12 +72,8 @@ export function FinancialSummary({
     (r) => r.bill !== '' && r.bill != null && Number(r.bill) < 100 && !['Yes', 'No'].includes(r.covered || ''),
   );
   const savedText =
-    mode === 'live' && liveFin
-      ? liveFin.blockers.length
-        ? `Backend blocked: ${liveFin.blockers.slice(0, 2).join(' · ')}`
-        : `SQL provisional revenue ${formatLiveMoney(liveFin.provisionalRevenue)}${
-            liveFin.provisionalCm != null ? ` · CM ${formatLiveCm(liveFin.provisionalCm)}` : ''
-          }`
+    mode === 'live'
+      ? formatLiveSavedCalculation(savedFinancial, draftSavedAt)
       : v.savedRes
         ? v.savedRes.rev == null
           ? 'Saved with incomplete inputs (unavailable)'

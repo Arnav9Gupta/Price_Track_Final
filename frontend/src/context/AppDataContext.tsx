@@ -20,6 +20,9 @@ export type LiveCaseBundle = {
   reopenPermitted: boolean | null;
   reopenBlockReason: string | null;
   financial: Record<string, unknown> | null;
+  /** Persisted summary (GET financial-summary); drives Saved Calculation only. */
+  savedFinancial: Record<string, unknown> | null;
+  draftSavedAt: string | null;
   approvalReadiness: Record<string, unknown> | null;
   approvalHistory: unknown[] | null;
   agreementStatus: Record<string, unknown> | null;

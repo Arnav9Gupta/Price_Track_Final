@@ -78,10 +78,16 @@ export function fixedAdditionalNotes(rows: OdcRow[]): OdcRow[] {
 
 const ADDITIONAL_FIELDS = ['quantity', 'unitCost', 'months'] as const;
 
+function normalizeAdditionalField(value: unknown): string {
+  if (value === '' || value == null) return '';
+  const n = Number(value);
+  return Number.isFinite(n) ? String(n) : String(value).trim();
+}
+
 function normalizeAdditionalRows(rows: OdcRow[]): string {
   return rows
-    .map((r) => ADDITIONAL_FIELDS.map((k) => String(r[k] ?? '').trim()).join('\t'))
-  .join('\n');
+    .map((r) => ADDITIONAL_FIELDS.map((k) => normalizeAdditionalField(r[k])).join('\t'))
+    .join('\n');
 }
 
 /** True when staged Additional Costs differ from last committed work copy (Live + Preview). */

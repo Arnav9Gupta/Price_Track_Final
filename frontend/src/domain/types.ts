@@ -30,6 +30,8 @@ export type ResourceRow = {
   scenarioPinnedRate?: boolean;
   demoRateOverride?: boolean;
   demoRateInputs?: { cost?: number | null; price?: number | null };
+  /** Live controlled hourly-rate text while editing (preserves empty/partial input). */
+  demoRateInputText?: { cost?: string; price?: string };
 };
 
 export type OdcRow = {

@@ -22,6 +22,7 @@ import { runCaseChecks } from '../../domain/caseChecks';
 import { buildCaseCsv } from '../../domain/caseExport';
 import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
 import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
+import { applyDemoRateFieldChange } from '../../live/liveRateInput';
 import { LiveEffortPricingPanel } from '../../live/LiveEffortPricingPanel';
 import { totalsWithRenewalCola } from '../../domain/renewalCola';
 import { TYPES, TBC } from '../../domain/constants';
@@ -153,20 +154,7 @@ export function CaseOverlay() {
     const row = { ...arr[index] };
     if (field.startsWith('demoRate:')) {
       const kind = field.split(':')[1] as 'cost' | 'price';
-      const parsed = value === '' ? null : Number(value);
-      row.demoRateInputs = { ...row.demoRateInputs, [kind]: parsed };
-      row.demoRateOverride = true;
-      if (mode === 'live') {
-        const snap = { ...(row.rateSnapshot ?? {}) };
-        if (kind === 'cost' && parsed != null && Number.isFinite(parsed)) snap.cost = parsed;
-        if (kind === 'price' && parsed != null && Number.isFinite(parsed)) snap.price = parsed;
-        if (
-          (snap.cost != null && Number.isFinite(snap.cost)) ||
-          (snap.price != null && Number.isFinite(snap.price))
-        ) {
-          row.rateSnapshot = snap;
-        }
-      }
+      Object.assign(row, applyDemoRateFieldChange(row, kind, value, mode));
     } else {
       Object.assign(row, { [field]: value });
       if (field === 'cat') {
@@ -345,27 +333,6 @@ export function CaseOverlay() {
     </div>
   );
 
-  const resourceCount = (ui.work?.on.length ?? 0) + (ui.work?.off.length ?? 0);
-  const liveIntegrationNote =
-    mode === 'live' ? (
-      <div className="note i" role="status" style={{ margin: '8px 12px' }}>
-        Live FastAPI · SQL Server-backed draft. Working draft: <b>{resourceCount}</b> resource row(s) in the UI.
-        {resourceCount === 0 && !liveCaseLoading ? (
-          <>
-            {' '}
-            If you expected rows, check Network for <code>/draft/resources</code> (403 = assignment; 500 = API/schema).
-          </>
-        ) : null}
-        {liveCaseLoading ? ' · Refreshing case…' : ''}
-        {liveCaseBundle?.financial && (liveCaseBundle.financial as { blockers?: string[] }).blockers?.length ? (
-          <>
-            {' '}
-            Financial blockers: {(liveCaseBundle.financial as { blockers: string[] }).blockers.join(' · ')}
-          </>
-        ) : null}
-      </div>
-    ) : null;
-
   return (
     <div id="ov" className="on" role="dialog" aria-modal="true" aria-label="Manage pricing case">
       <div className={`win${ui.overlayExpanded ? ' expanded' : ''}`}>
@@ -504,7 +471,6 @@ export function CaseOverlay() {
                 <b>Historical version V{v.n}</b> — read-only snapshot. Current version is V{latest(c).n}. History is never overwritten.
               </div>
             )}
-            {liveIntegrationNote}
             <CaseSummaryGrid c={c} v={v} />
             <section className="sec" id="sec-eff">
               <div className="cardh">

@@ -228,6 +228,16 @@ function effectiveRates(
   r: ResourceRow,
   db?: AppDatabase,
 ): { cost: number | null; price: number | null; fromMaster: { cost: number; price: number } | null } {
+  if (r.demoRateOverride) {
+    let cost: number | null = null;
+    let price: number | null = null;
+    const di = r.demoRateInputs;
+    if (di?.cost != null && Number.isFinite(Number(di.cost))) cost = Number(di.cost);
+    else if (r.rateSnapshot?.cost != null && Number.isFinite(r.rateSnapshot.cost)) cost = r.rateSnapshot.cost;
+    if (di?.price != null && Number.isFinite(Number(di.price))) price = Number(di.price);
+    else if (r.rateSnapshot?.price != null && Number.isFinite(r.rateSnapshot.price)) price = r.rateSnapshot.price;
+    return { cost, price, fromMaster: null };
+  }
   const snap = ratesFromSnapshot(r, side);
   if (snap) {
     return { cost: snap.cost, price: snap.price, fromMaster: null };
@@ -309,11 +319,17 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
     };
   }
 
-  const refMissing =
+  let refMissing =
     resolveReferenceCost(side, r.cat, role, String(r.exp), db) == null &&
     !!r.cat &&
     !!role &&
     !!normalizeLiveExperience(String(r.exp));
+  if (
+    (hasManualRateInput(r) || r.demoRateOverride) &&
+    (Number.isFinite(effCost as number) || Number.isFinite(effPrice as number))
+  ) {
+    refMissing = false;
+  }
 
   const displayCost = effCost ?? NaN;
   const displayPrice = effPrice ?? NaN;

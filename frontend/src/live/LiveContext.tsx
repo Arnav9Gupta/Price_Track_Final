@@ -22,6 +22,7 @@ import {
   switchDevPersona,
   postApprovalSubmit,
   postFinancialCalculate,
+  fetchAdditionalCosts,
   putAdditionalCosts,
   saveDraftRevision,
 } from '../services/liveApiAdapter';
@@ -38,7 +39,8 @@ import {
   normalizeOpportunityList,
   normalizePricingCaseList,
 } from './apiNormalize';
-import { emptyLiveDatabase, mapDashboardCase, mapOpportunityIndex, normalizeOpportunityKey } from './liveMappers';
+import { emptyLiveDatabase, mapAdditionalCosts, mapDashboardCase, mapOpportunityIndex, normalizeOpportunityKey } from './liveMappers';
+import type { ApiAdditionalCost } from './apiTypes';
 import { hydratePricingCase } from './hydrateCase';
 import { buildResourceOverrides, overridesToCreateBody } from './liveScenarioPayload';
 import {
@@ -571,9 +573,47 @@ export function LiveProvider({
         }
         additionalSaveInFlight.current = true;
         try {
-          await putAdditionalCosts(caseId, { expected_revision: rev, costs });
-          await openCaseHydrated(caseId);
-          setUi({ additionalDraft: null });
+          const result = await putAdditionalCosts(caseId, { expected_revision: rev, costs });
+          const costsRaw = await fetchAdditionalCosts(caseId);
+          const rows = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];
+          const odc = mapAdditionalCosts(rows);
+          const priorWork = uiRef.current.work;
+          const mergedWork =
+            priorWork && uiRef.current.open?.id === caseId ? { ...priorWork, odc } : null;
+          setUi((prev) => {
+            if (!prev.work || prev.open?.id !== caseId) return prev;
+            return {
+              ...prev,
+              work: { ...prev.work, odc },
+              additionalDraft: null,
+            };
+          });
+          if (mergedWork) {
+            const body = buildFinancialCalculateBody(mergedWork);
+            const seq = ++stagedFinancialSeqRef.current;
+            try {
+              const fin = await postFinancialCalculate(caseId, body);
+              if (seq === stagedFinancialSeqRef.current) {
+                setLiveCaseBundle((b) =>
+                  b
+                    ? {
+                        ...b,
+                        financial: fin as Record<string, unknown>,
+                        draftRevision: result.current_revision ?? b.draftRevision,
+                      }
+                    : b,
+                );
+              }
+            } catch {
+              setLiveCaseBundle((b) =>
+                b ? { ...b, draftRevision: result.current_revision ?? b.draftRevision } : b,
+              );
+            }
+          } else {
+            setLiveCaseBundle((b) =>
+              b ? { ...b, draftRevision: result.current_revision ?? b.draftRevision } : b,
+            );
+          }
           toast('Additional Costs saved');
         } catch (e) {
           toast(liveApiErrorMessage(e));

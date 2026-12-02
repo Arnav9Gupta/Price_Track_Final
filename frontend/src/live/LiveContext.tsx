@@ -28,6 +28,10 @@ import {
 } from '../services/liveApiAdapter';
 import { buildFinancialCalculateBody } from './liveFinancialCalculate';
 import { saveAdditionalCostsOnly } from './liveAdditionalCostsSave';
+import { refreshWorkspaceFinancialPreview } from './liveAdditionalCostsAfterSave';
+import { captureResourceBaseline } from './liveResourceBaseline';
+import { liveWorkspacePending, liveResourcesDirty } from './liveWorkspaceDomains';
+import { additionalCostsPending } from '../domain/odc';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
 import { removePersistedResource } from './liveResourceSync';
@@ -415,11 +419,13 @@ export function LiveProvider({
         const c = pricingCase;
         const v = latest(c);
         const work = openCaseWork(c, v);
+        const baseline = captureResourceBaseline(work);
         setUi((prev) => ({
           navStack: prev.open ? prev.navStack : [...prev.navStack, snapshotNav(prev)],
           open: { id, v: v.n, an: anchor },
           work,
           dirty: false,
+          persistedResourceSig: baseline,
           menu: null,
           additionalDraft: null,
           additionalExpanded: false,
@@ -547,6 +553,15 @@ export function LiveProvider({
           toast('Draft revision unavailable from API');
           return;
         }
+        const pending = liveWorkspacePending(
+          uiRef.current.work,
+          uiRef.current.persistedResourceSig,
+          uiRef.current.additionalDraft,
+        );
+        if (pending) {
+          toast('Save resource changes first — workspace inputs are not fully persisted');
+          return;
+        }
         try {
           await saveDraftRevision(caseId, rev);
           toast('Working draft revision saved');
@@ -627,7 +642,6 @@ export function LiveProvider({
           return;
         }
         if (additionalSaveInFlight.current) return;
-        const resourceDirty = uiRef.current.dirty;
         additionalSaveInFlight.current = true;
         try {
           const { result, costsRaw } = await saveAdditionalCostsOnly(
@@ -638,15 +652,35 @@ export function LiveProvider({
           );
           const rows = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];
           const odc = mapAdditionalCosts(rows);
+          let workAfterOdc: WorkCopy | null = null;
           setUi((prev) => {
             if (!prev.work || prev.open?.id !== caseId) return prev;
+            const nextWork: WorkCopy = {
+              ...prev.work,
+              on: prev.work.on,
+              off: prev.work.off,
+              odc,
+            };
+            workAfterOdc = nextWork;
+            const dirty = liveResourcesDirty(nextWork, prev.persistedResourceSig);
             return {
               ...prev,
-              work: { ...prev.work, odc },
+              work: nextWork,
               additionalDraft: null,
-              dirty: resourceDirty,
+              dirty,
+              persistedResourceSig: prev.persistedResourceSig,
             };
           });
+          if (workAfterOdc) {
+            const fin = await refreshWorkspaceFinancialPreview(
+              { postFinancialCalculate },
+              caseId,
+              workAfterOdc,
+            );
+            if (fin) {
+              setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
+            }
+          }
           setLiveCaseBundle((b) =>
             b
               ? {
@@ -681,6 +715,15 @@ export function LiveProvider({
       submitForApproval: async () => {
         const caseId = ui.open?.id;
         if (!caseId) return;
+        const pending = liveWorkspacePending(
+          uiRef.current.work,
+          uiRef.current.persistedResourceSig,
+          uiRef.current.additionalDraft,
+        );
+        if (pending) {
+          toast('Save resource changes first — workspace inputs are not fully persisted');
+          return;
+        }
         try {
           await postApprovalSubmit(caseId);
         } catch (e) {

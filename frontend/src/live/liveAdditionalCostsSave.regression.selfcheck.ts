@@ -118,10 +118,12 @@ const saveBlock = liveContextSource.slice(
   liveContextSource.indexOf('saveAdditionalCosts: async'),
   liveContextSource.indexOf('deleteResourceRow: async'),
 );
-assert.doesNotMatch(saveBlock, /postFinancialCalculate|buildFinancialCalculateBody|syncResourceWork|openCaseHydrated/);
+assert.doesNotMatch(saveBlock, /syncResourceWork|openCaseHydrated|saveLiveWorkspace|saveResourceChanges/);
+assert.match(saveBlock, /refreshWorkspaceFinancialPreview/);
+assert.match(saveBlock, /persistedResourceSig/);
 assert.doesNotMatch(saveBlock, /savedFinancial|draftSavedAt/);
 assert.match(saveBlock, /saveAdditionalCostsOnly/);
-assert.match(saveBlock, /dirty: resourceDirty/);
+assert.match(saveBlock, /liveResourcesDirty/);
 
 // Test I: AdditionalCosts.tsx uses type="button" and stopPropagation
 const additionalCostsSource = readFileSync(join(__dir, '../components/case/AdditionalCosts.tsx'), 'utf8');

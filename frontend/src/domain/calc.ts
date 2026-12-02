@@ -181,13 +181,17 @@ function sqlBackedResourceRow(r: ResourceRow): boolean {
   return !!role && !r.cat;
 }
 
-function ratesFromSnapshot(r: ResourceRow, side: 'Onshore' | 'Offshore') {
+function ratesFromSnapshot(r: ResourceRow, _side: 'Onshore' | 'Offshore') {
   const snap = r.rateSnapshot;
   if (!snap) return null;
-  const cost = Number.isFinite(snap.cost) ? snap.cost : null;
-  const price = Number.isFinite(snap.price) ? snap.price : null;
-  if (cost == null || price == null) return null;
+  const cost = snap.cost != null && Number.isFinite(snap.cost) ? snap.cost : null;
+  const price = snap.price != null && Number.isFinite(snap.price) ? snap.price : null;
+  if (cost == null && price == null) return null;
   return { cost, price, v: {} as Record<string, number> };
+}
+
+function hasEffectiveRateSource(r: ResourceRow, side: 'Onshore' | 'Offshore'): boolean {
+  return ratesFromSnapshot(r, side) != null || hasManualRateInput(r);
 }
 
 function displayRates(
@@ -195,11 +199,10 @@ function displayRates(
   r: ResourceRow,
   cost: number,
   price: number,
-  db?: AppDatabase,
+  _db?: AppDatabase,
 ) {
   const on = side === 'Onshore';
-  const ref = resolveReferenceCost(side, r.cat, (r.role || r.roleLabel || '').trim(), String(r.exp), db);
-  const annualCtc = Number.isFinite(cost) ? Math.round(cost * ANNUAL_HOURS) : (ref?.annualCtc ?? NaN);
+  const annualCtc = Number.isFinite(cost) ? Math.round(cost * ANNUAL_HOURS) : NaN;
   return {
     cost,
     price,
@@ -208,8 +211,16 @@ function displayRates(
       rph: on ? price : cost,
       ctc: annualCtc,
     },
-    refCost: ref?.refCostPerHour ?? null,
   };
+}
+
+function hasManualRateInput(r: ResourceRow): boolean {
+  const d = r.demoRateInputs;
+  if (!d) return false;
+  return (
+    (d.cost != null && Number.isFinite(Number(d.cost))) ||
+    (d.price != null && Number.isFinite(Number(d.price)))
+  );
 }
 
 function effectiveRates(
@@ -221,8 +232,23 @@ function effectiveRates(
   if (snap) {
     return { cost: snap.cost, price: snap.price, fromMaster: null };
   }
+  if (r.demoRateInputs) {
+    const c = r.demoRateInputs.cost;
+    const p = r.demoRateInputs.price;
+    return {
+      cost: c != null && Number.isFinite(Number(c)) ? Number(c) : null,
+      price: p != null && Number.isFinite(Number(p)) ? Number(p) : null,
+      fromMaster: null,
+    };
+  }
   if (r.scenarioPinnedRate && r.rateSnapshot) {
-    return { cost: r.rateSnapshot.cost, price: r.rateSnapshot.price, fromMaster: null };
+    const cost = r.rateSnapshot.cost;
+    const price = r.rateSnapshot.price;
+    return {
+      cost: cost != null && Number.isFinite(cost) ? cost : null,
+      price: price != null && Number.isFinite(price) ? price : null,
+      fromMaster: null,
+    };
   }
   const role = (r.role || r.roleLabel || '').trim();
   const cat = r.cat.trim();
@@ -243,19 +269,17 @@ function effectiveRates(
 }
 
 export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDatabase): CalcRowResult {
-  if (r.demoRateOverride && r.demoRateInputs && ['cost', 'price'].some((k) => r.demoRateInputs![k as 'cost' | 'price'] == null)) {
-    return { err: 'input', m: r.rateSnapshot ?? null };
-  }
-
   const role = (r.role || r.roleLabel || '').trim();
-  const savedRates = ratesFromSnapshot(r, side) != null;
-  if (!savedRates) {
+  const manualRates = hasManualRateInput(r);
+  const rateSource = hasEffectiveRateSource(r, side);
+
+  if (!rateSource) {
     if (!sqlBackedResourceRow(r)) {
       if (!r.cat || !role || !r.exp) return { err: 'select' };
     } else if (!role) {
       return { err: 'select' };
     }
-  } else if (!role) {
+  } else if (!rateSource && manualRates && !role && sqlBackedResourceRow(r)) {
     return { err: 'select' };
   }
 
@@ -263,8 +287,12 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
   let effCost = rates.cost;
   let effPrice = rates.price;
   if (r.demoRateInputs) {
-    if (r.demoRateInputs.cost != null) effCost = Number(r.demoRateInputs.cost);
-    if (r.demoRateInputs.price != null) effPrice = Number(r.demoRateInputs.price);
+    if (r.demoRateInputs.cost != null && Number.isFinite(Number(r.demoRateInputs.cost))) {
+      effCost = Number(r.demoRateInputs.cost);
+    }
+    if (r.demoRateInputs.price != null && Number.isFinite(Number(r.demoRateInputs.price))) {
+      effPrice = Number(r.demoRateInputs.price);
+    }
   }
 
   const bad =
@@ -281,12 +309,21 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
     };
   }
 
-  const ref = resolveReferenceCost(side, r.cat, role, String(r.exp), db);
-  const refMissing = ref == null && !!r.cat && !!role && !!normalizeLiveExperience(String(r.exp));
+  const refMissing =
+    resolveReferenceCost(side, r.cat, role, String(r.exp), db) == null &&
+    !!r.cat &&
+    !!role &&
+    !!normalizeLiveExperience(String(r.exp));
 
-  const displayCost = effCost ?? ref?.refCostPerHour ?? 0;
-  const displayPrice = effPrice ?? resolveReferencePrice(side, r.cat, role, String(r.exp), db) ?? 0;
-  const m = displayRates(side, r, displayCost, displayPrice, db);
+  const displayCost = effCost ?? NaN;
+  const displayPrice = effPrice ?? NaN;
+  const m = displayRates(
+    side,
+    r,
+    Number.isFinite(displayCost) ? displayCost : NaN,
+    Number.isFinite(displayPrice) ? displayPrice : NaN,
+    db,
+  );
 
   const available = +r.ppl * +r.mo * HPM;
   const billable = available * (+r.bill / 100);

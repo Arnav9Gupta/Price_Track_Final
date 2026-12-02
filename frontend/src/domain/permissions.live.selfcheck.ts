@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { canEditLiveAdditionalCosts, costOk, revOk } from './permissions';
+import { canEditLiveAdditionalCosts, canEditLiveRateFields, costOk, revOk } from './permissions';
 import type { AppDatabase, DemoUser, PricingCase } from './types';
 
 const db = { costPerm: { hr1: true } } as unknown as AppDatabase;
@@ -44,6 +44,26 @@ assert.equal(
   }),
   false,
   'financial_view alone must not enable Additional Costs write',
+);
+
+const rateBundle = {
+  draftStatus: 'Editable',
+  resourcesWritable: false,
+  effectiveRatesWritable: true,
+  draftRevision: null,
+  financial: null,
+  approvalReadiness: null,
+  approvalHistory: null,
+  agreementStatus: null,
+  versions: [],
+  scenarios: null,
+} as import('../context/AppDataContext').LiveCaseBundle;
+
+assert.equal(canEditLiveRateFields(caseStub, hr, 1, 'live', rateBundle), true, 'HR may edit rates via dev effective_rates_writable');
+assert.equal(
+  canEditLiveRateFields(caseStub, hr, 1, 'live', { ...rateBundle, effectiveRatesWritable: false }),
+  false,
+  'HR blocked when server denies effective rate write',
 );
 
 console.log('permissions.live.selfcheck: ok');

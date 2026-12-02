@@ -139,6 +139,22 @@ export function demoRateEditable(
   );
 }
 
+/** Live Cost/Price $/hr — editable working draft with resource write or dev effective-rate policy. */
+export function canEditLiveRateFields(
+  c: PricingCase,
+  user: DemoUser,
+  openVersion: number | null,
+  mode: 'preview' | 'live',
+  liveBundle?: LiveCaseBundle | null,
+): boolean {
+  if (mode !== 'live') return demoRateEditable(c, openVersion, mode);
+  if (!canEditLiveWorkingDraft(c, openVersion)) return false;
+  if (liveBundle?.draftStatus && liveBundle.draftStatus !== 'Editable') return false;
+  if (liveBundle?.resourcesWritable === true) return true;
+  if (liveBundle?.effectiveRatesWritable === true) return true;
+  return false;
+}
+
 export function costOk(user: DemoUser, db: AppDatabase, mode: 'preview' | 'live' = 'preview'): boolean {
   const granted = !!db.costPerm[user.id];
   if (mode === 'live') return granted;

@@ -137,6 +137,9 @@ export type ApiFinancialPreview = {
 export type ApiDraftRevision = {
   draft_id: string;
   current_revision: string;
+  draft_status?: string;
+  resources_writable?: boolean;
+  effective_rates_writable?: boolean;
 };
 
 export type ApiScenarioHeader = {

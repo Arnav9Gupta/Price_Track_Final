@@ -5,7 +5,11 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from price_track.config import get_settings
-from price_track.policies.local_dev_nine_personas import dev_persona_shared_case_read_enabled, is_nine_persona_email
+from price_track.policies.local_dev_nine_personas import (
+    dev_persona_effective_rate_write_enabled,
+    dev_persona_shared_case_read_enabled,
+    is_nine_persona_email,
+)
 from price_track.repositories.access_control import AccessControlRepository
 from price_track.repositories.case_assignments import CaseAssignmentRepository
 from price_track.security.case_permissions import (
@@ -71,6 +75,20 @@ class CaseAccessService:
         if self._tech_coe_assigned(ctx):
             return True
         return self.access_control.user_has_permission(self.principal.user_id, PRICING_CASE_WRITE)
+
+    def can_write_effective_rates(self, ctx: CaseAccessContext) -> bool:
+        """Hourly rate PATCH on editable drafts (full resource write or local-dev nine-persona policy)."""
+        if ctx.draft_status != 'Editable':
+            return False
+        if self.can_write_resources(ctx):
+            return True
+        email = getattr(self.principal, 'email', None)
+        if not email or not is_nine_persona_email(email):
+            return False
+        try:
+            return dev_persona_effective_rate_write_enabled(get_settings(), email)
+        except Exception:
+            return False
 
     def authorize(self, ctx: CaseAccessContext, *, write: bool) -> None:
         """Raise HTTPException when access is not authorized."""

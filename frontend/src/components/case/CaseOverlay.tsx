@@ -10,7 +10,7 @@ import {
   liveEditBlockReason,
   canViewClientCard,
   costOk,
-  demoRateEditable,
+  canEditLiveRateFields,
   latest,
   myStep,
   revOk,
@@ -138,6 +138,7 @@ export function CaseOverlay() {
   }
   const { case: c, version: v } = open;
   const editable = canEditCase(c, user, ui.open.v, mode, liveCaseBundle);
+  const rateFieldsEditable = canEditLiveRateFields(c, user, ui.open.v, mode, liveCaseBundle);
   const additionalEditable = canEditLiveAdditionalCosts(c, user, ui.open.v, db, mode, liveCaseBundle);
   const hist = v.n !== latest(c).n;
   const t = isRenewal(c)
@@ -152,9 +153,20 @@ export function CaseOverlay() {
     const row = { ...arr[index] };
     if (field.startsWith('demoRate:')) {
       const kind = field.split(':')[1] as 'cost' | 'price';
-      row.demoRateInputs = { ...row.demoRateInputs, [kind]: value === '' ? null : Number(value) };
+      const parsed = value === '' ? null : Number(value);
+      row.demoRateInputs = { ...row.demoRateInputs, [kind]: parsed };
       row.demoRateOverride = true;
-      row.scenarioPinnedRate = true;
+      if (mode === 'live') {
+        const snap = { ...(row.rateSnapshot ?? {}) };
+        if (kind === 'cost' && parsed != null && Number.isFinite(parsed)) snap.cost = parsed;
+        if (kind === 'price' && parsed != null && Number.isFinite(parsed)) snap.price = parsed;
+        if (
+          (snap.cost != null && Number.isFinite(snap.cost)) ||
+          (snap.price != null && Number.isFinite(snap.price))
+        ) {
+          row.rateSnapshot = snap;
+        }
+      }
     } else {
       Object.assign(row, { [field]: value });
       if (field === 'cat') {
@@ -562,7 +574,7 @@ export function CaseOverlay() {
                   onRetryLoad={mode === 'live' && liveActions ? () => void liveActions.reloadOpenCase() : undefined}
                   user={user}
                   db={db}
-                  demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v, mode)}
+                  demoRateEd={canEditLiveRateFields(c, user, ui.open!.v, mode, liveCaseBundle)}
                   onChange={editRow}
                   onAdd={() => setUi({ work: addResourceRow(ui.work!, 'Onshore'), dirty: true })}
                   onDup={(i) => {
@@ -586,7 +598,7 @@ export function CaseOverlay() {
                   onRetryLoad={mode === 'live' && liveActions ? () => void liveActions.reloadOpenCase() : undefined}
                   user={user}
                   db={db}
-                  demoRateEd={user.cls !== 'hr' && demoRateEditable(c, ui.open!.v, mode)}
+                  demoRateEd={canEditLiveRateFields(c, user, ui.open!.v, mode, liveCaseBundle)}
                   onChange={editRow}
                   onAdd={() => setUi({ work: addResourceRow(ui.work!, 'Offshore'), dirty: true })}
                   onDup={(i) => {
@@ -733,6 +745,7 @@ export function CaseOverlay() {
             ui={ui}
             mode={mode}
             editable={editable}
+            rateFieldsEditable={rateFieldsEditable}
             liveCaseBundle={liveCaseBundle}
             openVersion={ui.open.v}
             blockers={blockers}
@@ -1209,6 +1222,7 @@ function ActionBar({
   ui,
   mode,
   editable,
+  rateFieldsEditable,
   liveCaseBundle,
   openVersion,
   blockers,
@@ -1226,6 +1240,7 @@ function ActionBar({
   ui: import('../../domain/types').UiState;
   mode: import('../../context/AppDataContext').AppDataMode;
   editable: boolean;
+  rateFieldsEditable: boolean;
   liveCaseBundle?: import('../../context/AppDataContext').LiveCaseBundle | null;
   openVersion: number;
   blockers: ReturnType<typeof runCaseChecks>;
@@ -1256,9 +1271,10 @@ function ActionBar({
     );
   }
 
-  if (editable) {
+  if (editable || (mode === 'live' && rateFieldsEditable)) {
     if (mode === 'live') {
       const dirtyTitle = ui.dirty ? 'Save resource changes first' : 'Submit for approval';
+      const fullDraftEditor = editable;
       return (
         <>
           <span className="mut">{ui.dirty ? '● Unsaved resource changes' : '✔ Resources match server'}</span>
@@ -1266,20 +1282,52 @@ function ActionBar({
           <button type="button" className="btn" disabled={!ui.dirty} onClick={onSaveResources}>
             Save resource changes
           </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={ui.dirty}
-            title={ui.dirty ? 'Save resource rows before capturing draft revision' : 'Capture working draft revision'}
-            onClick={onSave}
-          >
-            Save draft revision
+          {fullDraftEditor ? (
+            <>
+              <button
+                type="button"
+                className="btn"
+                disabled={ui.dirty}
+                title={ui.dirty ? 'Save resource rows before capturing draft revision' : 'Capture working draft revision'}
+                onClick={onSave}
+              >
+                Save draft revision
+              </button>
+              <button
+                type="button"
+                className="btn p"
+                disabled={ui.dirty || blockers.length > 0}
+                title={blockers[0]?.[1] || dirtyTitle}
+                onClick={onSubmit}
+              >
+                Submit for approval
+              </button>
+              {blockers.length > 0 && (
+                <span className="scenario-submit-reason" role="status">
+                  Submit unavailable: {blockers[0][1]}
+                  {blockers.length > 1 ? ` · ${blockers.length - 1} more check(s)` : ''}
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="mut">Hourly rate edits only — full resource edits require Tech COE or pricing:case:write</span>
+          )}
+        </>
+      );
+    }
+    if (editable) {
+      return (
+        <>
+          <span className="mut">{ui.dirty ? '● Unsaved changes' : '✔ Draft saved'}</span>
+          <span className="sp" style={{ flex: 1 }} />
+          <button type="button" className="btn" disabled={!ui.dirty} onClick={onSave}>
+            Save draft
           </button>
           <button
             type="button"
             className="btn p"
             disabled={ui.dirty || blockers.length > 0}
-            title={blockers[0]?.[1] || dirtyTitle}
+            title={blockers[0]?.[1] || (ui.dirty ? 'Save draft first' : 'Submit for approval')}
             onClick={onSubmit}
           >
             Submit for approval
@@ -1293,30 +1341,6 @@ function ActionBar({
         </>
       );
     }
-    return (
-      <>
-        <span className="mut">{ui.dirty ? '● Unsaved changes' : '✔ Draft saved'}</span>
-        <span className="sp" style={{ flex: 1 }} />
-        <button type="button" className="btn" disabled={!ui.dirty} onClick={onSave}>
-          Save draft
-        </button>
-        <button
-          type="button"
-          className="btn p"
-          disabled={ui.dirty || blockers.length > 0}
-          title={blockers[0]?.[1] || (ui.dirty ? 'Save draft first' : 'Submit for approval')}
-          onClick={onSubmit}
-        >
-          Submit for approval
-        </button>
-        {blockers.length > 0 && (
-          <span className="scenario-submit-reason" role="status">
-            Submit unavailable: {blockers[0][1]}
-            {blockers.length > 1 ? ` · ${blockers.length - 1} more check(s)` : ''}
-          </span>
-        )}
-      </>
-    );
   }
   if (step && cur) {
     return (
@@ -1345,7 +1369,7 @@ function ActionBar({
   }
   const readOnlyMsg =
     mode === 'live'
-      ? user.cls === 'hr'
+      ? user.cls === 'hr' && !rateFieldsEditable
         ? 'HR SPOC: respond in Review & History. No commercial actions.'
         : liveEditBlockReason(c, openVersion, liveCaseBundle)
       : user.cls === 'hr'

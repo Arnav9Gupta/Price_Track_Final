@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { CATS, COLS, EXPS } from '../../domain/constants';
 import {
   LIVE_RESOURCE_CATEGORIES,
@@ -11,16 +12,30 @@ import {
   normalizeLiveExperience,
 } from '../../live/liveResourceOptions';
 import { calcRow, totals } from '../../domain/calc';
-import { esc, money, rt } from '../../domain/format';
-import { displayMoney, displayRate } from '../../live/liveDisplay';
+import { esc } from '../../domain/format';
+import { displayMoney, displayRate, displayCount } from '../../live/liveDisplay';
 import { livePctDisplay } from '../../live/liveFormatNumbers';
+import {
+  annualCtcFromEffective,
+  columnRateKind,
+  demoInputKind,
+  effectiveCostPrice,
+  isRateInputColumn,
+} from '../../live/resourceTableColumns';
 import { costOk } from '../../domain/permissions';
 import type { AppDataMode } from '../../context/AppDataContext';
 import type { DemoUser, AppDatabase, ResourceRow, WorkCopy } from '../../domain/types';
 
 type Side = 'Onshore' | 'Offshore';
 
-function cellValue(
+function liveInputNum(mode: AppDataMode, raw: string | number, focused = false): string {
+  const s = String(raw ?? '');
+  if (mode !== 'live' || focused || s === '') return s;
+  const n = Number(s);
+  return Number.isFinite(n) ? String(Math.round(n)) : s;
+}
+
+function financialCell(
   side: Side,
   r: ResourceRow,
   key: string,
@@ -31,31 +46,61 @@ function cellValue(
   const col = COLS[side].find((x) => x[0] === key);
   const x = calcRow(side, r, db);
   if (col && col[2] && !costOk(user, db, mode)) return <span className="rs">Restricted</span>;
+
   if (key === 'unused') {
     const bill = Number(r.bill);
     if (!Number.isFinite(bill)) return '—';
     const unused = 100 - bill;
     return mode === 'live' ? livePctDisplay(unused) : unused.toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%';
   }
-  if (['c1', 'ctc', 'rph'].includes(key)) {
+
+  const kind = columnRateKind(side, key);
+  if (kind === 'cost' || kind === 'price') {
     if (x.err === 'select') return '—';
-    if (!x.m) return <span className="miss">Rate missing</span>;
-    const v = x.m.v?.[key as keyof typeof x.m.v];
-    if (key === 'ctc') {
-      if (v == null || (typeof v === 'number' && Number.isNaN(v))) {
-        return <span className="miss">Reference missing</span>;
-      }
-      return displayMoney(v, mode);
-    }
-    if (v == null) return '—';
-    return displayRate(v, mode);
+    const { cost, price } = effectiveCostPrice(x);
+    const val = kind === 'cost' ? cost : price;
+    if (val == null || !Number.isFinite(val)) return <span className="miss">Enter rate</span>;
+    return displayRate(val, mode);
   }
+
+  if (kind === 'ctc') {
+    if (x.err === 'select') return '—';
+    const { cost } = effectiveCostPrice(x);
+    const ctc = annualCtcFromEffective(cost);
+    if (ctc == null) return <span className="miss">Enter cost $/hr</span>;
+    return displayMoney(ctc, mode);
+  }
+
   if (key === 'tc') {
-    if (x.cost == null) return <span className="miss">Incomplete</span>;
+    if (x.cost == null) {
+      const { cost } = effectiveCostPrice(x);
+      if (cost == null) return <span className="miss">Enter cost $/hr</span>;
+      return <span className="miss">Complete effort inputs</span>;
+    }
     return displayMoney(x.cost, mode);
   }
-  if (x.rev == null) return <span className="miss">Incomplete</span>;
-  return displayMoney(x.rev, mode);
+
+  if (key === 'tr') {
+    if (x.rev == null) {
+      const { price } = effectiveCostPrice(x);
+      if (price == null) return <span className="miss">Enter price $/hr</span>;
+      return <span className="miss">Complete effort inputs</span>;
+    }
+    return displayMoney(x.rev, mode);
+  }
+
+  return '—';
+}
+
+function rateInputValue(side: Side, r: ResourceRow, colKey: string, db: AppDatabase): string {
+  const kind = demoInputKind(side, colKey);
+  if (!kind) return '';
+  const manual = r.demoRateInputs?.[kind];
+  if (manual != null && Number.isFinite(Number(manual))) return String(manual);
+  const x = calcRow(side, r, db);
+  const val = kind === 'cost' ? x.m?.cost : x.m?.price;
+  if (val != null && Number.isFinite(val)) return String(val);
+  return '';
 }
 
 export function ResourceTable({
@@ -89,14 +134,16 @@ export function ResourceTable({
   onDup: (index: number) => void;
   onDel: (index: number) => void;
   liveRoleText?: boolean;
-  /** Live Mode: fixed estimation dropdown contract (Preview unchanged). */
   liveEstimationDropdowns?: boolean;
   resourceLoadError?: string | null;
   onRetryLoad?: () => void;
 }) {
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const inputKey = (rowIndex: number, colKey: string) => `${side}|${rowIndex}|${colKey}`;
   const t = totals(work.on, work.off, work.bench, work.odc, work.legacyODC, work.legacyAdditionalCost, db)[
     side === 'Onshore' ? 'on' : 'off'
   ];
+  const cols = COLS[side];
   const cats = liveEstimationDropdowns ? [...LIVE_RESOURCE_CATEGORIES] : Object.keys(CATS);
   const exps = liveEstimationDropdowns ? [...LIVE_RESOURCE_EXPERIENCE] : [...EXPS];
   const rolesForRow = (row: ResourceRow) => (liveEstimationDropdowns ? [...LIVE_RESOURCE_ROLES] : CATS[row.cat] || []);
@@ -114,6 +161,219 @@ export function ResourceTable({
   };
   const colLabel = (key: string, defaultLabel: string) =>
     liveEstimationDropdowns ? LIVE_RESOURCE_COLUMN_LABELS[key] ?? defaultLabel : defaultLabel;
+
+  const renderCol = (r: ResourceRow, i: number, colKey: string, label: string) => {
+    const financial = ['c1', 'ctc', 'rph', 'tc', 'tr'].includes(colKey);
+    const className = financial ? 'r ro' : colKey === 'ppl' || colKey === 'mo' || colKey === 'bill' ? 'r' : '';
+
+    switch (colKey) {
+      case 'cat':
+        return (
+          <td className="f3">
+            {editable ? (
+              <select className="ed" value={liveCatSelectValue(r)} onChange={(e) => onChange(side, i, 'cat', e.target.value)}>
+                <option value="">{liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.cat : 'Select category'}</option>
+                {cats.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              esc(r.cat || '—')
+            )}
+          </td>
+        );
+      case 'role':
+        return (
+          <td>
+            {editable ? (
+              liveRoleText && !liveEstimationDropdowns ? (
+                <input
+                  className="ed"
+                  type="text"
+                  maxLength={128}
+                  value={r.role || r.roleLabel || ''}
+                  onChange={(e) => onChange(side, i, 'role', e.target.value)}
+                  placeholder="Role reference"
+                />
+              ) : (
+                <select className="ed" value={liveRoleSelectValue(r)} onChange={(e) => onChange(side, i, 'role', e.target.value)}>
+                  <option value="">{liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.role : 'Select role'}</option>
+                  {rolesForRow(r).map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </select>
+              )
+            ) : (
+              esc(r.role || r.roleLabel || '—')
+            )}
+          </td>
+        );
+      case 'exp':
+        return (
+          <td>
+            {editable ? (
+              <select className="ed" value={liveExpSelectValue(r)} onChange={(e) => onChange(side, i, 'exp', e.target.value)}>
+                <option value="">{liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.exp : 'Select experience'}</option>
+                {exps.map((e) => (
+                  <option key={e} value={e}>
+                    {e}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              esc(r.exp || '—')
+            )}
+          </td>
+        );
+      case 'ppl':
+        return (
+          <td className={className}>
+            {editable ? (
+              <input
+                className="ed n"
+                type="number"
+                min={0}
+                step={1}
+                value={liveInputNum(mode, r.ppl, focusedField === inputKey(i, 'ppl'))}
+                onFocus={() => setFocusedField(inputKey(i, 'ppl'))}
+                onBlur={() => setFocusedField((cur) => (cur === inputKey(i, 'ppl') ? null : cur))}
+                onChange={(e) => onChange(side, i, 'ppl', e.target.value)}
+              />
+            ) : (
+              mode === 'live' ? displayCount(r.ppl, mode) : esc(r.ppl)
+            )}
+          </td>
+        );
+      case 'mo':
+        return (
+          <td className={className}>
+            {editable ? (
+              <input
+                className="ed n"
+                type="number"
+                min={0}
+                step={1}
+                value={liveInputNum(mode, r.mo, focusedField === inputKey(i, 'mo'))}
+                onFocus={() => setFocusedField(inputKey(i, 'mo'))}
+                onBlur={() => setFocusedField((cur) => (cur === inputKey(i, 'mo') ? null : cur))}
+                onChange={(e) => onChange(side, i, 'mo', e.target.value)}
+              />
+            ) : (
+              mode === 'live' ? displayCount(r.mo, mode) : esc(r.mo)
+            )}
+          </td>
+        );
+      case 'bill':
+        return (
+          <td className={className}>
+            {editable ? (
+              <input
+                className="ed n"
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                value={liveInputNum(mode, r.bill, focusedField === inputKey(i, 'bill'))}
+                onFocus={() => setFocusedField(inputKey(i, 'bill'))}
+                onBlur={() => setFocusedField((cur) => (cur === inputKey(i, 'bill') ? null : cur))}
+                onChange={(e) => onChange(side, i, 'bill', e.target.value)}
+              />
+            ) : (
+              mode === 'live' ? livePctDisplay(Number(r.bill)) : esc(r.bill)
+            )}
+          </td>
+        );
+      case 'covered':
+        return (
+          <td className={className}>
+            {editable ? (
+              <select
+                className="ed unused-select"
+                disabled={Number(r.bill) === 100}
+                value={Number(r.bill) === 100 ? '' : r.covered || ''}
+                onChange={(e) => onChange(side, i, 'covered', e.target.value)}
+              >
+                <option value="">
+                  {Number(r.bill) === 100 ? 'Not Applicable' : liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.covered : 'Select'}
+                </option>
+                <option value="Yes">Yes</option>
+                <option value="No">No</option>
+              </select>
+            ) : Number(r.bill) === 100 ? (
+              'Not Applicable'
+            ) : (
+              esc(r.covered || 'Unconfirmed')
+            )}
+          </td>
+        );
+      case 'unused':
+        return <td className="r ro">{financialCell(side, r, 'unused', user, db, mode)}</td>;
+      case 'notes':
+        return (
+          <td>
+            {editable ? (
+              <input className="ed t" value={r.notes || ''} onChange={(e) => onChange(side, i, 'notes', e.target.value)} />
+            ) : (
+              esc(r.notes) || '—'
+            )}
+          </td>
+        );
+      default:
+        return (
+          <td key={colKey} className={className}>
+            {demoRateEd && isRateInputColumn(side, colKey) ? (
+              <input
+                className="ed n"
+                type="number"
+                min={0}
+                step="any"
+                data-demo-rate={`${side}|${i}|${colKey}`}
+                value={liveInputNum(
+                  mode,
+                  rateInputValue(side, r, colKey, db),
+                  focusedField === inputKey(i, colKey),
+                )}
+                onFocus={() => setFocusedField(inputKey(i, colKey))}
+                onBlur={() => setFocusedField((cur) => (cur === inputKey(i, colKey) ? null : cur))}
+                onChange={(e) => {
+                  const kind = demoInputKind(side, colKey);
+                  if (kind) onChange(side, i, `demoRate:${kind}`, e.target.value);
+                }}
+              />
+            ) : (
+              financialCell(side, r, colKey, user, db, mode)
+            )}
+          </td>
+        );
+    }
+  };
+
+  const footerContent = (colKey: string) => {
+    switch (colKey) {
+      case 'cat':
+        return 'Total';
+      case 'ppl':
+        return mode === 'live' ? displayCount(t.people, mode) : t.people;
+      case 'tc':
+        return costOk(user, db, mode) ? (t.cost == null ? <span className="miss">Unavailable</span> : displayMoney(t.cost, mode)) : <span className="rs">Restricted</span>;
+      case 'tr':
+        return t.rev == null ? <span className="miss">Unavailable</span> : displayMoney(t.rev, mode);
+      default:
+        return '—';
+    }
+  };
+
+  const footerClass = (colKey: string) => {
+    if (colKey === 'cat') return 'f3';
+    if (['ppl', 'tc', 'tr'].includes(colKey)) return 'r';
+    return 'mut';
+  };
+
+  const colspan = 2 + cols.length;
 
   return (
     <>
@@ -135,7 +395,7 @@ export function ResourceTable({
             <tr>
               <th className="f1">#</th>
               <th className="f2">Manage</th>
-              {COLS[side].map((c, i) => (
+              {cols.map((c, i) => (
                 <th key={c[0]} className={i <= 2 ? `f${i + 1}` : ''}>
                   {colLabel(c[0], c[1])}
                 </th>
@@ -145,7 +405,7 @@ export function ResourceTable({
           <tbody>
             {!rows.length ? (
               <tr>
-                <td colSpan={COLS[side].length + 2} className="mut" style={{ padding: 14 }}>
+                <td colSpan={colspan} className="mut" style={{ padding: 14 }}>
                   {resourceLoadError ? (
                     <>
                       <span className="e">Failed to load {side} resources: {resourceLoadError}</span>
@@ -182,187 +442,20 @@ export function ResourceTable({
                     </>
                   )}
                 </td>
-                <td className="f3">
-                  {editable ? (
-                    <select className="ed" value={liveCatSelectValue(r)} onChange={(e) => onChange(side, i, 'cat', e.target.value)}>
-                      <option value="">
-                        {liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.cat : 'Select category'}
-                      </option>
-                      {cats.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    esc(r.cat || '—')
-                  )}
-                </td>
-                <td>
-                  {editable ? (
-                    liveRoleText && !liveEstimationDropdowns ? (
-                      <input
-                        className="ed"
-                        type="text"
-                        maxLength={128}
-                        value={r.role || r.roleLabel || ''}
-                        onChange={(e) => onChange(side, i, 'role', e.target.value)}
-                        placeholder="Role reference"
-                      />
-                    ) : (
-                      <select
-                        className="ed"
-                        value={liveRoleSelectValue(r)}
-                        onChange={(e) => onChange(side, i, 'role', e.target.value)}
-                      >
-                        <option value="">
-                          {liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.role : 'Select role'}
-                        </option>
-                        {rolesForRow(r).map((role) => (
-                          <option key={role} value={role}>
-                            {role}
-                          </option>
-                        ))}
-                      </select>
-                    )
-                  ) : (
-                    esc(r.role || r.roleLabel || '—')
-                  )}
-                </td>
-                <td>
-                  {editable ? (
-                    <select
-                      className="ed"
-                      value={liveExpSelectValue(r)}
-                      onChange={(e) => onChange(side, i, 'exp', e.target.value)}
-                    >
-                      <option value="">
-                        {liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.exp : 'Select experience'}
-                      </option>
-                      {exps.map((e) => (
-                        <option key={e} value={e}>
-                          {e}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    esc(r.exp || '—')
-                  )}
-                </td>
-                <td className="r">
-                  {editable ? (
-                    <input
-                      className="ed n"
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={r.ppl}
-                      onChange={(e) => onChange(side, i, 'ppl', e.target.value)}
-                    />
-                  ) : (
-                    esc(r.ppl)
-                  )}
-                </td>
-                <td className="r">
-                  {editable ? (
-                    <input
-                      className="ed n"
-                      type="number"
-                      min={0}
-                      value={r.mo}
-                      onChange={(e) => onChange(side, i, 'mo', e.target.value)}
-                    />
-                  ) : (
-                    esc(r.mo)
-                  )}
-                </td>
-                <td className="r">
-                  {editable ? (
-                    <input
-                      className="ed n"
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={r.bill}
-                      onChange={(e) => onChange(side, i, 'bill', e.target.value)}
-                    />
-                  ) : (
-                    esc(r.bill)
-                  )}
-                </td>
-                <td className="r ro">{cellValue(side, r, 'unused', user, db, mode)}</td>
-                <td className="r">
-                  {editable ? (
-                    <select
-                      className="ed unused-select"
-                      disabled={Number(r.bill) === 100}
-                      value={Number(r.bill) === 100 ? '' : r.covered || ''}
-                      onChange={(e) => onChange(side, i, 'covered', e.target.value)}
-                    >
-                      <option value="">{Number(r.bill) === 100 ? 'Not Applicable' : liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.covered : 'Select'}</option>
-                      <option value="Yes">Yes</option>
-                      <option value="No">No</option>
-                    </select>
-                  ) : Number(r.bill) === 100 ? (
-                    'Not Applicable'
-                  ) : (
-                    esc(r.covered || 'Unconfirmed')
-                  )}
-                </td>
-                {['c1', 'ctc', 'rph', 'tc', 'tr'].map((k) => (
-                  <td key={k} className="r ro">
-                    {demoRateEd && ['c1', 'rph'].includes(k) && editable ? (
-                      <input
-                        className="ed n"
-                        type="number"
-                        min={0}
-                        step={0.01}
-                        data-demo-rate={`${side}|${i}|${k}`}
-                        value={r.demoRateInputs?.[(side === 'Onshore') === (k === 'c1') ? 'cost' : 'price'] ?? calcRow(side, r).m?.[(side === 'Onshore') === (k === 'c1') ? 'cost' : 'price'] ?? ''}
-                        onChange={(e) => {
-                          const kind = (side === 'Onshore') === (k === 'c1') ? 'cost' : 'price';
-                          onChange(side, i, `demoRate:${kind}`, e.target.value);
-                        }}
-                      />
-                    ) : (
-                      cellValue(side, r, k, user, db, mode)
-                    )}
-                  </td>
-                ))}
-                <td>
-                  {editable ? (
-                    <input className="ed t" value={r.notes || ''} onChange={(e) => onChange(side, i, 'notes', e.target.value)} />
-                  ) : (
-                    esc(r.notes) || '—'
-                  )}
-                </td>
+                {cols.map((c) => renderCol(r, i, c[0], c[1]))}
               </tr>
             ))}
-            {!rows.length && (
-              <tr>
-                <td colSpan={16} className="mut" style={{ padding: 12 }}>
-                  No {side.toLowerCase()} rows yet.
-                </td>
+            {rows.length > 0 && (
+              <tr className="tot">
+                <td className="f1" />
+                <td className="f2" />
+                {cols.map((c) => (
+                  <td key={`tot-${c[0]}`} className={footerClass(c[0])}>
+                    {footerContent(c[0])}
+                  </td>
+                ))}
               </tr>
             )}
-            <tr className="tot">
-              <td className="f1" />
-              <td className="f2" />
-              <td className="f3">
-                Total
-              </td>
-              <td colSpan={2} className="mut">
-                —
-              </td>
-              <td className="r">{t.people}</td>
-              <td colSpan={3} className="mut" />
-              <td colSpan={5} className="mut" />
-              <td className="r">
-                {costOk(user, db, mode) ? (t.cost == null ? <span className="miss">Unavailable</span> : displayMoney(t.cost, mode)) : <span className="rs">Restricted</span>}
-              </td>
-              <td className="r">{t.rev == null ? <span className="miss">Unavailable</span> : displayMoney(t.rev, mode)}</td>
-              <td />
-            </tr>
           </tbody>
         </table>
       </div>

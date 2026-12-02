@@ -45,8 +45,13 @@ export function mapScenarioResourceLine(row: ApiScenarioResource): ResourceRow {
           : row.original_price_rate != null
             ? Number(row.original_price_rate)
             : null;
-      if (cost == null || price == null || !Number.isFinite(cost) || !Number.isFinite(price)) return undefined;
-      return { cost, price };
+      const hasCost = cost != null && Number.isFinite(cost);
+      const hasPrice = price != null && Number.isFinite(price);
+      if (!hasCost && !hasPrice) return undefined;
+      return {
+        ...(hasCost ? { cost } : {}),
+        ...(hasPrice ? { price } : {}),
+      };
     })(),
     scenarioPinnedRate: true,
   };

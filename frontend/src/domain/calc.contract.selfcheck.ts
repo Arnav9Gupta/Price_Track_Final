@@ -111,6 +111,38 @@ function sideCm(on: ReturnType<typeof calcRow>) {
   assert.equal(r.cost, 320 * 30.7);
 }
 
+// Partial effective cost only — CTC and cost without price
+{
+  const partial = row({ rateSnapshot: { cost: 30 }, bill: '100' });
+  const r = calcRow('Onshore', partial);
+  assert.equal(r.m?.v?.ctc, 57600);
+  assert.equal(r.cost, 9600);
+  assert.equal(r.rev, undefined);
+}
+
+// Test 4 — manual rates without master (both sides)
+{
+  const manual = {
+    id: 'm1',
+    cat: '',
+    role: '',
+    exp: '',
+    ppl: '1',
+    mo: '1',
+    bill: '100',
+    covered: 'Yes' as const,
+    demoRateOverride: true,
+    demoRateInputs: { cost: 37, price: 83 },
+  };
+  for (const side of ['Onshore', 'Offshore'] as const) {
+    const r = calcRow(side, manual);
+    assert.equal(r.m?.v?.ctc, 71040);
+    assert.equal(r.cost, 5920);
+    assert.equal(r.rev, 13280);
+    assert.notEqual(r.err, 'select');
+  }
+}
+
 // Test 8 — parity Onshore vs Offshore
 {
   const inp = row({ bill: '80', covered: 'Yes', rateSnapshot: { cost: 30, price: 50 } });

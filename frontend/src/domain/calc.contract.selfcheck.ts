@@ -1,105 +1,126 @@
-/** Mandatory numerical contract checks (sections 35–36). */
+/** Mandatory Live financial acceptance tests (contract v2). */
 import assert from 'node:assert/strict';
-import { calcRow, resolveReferenceCost, totals } from './calc';
-import { odcResult } from './odc';
+import { ANNUAL_HOURS, HPM } from './constants';
+import { calcRow, totals } from './calc';
 import { applyColaDiscount } from './financialContract';
-import type { AppDatabase, ResourceRow } from './types';
-import { HPM } from './constants';
 
-const baseRow = (): ResourceRow => ({
+const row = (overrides: Partial<Parameters<typeof calcRow>[1]> = {}) => ({
   id: 'r1',
   cat: 'Analytics',
   role: 'Analyst',
   exp: '3-5 yrs',
   ppl: '1',
-  mo: '1',
-  bill: '80',
+  mo: '2',
+  bill: '100',
   covered: 'Yes',
-  rateSnapshot: { cost: 50, price: 100 },
+  rateSnapshot: { cost: 30, price: 50 },
+  ...overrides,
 });
 
-// Test 1 — Unused Capacity
+function sideCm(on: ReturnType<typeof calcRow>) {
+  if (on.cost == null || on.rev == null || on.rev <= 0) return null;
+  return (on.rev - on.cost) / on.rev;
+}
+
+// Test 1
 {
-  const yes = calcRow('Onshore', { ...baseRow(), covered: 'Yes' });
-  const no = calcRow('Onshore', { ...baseRow(), covered: 'No' });
-  assert.equal(yes.cost, 8000);
-  assert.equal(no.cost, 6400);
+  const r = calcRow('Onshore', row());
+  assert.equal(r.m?.v?.ctc, 30 * ANNUAL_HOURS);
+  assert.equal(r.cost, 9600);
+  assert.equal(r.rev, 16000);
+  assert.equal(sideCm(r), 0.4);
+  assert.equal(r.unusedCost, 0);
+}
+
+// Test 2 — Cost to 40
+{
+  const r = calcRow('Onshore', { ...row(), rateSnapshot: { cost: 40, price: 50 } });
+  assert.equal(r.m?.v?.ctc, 40 * ANNUAL_HOURS);
+  assert.equal(r.cost, 12800);
+  assert.equal(r.rev, 16000);
+  assert.equal(sideCm(r), 0.2);
+}
+
+// Test 3 — Price to 60
+{
+  const r = calcRow('Onshore', { ...row(), rateSnapshot: { cost: 30, price: 60 } });
+  assert.equal(r.m?.v?.ctc, 30 * ANNUAL_HOURS);
+  assert.equal(r.cost, 9600);
+  assert.equal(r.rev, 19200);
+  assert.equal(sideCm(r), 0.5);
+}
+
+// Test 4 — partial billability
+{
+  const partial = row({ bill: '80', covered: 'Yes' });
+  const yes = calcRow('Onshore', partial);
+  const no = calcRow('Onshore', { ...partial, covered: 'No' });
+  assert.equal(yes.cost, 7680);
   assert.equal(yes.rev, 12800);
-  assert.equal(no.rev, 12800);
+  assert.equal(sideCm(yes), 0.4);
+  assert.equal(yes.unusedCost, 1920);
+  assert.equal(no.unusedCost, 0);
+  assert.equal(no.cost, yes.cost);
+  assert.equal(no.rev, yes.rev);
 }
 
-// Test 2 — Annual CTC independence
+// Test 5 — overall with bench + ODC
 {
-  const row = { ...baseRow(), rateSnapshot: { cost: 60, price: 100 } };
-  const db: AppDatabase = { costMaster: {} };
-  const dbWithMaster: AppDatabase = {
-    costMaster: { 'Onshore|Analytics|Analyst|3-5 yrs': { cost: 60, by: 'test', ts: '' } },
-    costMasterConfigured: true,
-  };
-  const ref0 = resolveReferenceCost('Onshore', row.cat, row.role, row.exp, dbWithMaster);
-  assert.equal(ref0!.annualCtc, 124800);
-  row.demoRateInputs = { cost: 75, price: 120 };
-  const x = calcRow('Onshore', row, dbWithMaster);
-  assert.equal(x.m?.v?.ctc, 124800);
-  row.exp = '6-9 yrs';
-  const db2: AppDatabase = {
-    ...dbWithMaster,
-    costMaster: { ...dbWithMaster.costMaster, 'Onshore|Analytics|Analyst|6-9 yrs': { cost: 72, by: 'test', ts: '' } },
-  };
-  const ref1 = resolveReferenceCost('Onshore', row.cat, row.role, row.exp, db2);
-  const x2 = calcRow('Onshore', row, db2);
-  assert.equal(x2.m?.v?.ctc, ref1!.annualCtc);
-  assert.equal(x2.m?.cost, 75);
+  const t = totals(
+    [row({ bill: '80', covered: 'Yes', rateSnapshot: { cost: 30, price: 50 } })],
+    [],
+    5,
+    undefined,
+    true,
+    500,
+    undefined,
+  );
+  const benchBase = 7680 * 0.05;
+  assert.equal(t.chargeableUnused, 1920);
+  assert.equal(t.benchBase, benchBase);
+  assert.equal(t.bench, benchBase + 1920);
+  assert.equal(t.cost, 10484);
+  assert.equal(t.rev, 12800);
+  const cm = (12800 - 10484) / 12800;
+  assert.ok(Math.abs((t.cm ?? 0) - cm) < 1e-9);
+  assert.ok(Math.abs(cm - 0.1809375) < 1e-9);
 }
 
-// Test 3 — Missing reference; valid cost/revenue
+// Test 6 — switch to No
 {
-  const row: ResourceRow = {
-    id: 'm1',
-    cat: 'BI',
-    role: 'Lead Analyst',
-    exp: '0-2 yrs',
-    ppl: '2',
-    mo: '6',
-    bill: '100',
-    covered: 'Yes',
-    rateSnapshot: { cost: 60, price: 100 },
-  };
-  const x = calcRow('Onshore', row, { costMaster: {}, costMasterConfigured: true });
-  assert.equal(x.refMissing, true);
-  assert.equal(x.cost, 2 * 6 * HPM * 60);
-  assert.equal(x.rev, 2 * 6 * HPM * 100);
-  assert.equal(x.err, undefined);
+  const t = totals(
+    [row({ bill: '80', covered: 'No', rateSnapshot: { cost: 30, price: 50 } })],
+    [],
+    5,
+    undefined,
+    true,
+    500,
+    undefined,
+  );
+  assert.equal(t.chargeableUnused, 0);
+  assert.equal(t.bench, 384);
+  assert.equal(t.cost, 8564);
+  const cm = (12800 - 8564) / 12800;
+  assert.ok(Math.abs(cm - 0.3309375) < 1e-9);
 }
 
-// Test 4 — Additional Costs
+// Test 7 — display vs calculation precision
 {
-  const rows = [
-    { item: 'Leadership Oversight', quantity: 2, unitCost: 100, months: 6 },
-    { item: 'Cost Allocations', quantity: 1, unitCost: 200, months: 6 },
-    { item: 'Organization-Wide Costs', quantity: 4, unitCost: 50, months: 6 },
-    { item: 'Billing & Invoicing Costs', quantity: 2, unitCost: 25, months: 6 },
-  ].map((r) => ({ ...r, notes: '' }));
-  assert.equal(odcResult(rows).cost, 3900);
+  const r = calcRow('Onshore', row({ rateSnapshot: { cost: 30.7, price: 50.3 } }));
+  assert.equal(r.m?.v?.ctc, Math.round(30.7 * ANNUAL_HOURS));
+  assert.equal(r.cost, 320 * 30.7);
 }
 
-// Test 6 — COLA before discount
+// Test 8 — parity Onshore vs Offshore
 {
-  const net = applyColaDiscount(100_000, 0.07, 0.05);
-  assert.equal(net, 101_650);
+  const inp = row({ bill: '80', covered: 'Yes', rateSnapshot: { cost: 30, price: 50 } });
+  const on = calcRow('Onshore', inp);
+  const off = calcRow('Offshore', inp);
+  assert.deepEqual({ cost: on.cost, rev: on.rev, u: on.unusedCost }, { cost: off.cost, rev: off.rev, u: off.unusedCost });
 }
 
-// Test 8 — Fixed overhead boundary
-{
-  const warn = (cost: number) =>
-    calcRow('Onshore', {
-      ...baseRow(),
-      originalSavedCost: 80,
-      demoRateInputs: { cost, price: 100 },
-    }).fixedOverheadWarning;
-  assert.equal(warn(41), false);
-  assert.equal(warn(40), true);
-  assert.equal(warn(39), true);
-}
+assert.equal(HPM, 160);
+assert.equal(ANNUAL_HOURS, 1920);
+assert.equal(applyColaDiscount(100_000, 0.07, 0.05), 101_650);
 
 console.log('calc.contract.selfcheck: ok');

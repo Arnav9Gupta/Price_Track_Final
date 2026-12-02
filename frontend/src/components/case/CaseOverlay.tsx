@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { calcRow, totals, versionSig } from '../../domain/calc';
 import { additionalCostsPending } from '../../domain/odc';
 import { clone, esc, fT, money, pc } from '../../domain/format';
+import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
 import {
   activeStep,
   canEditCase,
@@ -449,11 +450,17 @@ export function CaseOverlay() {
           </div>
           <div>
             <small>Calculated revenue</small>
-            <b>{revOk(user, db, mode) ? (t.rev == null ? 'Not calculated' : money(t.rev)) : 'Restricted'}</b>
+            <b>
+              {revOk(user, db, mode)
+                ? t.rev == null
+                  ? 'Not calculated'
+                  : displayMoney(t.rev, mode)
+                : 'Restricted'}
+            </b>
           </div>
           <div>
             <small>Contribution margin</small>
-            <b>{costOk(user, db, mode) ? pc(t.cm) : 'Restricted'}</b>
+            <b>{costOk(user, db, mode) ? displayPcFraction(t.cm, mode) : 'Restricted'}</b>
           </div>
           <span className="sp" />
           {approvalNotice}

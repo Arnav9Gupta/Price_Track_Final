@@ -13,10 +13,12 @@ def row(side='Onshore', covered=True, currency='USD', price=D('100')):
 def test_regional_resource_totals_are_provisional():
     r = preview_inputs(uuid4(), D('160'), [row(), row('Offshore', False)])
     assert r.status == 'blocked'
-    assert r.provisional_regions['Onshore']['resource_cost'] == D('8000')
+    assert r.provisional_regions['Onshore']['resource_cost'] == D('6400')
     assert r.provisional_regions['Offshore']['resource_cost'] == D('6400')
     assert r.provisional_regions['Onshore']['revenue'] == D('12800')
-    assert r.provisional_bench_cost == D('720')
+    assert r.provisional_bench_base_cost == D('640')
+    assert r.provisional_chargeable_unused_cost == D('1600')
+    assert r.provisional_bench_cost == D('2240')
     assert r.total_cost is None and r.total_revenue is None
     assert r.provisional_total_revenue == D('25600')
     assert r.projected_onshore_gm_pct == D('0.35')

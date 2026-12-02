@@ -8,6 +8,7 @@ import {
   LIVE_RESOURCE_ROLES,
 } from '../live/liveResourceOptions';
 import { resolveReferenceCost } from './calc';
+import { ANNUAL_HOURS } from './constants';
 import type { AppDatabase } from './types';
 
 const sides = ['Onshore', 'Offshore'] as const;
@@ -18,7 +19,7 @@ for (const side of sides) {
       for (const exp of LIVE_RESOURCE_EXPERIENCE) {
         count += 1;
         const ref = resolveReferenceCost(side, cat, role, exp);
-        assert.ok(ref === null || ref.annualCtc === Math.round(ref.refCostPerHour * 2080));
+        assert.ok(ref === null || ref.annualCtc === Math.round(ref.refCostPerHour * ANNUAL_HOURS));
       }
     }
   }
@@ -38,7 +39,7 @@ const db: AppDatabase = {
   },
 };
 const hit = resolveReferenceCost('Onshore', 'Analytics', 'Analyst', '3-5 yrs', db);
-assert.equal(hit?.annualCtc, 124800);
+assert.equal(hit?.annualCtc, Math.round(60 * ANNUAL_HOURS));
 const miss = resolveReferenceCost('Onshore', 'Analytics', 'Analyst', '0-2 yrs', db);
 assert.equal(miss, null, 'configured master must not prototype-fallback');
 

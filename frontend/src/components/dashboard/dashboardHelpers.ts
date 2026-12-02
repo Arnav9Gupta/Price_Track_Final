@@ -1,6 +1,8 @@
 import { AWAIT } from '../../domain/constants';
 import { calcRow, totals } from '../../domain/calc';
 import { money } from '../../domain/format';
+import { displayMoney } from '../../live/liveDisplay';
+import type { AppDataMode } from '../../context/AppDataContext';
 import { activeStep, costOk, latest, myStep, revOk, stCls } from '../../domain/permissions';
 import { isRenewal } from '../../domain/deckHelpers';
 import type { DemoUser, PricingCase, UiState } from '../../domain/types';
@@ -110,19 +112,24 @@ export function sortCases(cases: PricingCase[], sortBy: UiState['sortBy']) {
   return list;
 }
 
-export function calcRevTxt(c: PricingCase, user: DemoUser, db: { costPerm: Record<string, boolean> }) {
+export function calcRevTxt(
+  c: PricingCase,
+  user: DemoUser,
+  db: { costPerm: Record<string, boolean> },
+  mode: AppDataMode = 'preview',
+) {
   if (!revOk(user)) return 'Not available';
   const v = latest(c);
   if (v.savedRes?.rev != null && Number.isFinite(v.savedRes.rev)) {
-    return money(v.savedRes.rev);
+    return displayMoney(v.savedRes.rev, mode);
   }
   const t = totals(v.on, v.off, v.bench, v.odc, !!v.legacyODC, Number(v.legacyAdditionalCost) || 0);
-  return t.rev == null ? 'Unavailable — incomplete' : money(t.rev);
+  return t.rev == null ? 'Unavailable — incomplete' : displayMoney(t.rev, mode);
 }
 
-export function quoteTxt(c: PricingCase, user: DemoUser) {
+export function quoteTxt(c: PricingCase, user: DemoUser, mode: AppDataMode = 'preview') {
   if (!revOk(user)) return 'Not available';
-  return c.quote ? money(typeof c.quote === 'number' ? c.quote : 0) : 'Not set';
+  return c.quote ? displayMoney(typeof c.quote === 'number' ? c.quote : 0, mode) : 'Not set';
 }
 
 export function nextAction(c: PricingCase) {

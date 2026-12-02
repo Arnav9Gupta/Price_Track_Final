@@ -1,5 +1,5 @@
 import type { ApiFinancialPreview } from './apiTypes';
-import { money, pc } from '../domain/format';
+import { liveMoney, livePctFromFraction } from './liveFormatNumbers';
 
 export type LiveFinancialView = {
   status: string;
@@ -12,6 +12,8 @@ export type LiveFinancialView = {
   provisionalCost: number | null;
   provisionalCm: number | null;
   benchCost: number | null;
+  benchBaseCost: number | null;
+  chargeableUnusedCost: number | null;
   onshoreResourceCost: number | null;
   offshoreResourceCost: number | null;
   onshoreRevenue: number | null;
@@ -51,6 +53,8 @@ export function parseLiveFinancial(raw: Record<string, unknown> | null | undefin
     provisionalCost: num(row.provisional_total_cost),
     provisionalCm: num(row.provisional_overall_cm_pct),
     benchCost: num(row.provisional_bench_cost),
+    benchBaseCost: num(row.provisional_bench_base_cost),
+    chargeableUnusedCost: num(row.provisional_chargeable_unused_cost),
     onshoreResourceCost: regionMoney(regions, 'Onshore', 'resource_cost'),
     offshoreResourceCost: regionMoney(regions, 'Offshore', 'resource_cost'),
     onshoreRevenue: regionMoney(regions, 'Onshore', 'revenue'),
@@ -61,9 +65,9 @@ export function parseLiveFinancial(raw: Record<string, unknown> | null | undefin
 }
 
 export function formatLiveMoney(value: number | null) {
-  return value == null ? 'Unavailable' : money(value);
+  return value == null ? 'Unavailable' : liveMoney(value);
 }
 
 export function formatLiveCm(value: number | null) {
-  return value == null ? 'Unavailable' : pc(value);
+  return value == null ? 'Unavailable' : livePctFromFraction(value);
 }

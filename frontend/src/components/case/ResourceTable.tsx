@@ -12,6 +12,8 @@ import {
 } from '../../live/liveResourceOptions';
 import { calcRow, totals } from '../../domain/calc';
 import { esc, money, rt } from '../../domain/format';
+import { displayMoney, displayRate } from '../../live/liveDisplay';
+import { livePctDisplay } from '../../live/liveFormatNumbers';
 import { costOk } from '../../domain/permissions';
 import type { AppDataMode } from '../../context/AppDataContext';
 import type { DemoUser, AppDatabase, ResourceRow, WorkCopy } from '../../domain/types';
@@ -32,7 +34,8 @@ function cellValue(
   if (key === 'unused') {
     const bill = Number(r.bill);
     if (!Number.isFinite(bill)) return '—';
-    return (100 - bill).toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%';
+    const unused = 100 - bill;
+    return mode === 'live' ? livePctDisplay(unused) : unused.toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%';
   }
   if (['c1', 'ctc', 'rph'].includes(key)) {
     if (x.err === 'select') return '—';
@@ -42,17 +45,17 @@ function cellValue(
       if (v == null || (typeof v === 'number' && Number.isNaN(v))) {
         return <span className="miss">Reference missing</span>;
       }
-      return money(v);
+      return displayMoney(v, mode);
     }
     if (v == null) return '—';
-    return rt(v);
+    return displayRate(v, mode);
   }
   if (key === 'tc') {
     if (x.cost == null) return <span className="miss">Incomplete</span>;
-    return money(x.cost);
+    return displayMoney(x.cost, mode);
   }
   if (x.rev == null) return <span className="miss">Incomplete</span>;
-  return money(x.rev);
+  return displayMoney(x.rev, mode);
 }
 
 export function ResourceTable({
@@ -355,9 +358,9 @@ export function ResourceTable({
               <td colSpan={3} className="mut" />
               <td colSpan={5} className="mut" />
               <td className="r">
-                {costOk(user, db, mode) ? (t.cost == null ? <span className="miss">Unavailable</span> : money(t.cost)) : <span className="rs">Restricted</span>}
+                {costOk(user, db, mode) ? (t.cost == null ? <span className="miss">Unavailable</span> : displayMoney(t.cost, mode)) : <span className="rs">Restricted</span>}
               </td>
-              <td className="r">{t.rev == null ? <span className="miss">Unavailable</span> : money(t.rev)}</td>
+              <td className="r">{t.rev == null ? <span className="miss">Unavailable</span> : displayMoney(t.rev, mode)}</td>
               <td />
             </tr>
           </tbody>

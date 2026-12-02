@@ -1,5 +1,6 @@
 import { TBC, TYPES } from '../../domain/constants';
 import { esc, money, pc } from '../../domain/format';
+import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
 import { isRenewal } from '../../domain/deckHelpers';
 import { adminAreas } from '../../domain/permissions';
 import { resolveColaMaster, totalsWithRenewalCola, validRegionalPct } from '../../domain/renewalCola';
@@ -216,17 +217,17 @@ export function RenewalWorkspace({
         <span>
           <small>Renewal revenue (synthetic)</small>
           <br />
-          <b>{t.rev == null ? 'Unavailable' : money(t.rev)}</b>
+          <b>{t.rev == null ? 'Unavailable' : displayMoney(t.rev, mode)}</b>
         </span>
         <span>
           <small>Contribution margin</small>
           <br />
-          <b>{t.cm == null ? 'Unavailable' : pc(t.cm)}</b>
+          <b>{t.cm == null ? 'Unavailable' : displayPcFraction(t.cm, mode)}</b>
         </span>
         <span>
           <small>COLA amount</small>
           <br />
-          <b>{colaAmount == null ? '—' : money(colaAmount)}</b>
+          <b>{colaAmount == null ? '—' : displayMoney(colaAmount, mode)}</b>
         </span>
       </div>
       ) : null}

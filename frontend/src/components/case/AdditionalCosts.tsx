@@ -1,4 +1,5 @@
 import { money } from '../../domain/format';
+import { displayMoney } from '../../live/liveDisplay';
 import { additionalNote, odcNumber, odcResult, rHasInput } from '../../domain/odc';
 import { costOk } from '../../domain/permissions';
 import type { AppDataMode } from '../../context/AppDataContext';
@@ -90,8 +91,8 @@ export function AdditionalCosts({
                         ? result.amounts[i] === null
                           ? result.missing.includes(i)
                             ? <span className="miss">Incomplete</span>
-                            : money(0)
-                          : money(result.amounts[i])
+                            : displayMoney(0, mode)
+                          : displayMoney(result.amounts[i], mode)
                         : restricted}
                     </td>
                     <td className="odc-fixed-note">{additionalNote(r)}</td>
@@ -105,7 +106,7 @@ export function AdditionalCosts({
                     {visible
                       ? result.cost === null
                         ? <span className="miss">Incomplete</span>
-                        : money(result.cost)
+                        : displayMoney(result.cost, mode)
                       : restricted}
                   </td>
                   <td />

@@ -26,13 +26,13 @@ def test_prototype_billable_hours_match_effort():
     assert h_proto == h_live
 
 
-def test_prototype_row_cost_when_unused_covered():
-    """covered=True: cost on committed (available) hours."""
+def test_prototype_row_cost_billable_only_chargeable_separate():
     billable = prototype_billable_hours(1, 1, 160, 80)
     cost_rate = D('50')
     price_rate = D('100')
-    expected_cost = D('160') * cost_rate
+    expected_cost = billable * cost_rate
     expected_rev = billable * price_rate
+    expected_chargeable = (D('160') - billable) * cost_rate
 
     row = ApprovedResourceInput(
         'Onshore',
@@ -44,10 +44,10 @@ def test_prototype_row_cost_when_unused_covered():
     result = calculate_resource(row)
     assert result.resource_cost == expected_cost
     assert result.revenue == expected_rev
+    assert result.chargeable_unused_cost == expected_chargeable
 
 
-def test_prototype_extra_unused_cost_equivalent_uncovered():
-    """covered=False: cost on billable hours only."""
+def test_prototype_uncovered_no_chargeable():
     billable = prototype_billable_hours(1, 1, 160, 80)
     cost_rate = D('50')
     row = ApprovedResourceInput(
@@ -59,6 +59,7 @@ def test_prototype_extra_unused_cost_equivalent_uncovered():
     )
     result = calculate_resource(row)
     assert result.resource_cost == billable * cost_rate
+    assert result.chargeable_unused_cost == D(0)
     assert result.billable_hours == prototype_billable_hours(1, 1, 160, 80)
 
 

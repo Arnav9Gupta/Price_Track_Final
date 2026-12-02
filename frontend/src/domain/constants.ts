@@ -1,6 +1,8 @@
 import type { DemoUser } from './types';
 
 export const HPM = 160;
+/** Annualized hours for Live CTC (160 × 12). */
+export const ANNUAL_HOURS = 1920;
 export const EXPS = ['0–2 yrs', '3–5 yrs', '6–9 yrs', '10+ yrs'] as const;
 
 export const CATS: Record<string, string[]> = {

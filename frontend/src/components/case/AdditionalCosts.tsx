@@ -119,17 +119,19 @@ export function AdditionalCosts({
               <button
                 type="button"
                 className="btn p sm"
-                disabled={!pending || saving}
-                title={!pending ? 'Change Quantity, Unit Cost, or Months to enable Save' : undefined}
+                disabled={saving}
+                title={saving ? 'Saving Additional Costs…' : undefined}
                 onClick={onSave}
               >
                 {saving ? 'Saving…' : 'Save'}
               </button>
-              {pending && <span className="bd wa" role="status">Unsaved Changes</span>}
+              {pending && (
+                <span className="bd wa" role="status">
+                  Unsaved changes
+                </span>
+              )}
               <span className="mut" style={{ fontSize: 11 }}>
-                {mode === 'live'
-                  ? 'Explicit Save commits Additional Costs to the Working Draft via FastAPI.'
-                  : 'Explicit Save commits Additional Costs (Preview Only).'}
+                {mode === 'live' ? 'Saves Additional Costs only.' : 'Explicit Save commits Additional Costs (Preview Only).'}
               </span>
             </div>
           )}

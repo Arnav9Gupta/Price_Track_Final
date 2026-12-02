@@ -1,0 +1,162 @@
+import type { WorkCopy } from '../domain/types';
+import type { OdcRow } from '../domain/types';
+import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
+import { syncResourceWork } from './liveResourceSync';
+import { fetchDraftRevision, postDraftReopen, putAdditionalCosts } from '../services/liveApiAdapter';
+
+export type LiveWorkspaceSaveOptions = {
+  includeAdditionalCosts: boolean;
+};
+
+export type LiveWorkspaceSaveResult = {
+  currentRevision: string | null;
+  resourcesSaved: boolean;
+  additionalCostsSaved: boolean;
+  draftRevised: boolean;
+};
+
+export class LiveWorkspaceSaveError extends Error {
+  resourcesSaved: boolean;
+  additionalCostsSaved: boolean;
+
+  constructor(
+    message: string,
+    partial: { resourcesSaved: boolean; additionalCostsSaved: boolean },
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = 'LiveWorkspaceSaveError';
+    this.resourcesSaved = partial.resourcesSaved;
+    this.additionalCostsSaved = partial.additionalCostsSaved;
+  }
+}
+
+export type LiveWorkspaceReopenHints = {
+  permitted?: boolean | null;
+  blockReason?: string | null;
+};
+
+export async function ensureEditableWorkingDraft(caseId: string): Promise<{
+  currentRevision: string | null;
+  revised: boolean;
+  draftStatus: string;
+  resourcesWritable: boolean;
+  effectiveRatesWritable: boolean;
+}> {
+  const revisionRow = (await fetchDraftRevision(caseId)) as {
+    current_revision?: string;
+    draft_status?: string;
+    resources_writable?: boolean;
+    effective_rates_writable?: boolean;
+    reopen_permitted?: boolean;
+    reopen_block_reason?: string;
+  };
+  const status = revisionRow?.draft_status ?? 'Unknown';
+  if (status === 'Editable') {
+    return {
+      currentRevision: revisionRow?.current_revision ?? null,
+      revised: false,
+      draftStatus: status,
+      resourcesWritable: revisionRow?.resources_writable === true,
+      effectiveRatesWritable: revisionRow?.effective_rates_writable === true,
+    };
+  }
+  if (status === 'Locked') {
+    if (!revisionRow?.reopen_permitted) {
+      throw new Error(
+        revisionRow?.reopen_block_reason ||
+          'Working Draft is locked — revision is not permitted for this case',
+      );
+    }
+    const reopened = (await postDraftReopen(caseId)) as {
+      current_revision?: string;
+      draft_status?: string;
+      resources_writable?: boolean;
+      effective_rates_writable?: boolean;
+      revised?: boolean;
+    };
+    return {
+      currentRevision: reopened?.current_revision ?? null,
+      revised: reopened?.revised === true,
+      draftStatus: reopened?.draft_status ?? 'Editable',
+      resourcesWritable: reopened?.resources_writable === true,
+      effectiveRatesWritable: reopened?.effective_rates_writable === true,
+    };
+  }
+  throw new Error(`Working Draft is ${status} — save is not permitted`);
+}
+
+/** Persist resources and optionally Additional Costs (revision must be re-fetched between writes). */
+export async function saveLiveWorkspace(
+  caseId: string,
+  work: WorkCopy,
+  stagedOdc: OdcRow[],
+  options: LiveWorkspaceSaveOptions,
+): Promise<LiveWorkspaceSaveResult> {
+  let resourcesSaved = false;
+  try {
+    await syncResourceWork(caseId, work);
+    resourcesSaved = true;
+  } catch (error) {
+    throw new LiveWorkspaceSaveError(
+      error instanceof Error ? error.message : 'Resource save failed',
+      { resourcesSaved: false, additionalCostsSaved: false },
+      { cause: error },
+    );
+  }
+
+  if (!options.includeAdditionalCosts) {
+    const revisionRow = (await fetchDraftRevision(caseId)) as { current_revision?: string };
+    return {
+      currentRevision: revisionRow?.current_revision ?? null,
+      resourcesSaved: true,
+      additionalCostsSaved: false,
+      draftRevised: false,
+    };
+  }
+
+  const { costs, error } = validateAndBuildAdditionalCosts(stagedOdc);
+  if (error) {
+    throw new LiveWorkspaceSaveError(error, { resourcesSaved: true, additionalCostsSaved: false });
+  }
+
+  const revisionRow = (await fetchDraftRevision(caseId)) as { current_revision?: string };
+  const revision = revisionRow?.current_revision;
+  if (!revision) {
+    throw new LiveWorkspaceSaveError(
+      'Working draft revision unavailable — reload the case and try again',
+      { resourcesSaved: true, additionalCostsSaved: false },
+    );
+  }
+
+  try {
+    const result = await putAdditionalCosts(caseId, { expected_revision: revision, costs });
+    return {
+      currentRevision: result.current_revision ?? revision,
+      resourcesSaved: true,
+      additionalCostsSaved: true,
+      draftRevised: false,
+    };
+  } catch (error) {
+    throw new LiveWorkspaceSaveError(
+      error instanceof Error ? error.message : 'Additional Costs save failed',
+      { resourcesSaved: true, additionalCostsSaved: false },
+      { cause: error },
+    );
+  }
+}
+
+export function liveWorkspaceSaveBlockedReason(
+  draftStatus: string | null | undefined,
+  reopen?: LiveWorkspaceReopenHints,
+): string | null {
+  if (!draftStatus || draftStatus === 'Editable') return null;
+  if (draftStatus === 'Locked') {
+    if (reopen?.permitted) return null;
+    return (
+      reopen?.blockReason ||
+      'Working Draft is locked — save will reopen it only when revision is authorized'
+    );
+  }
+  return `Working Draft is ${draftStatus} — save is not permitted until an editable Working Draft is available`;
+}

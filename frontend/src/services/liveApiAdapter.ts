@@ -173,6 +173,10 @@ export async function saveDraftRevision(caseId: string, expectedRevision: string
   });
 }
 
+export async function postDraftReopen(caseId: string) {
+  return api(`/pricing-cases/${caseId}/draft/reopen`, { method: 'POST' });
+}
+
 export async function fetchResources(caseId: string, deliverySide: 'Onshore' | 'Offshore') {
   const q = deliverySide ? `?delivery_side=${encodeURIComponent(deliverySide)}` : '';
   return api(`/pricing-cases/${caseId}/draft/resources${q}`);

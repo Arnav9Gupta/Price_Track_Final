@@ -66,15 +66,23 @@ class CaseAccessService:
             TECH_COE_ASSIGNMENT_ROLE,
         )
 
-    def can_write_resources(self, ctx: CaseAccessContext) -> bool:
-        """Verified write capability for Working Draft resource mutations (no side effects)."""
-        if ctx.draft_status != 'Editable':
-            return False
+    def can_mutate_working_draft_content(self, ctx: CaseAccessContext) -> bool:
+        """Case-scoped write eligible for content changes (ignores draft_status lock)."""
         if self._creator(ctx.created_by):
             return True
         if self._tech_coe_assigned(ctx):
             return True
         return self.access_control.user_has_permission(self.principal.user_id, PRICING_CASE_WRITE)
+
+    def can_reopen_locked_draft(self, ctx: CaseAccessContext) -> bool:
+        """Whether the principal may reopen a Locked Working Draft for revision."""
+        return self.can_mutate_working_draft_content(ctx)
+
+    def can_write_resources(self, ctx: CaseAccessContext) -> bool:
+        """Verified write capability for Working Draft resource mutations (no side effects)."""
+        if ctx.draft_status != 'Editable':
+            return False
+        return self.can_mutate_working_draft_content(ctx)
 
     def can_write_effective_rates(self, ctx: CaseAccessContext) -> bool:
         """Hourly rate PATCH on editable drafts (full resource write or local-dev nine-persona policy)."""

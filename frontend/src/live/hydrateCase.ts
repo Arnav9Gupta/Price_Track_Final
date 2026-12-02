@@ -116,6 +116,8 @@ export async function hydratePricingCase(
     draft_status?: string;
     resources_writable?: boolean;
     effective_rates_writable?: boolean;
+    reopen_permitted?: boolean;
+    reopen_block_reason?: string | null;
   } | null;
 
   const historyRows = Array.isArray(history) ? history : [];
@@ -128,6 +130,8 @@ export async function hydratePricingCase(
       resourcesWritable: typeof draft?.resources_writable === 'boolean' ? draft.resources_writable : null,
       effectiveRatesWritable:
         typeof draft?.effective_rates_writable === 'boolean' ? draft.effective_rates_writable : null,
+      reopenPermitted: typeof draft?.reopen_permitted === 'boolean' ? draft.reopen_permitted : null,
+      reopenBlockReason: draft?.reopen_block_reason ?? null,
       financial: fin as Record<string, unknown> | null,
       approvalReadiness: (readiness ?? null) as Record<string, unknown> | null,
       approvalHistory: historyRows,

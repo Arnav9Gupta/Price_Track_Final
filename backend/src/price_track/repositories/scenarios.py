@@ -62,7 +62,18 @@ class ScenarioRepository:
             {'actor':str(actor),'revision':revision,'draft':str(draft_id),'case':str(case_id)}).mappings().first()
         return dict(row) if row else None
     def lock_draft(self,draft_id):
-        self.execute('SELECT draft_id FROM pt.working_draft WITH (UPDLOCK,HOLDLOCK) WHERE draft_id=:d',{'d':str(draft_id)}).one()
+        self.execute('SELECT draft_id FROM pt.working_draft WITH (UPDLOCK,HOLDLOCK) WHERE draft_id=:d',{'d':str(draft_id)})
+
+    def reopen_locked_draft(self, case_id, draft_id):
+        """Reopen a single Locked Working Draft without touching pricing versions."""
+        row = self.execute(
+            '''UPDATE pt.working_draft SET draft_status=N'Editable',
+               saved_at=NULL,saved_by=NULL,saved_revision=NULL,updated_at=SYSUTCDATETIME()
+               OUTPUT inserted.draft_status
+               WHERE case_id=:case AND draft_id=:draft AND draft_status=N'Locked' ''',
+            {'case': str(case_id), 'draft': str(draft_id)},
+        ).mappings().first()
+        return dict(row) if row else None.one()
     def header(self,case_id,scenario_id):
         return self.execute('SELECT '+','.join(HEADER)+' FROM pt.pricing_scenario WITH (HOLDLOCK) WHERE case_id=:c AND scenario_id=:s AND deleted_at IS NULL',{'c':str(case_id),'s':str(scenario_id)}).mappings().first()
     def headers(self,case_id):

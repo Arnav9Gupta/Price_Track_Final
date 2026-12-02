@@ -21,3 +21,9 @@ class DraftRevisionResult(BaseModel):
     draft_status: str
     resources_writable: bool
     effective_rates_writable: bool
+    reopen_permitted: bool = False
+    reopen_block_reason: str | None = None
+
+
+class WorkingDraftReopenResult(DraftRevisionResult):
+    revised: bool = False

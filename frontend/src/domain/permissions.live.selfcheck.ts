@@ -20,6 +20,8 @@ assert.equal(
   canEditLiveAdditionalCosts(caseStub, aarav, 1, dbFin, 'live', {
     draftStatus: 'Editable',
     resourcesWritable: true,
+    reopenPermitted: null,
+    reopenBlockReason: null,
     draftRevision: null,
     financial: null,
     approvalReadiness: null,
@@ -34,6 +36,8 @@ assert.equal(
   canEditLiveAdditionalCosts(caseStub, aarav, 1, dbFin, 'live', {
     draftStatus: 'Editable',
     resourcesWritable: false,
+    reopenPermitted: null,
+    reopenBlockReason: null,
     draftRevision: null,
     financial: null,
     approvalReadiness: null,
@@ -50,6 +54,8 @@ const rateBundle = {
   draftStatus: 'Editable',
   resourcesWritable: false,
   effectiveRatesWritable: true,
+  reopenPermitted: null,
+  reopenBlockReason: null,
   draftRevision: null,
   financial: null,
   approvalReadiness: null,

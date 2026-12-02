@@ -9,6 +9,7 @@ from price_track.services.base_scenario_capture import try_capture_base_scenario
 from price_track.services.case_access import CaseAccessContext
 from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
+from price_track.services.working_draft_revise import WorkingDraftReviseService
 
 
 class DraftSaveService:
@@ -32,13 +33,16 @@ class DraftSaveService:
                 )
                 self.scope.case_access.authorize(ctx,write=False)
                 draft_id=draft_row['draft_id']
-                return {
-                    'draft_id':str(draft_id),
-                    'current_revision':current_revision(self.repo.current_state(draft_id)),
-                    'draft_status':draft_row['draft_status'],
-                    'resources_writable':self.scope.case_access.can_write_resources(ctx),
-                    'effective_rates_writable':self.scope.case_access.can_write_effective_rates(ctx),
+                payload = {
+                    'draft_id': str(draft_id),
+                    'current_revision': current_revision(self.repo.current_state(draft_id)),
+                    'draft_status': draft_row['draft_status'],
+                    'resources_writable': self.scope.case_access.can_write_resources(ctx),
+                    'effective_rates_writable': self.scope.case_access.can_write_effective_rates(ctx),
                 }
+                return WorkingDraftReviseService(self.session, self.principal, self.repo, self.scope).enrich_revision(
+                    case_id, draft_row, payload,
+                )
         except SQLAlchemyError:
             raise HTTPException(503,'Working Draft revision is unavailable') from None
 

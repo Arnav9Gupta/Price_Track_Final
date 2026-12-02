@@ -36,6 +36,34 @@ export function canEditLiveWorkingDraft(c: PricingCase, openVersion: number | nu
   return v.n === working.n && (working.state === 'Working Draft' || working.state === 'Draft');
 }
 
+function liveBundleAfterReopen(bundle: LiveCaseBundle): LiveCaseBundle {
+  return { ...bundle, draftStatus: 'Editable' };
+}
+
+export function canSaveLiveWorkspace(
+  c: PricingCase,
+  user: DemoUser,
+  openVersion: number | null,
+  db: AppDatabase,
+  bundle: LiveCaseBundle | null | undefined,
+): boolean {
+  if (!bundle?.draftStatus) return false;
+  if (bundle.draftStatus === 'Editable') {
+    return (
+      canEditLiveResources(c, openVersion, bundle) ||
+      canEditLiveRateFields(c, user, openVersion, 'live', bundle)
+    );
+  }
+  if (bundle.draftStatus === 'Locked' && bundle.reopenPermitted) {
+    const after = liveBundleAfterReopen(bundle);
+    return (
+      canEditLiveResources(c, openVersion, after) ||
+      canEditLiveRateFields(c, user, openVersion, 'live', after)
+    );
+  }
+  return false;
+}
+
 export function canEditLiveResources(
   c: PricingCase,
   openVersion: number | null,

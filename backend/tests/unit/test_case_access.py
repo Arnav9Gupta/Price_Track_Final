@@ -101,6 +101,15 @@ def test_tech_coe_assignment_grants_read_and_write_when_editable():
     service.authorize(ctx(case=case, creator=creator), write=True)
 
 
+def test_can_reopen_locked_draft_without_editable_status():
+    case = uuid4()
+    creator = uuid4()
+    locked = ctx(case=case, creator=creator, draft_status='Locked')
+    service = svc(creator)
+    assert service.can_reopen_locked_draft(locked) is True
+    assert service.can_write_resources(locked) is False
+
+
 def test_can_write_resources_mirrors_authorize_rules():
     case = uuid4()
     assignee = uuid4()

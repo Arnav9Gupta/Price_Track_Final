@@ -12,14 +12,14 @@ def row(side='Onshore', covered=True, currency='USD'):
         D('50'), D('100'), covered, currency)
 
 
-def test_covered_elsewhere_excludes_unused_hours():
+def test_unused_capacity_covered_bears_full_commitment():
     r = calculate_resource(row(covered=True))
-    assert (r.committed_hours, r.billable_hours, r.resource_cost, r.revenue) == (160, 128, 6400, 12800)
+    assert (r.committed_hours, r.billable_hours, r.resource_cost, r.revenue) == (160, 128, 8000, 12800)
 
 
-def test_project_bears_unused_hours():
+def test_unused_capacity_not_covered_billable_only():
     r = calculate_resource(row(covered=False))
-    assert (r.resource_cost, r.revenue, r.cm_pct) == (8000, 12800, D('.375'))
+    assert (r.resource_cost, r.revenue, r.cm_pct) == (6400, 12800, D('.5'))
 
 
 def test_bench_and_saved_cost_overall_only():
@@ -28,8 +28,8 @@ def test_bench_and_saved_cost_overall_only():
     assert p.bench_cost == D('720')
     assert p.total_cost == D('16120')
     assert p.total_revenue == D('25600')
-    assert p.regions['Onshore']['resource_cost'] == D('6400')
-    assert p.regions['Offshore']['resource_cost'] == D('8000')
+    assert p.regions['Onshore']['resource_cost'] == D('8000')
+    assert p.regions['Offshore']['resource_cost'] == D('6400')
     assert p.gm_targets == {'Onshore': D('.35'), 'Offshore': D('.40')}
 
 

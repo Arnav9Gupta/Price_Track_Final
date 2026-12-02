@@ -112,7 +112,17 @@ export type ApiFinancialPreview = {
   cm_pct: string | null;
   provisional_total_cost: string | null;
   provisional_total_revenue: string | null;
+  provisional_base_revenue?: string | null;
+  provisional_net_revenue?: string | null;
+  cola_fraction_applied?: string | null;
+  discount_fraction_applied?: string | null;
   provisional_overall_cm_pct: string | null;
+  provisional_onshore_cm_pct?: string | null;
+  provisional_offshore_cm_pct?: string | null;
+  actual_onshore_gm_pct?: string | null;
+  actual_offshore_gm_pct?: string | null;
+  actual_overall_gm_pct?: string | null;
+  quote_blockers?: string[];
   provisional_bench_cost?: string | null;
   provisional_regions?: Record<
     string,

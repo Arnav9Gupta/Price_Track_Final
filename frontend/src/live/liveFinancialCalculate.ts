@@ -1,0 +1,21 @@
+import type { WorkCopy } from '../domain/types';
+import { isPersistedResourceId, rowToCreatePayload, validateResourceRow } from './liveResourcePayload';
+
+export function buildFinancialCalculateBody(work: WorkCopy, hoursPerMonth?: number | string) {
+  const resources: Record<string, unknown>[] = [];
+  for (const side of ['Onshore', 'Offshore'] as const) {
+    const rows = side === 'Onshore' ? work.on : work.off;
+    for (const row of rows) {
+      const err = validateResourceRow(row, side);
+      if (err) continue;
+      const payload = rowToCreatePayload(row, side);
+      if (isPersistedResourceId(row.id)) payload.draft_resource_id = row.id;
+      resources.push(payload);
+    }
+  }
+  const body: Record<string, unknown> = { resources };
+  if (hoursPerMonth != null && Number.isFinite(Number(hoursPerMonth))) {
+    body.hours_per_month = String(hoursPerMonth);
+  }
+  return body;
+}

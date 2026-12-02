@@ -20,15 +20,17 @@ const legacyCat: ResourceRow = {
   cat: 'Fictional Data Science',
 };
 
-const x = calcRow('Onshore', row);
-assert.equal(x.err, undefined, 'live SQL row should calculate without prototype category');
-assert.ok(x.rev != null && x.rev > 0);
+const noCov = calcRow('Onshore', row);
+assert.equal(noCov.err, undefined, 'live SQL row should calculate without prototype category');
+assert.ok(noCov.rev != null && noCov.rev > 0);
+
+const yesCov = calcRow('Onshore', { ...row, covered: 'Yes' });
+assert.ok(yesCov.cost != null && noCov.cost != null && yesCov.cost > noCov.cost!, 'covered Yes bills available hours');
 
 const y = calcRow('Onshore', legacyCat);
 assert.equal(y.err, undefined, 'legacy category must not block when effective rates are saved');
-assert.ok(y.cost != null && y.cost > x.cost!, 'unused capacity No adds cost beyond billable hours');
 
 const noRate: ResourceRow = { ...row, rateSnapshot: undefined };
-assert.equal(calcRow('Onshore', noRate).err, 'rate');
+assert.equal(calcRow('Onshore', noRate).cost, undefined);
 
 console.log('calc.live.selfcheck: ok');

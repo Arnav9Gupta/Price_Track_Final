@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { esc } from '../../domain/format';
 import {
   fetchAssignments,
@@ -8,9 +8,12 @@ import {
   saveColaRules,
   saveFinancialPermissions,
   saveMasterRates,
+  saveVerticalGmMaster,
+  fetchVerticalGmMaster,
   type AssignmentsPayload,
   type PricingMasterPayload,
   type UsersAccessPayload,
+  type VerticalGmMasterPayload,
 } from '../../live/liveAdminApi';
 
 function FinancialPermissionCell({ state }: { state: 'granted' | 'not_granted' | 'never_hr' }) {
@@ -282,6 +285,7 @@ export function LivePricingMasterEditor({ onColaSaved }: { onColaSaved?: () => v
   const [side, setSide] = useState<'Onshore' | 'Offshore'>('Onshore');
   const [data, setData] = useState<PricingMasterPayload | null>(null);
   const [rateDraft, setRateDraft] = useState<Record<string, string>>({});
+  const [priceDraft, setPriceDraft] = useState<Record<string, string>>({});
   const [colaDraft, setColaDraft] = useState<Record<string, string>>({});
   const [colaRuleIds, setColaRuleIds] = useState<Record<string, string | null>>({});
   const [error, setError] = useState('');
@@ -292,10 +296,14 @@ export function LivePricingMasterEditor({ onColaSaved }: { onColaSaved?: () => v
       .then((payload) => {
         setData(payload);
         const rates: Record<string, string> = {};
+        const prices: Record<string, string> = {};
         payload.rates.forEach((r) => {
-          rates[`${r.category}|${r.role}|${r.experience}`] = r.cost_per_hour ?? '';
+          const key = `${r.category}|${r.role}|${r.experience}`;
+          rates[key] = r.cost_per_hour ?? '';
+          prices[key] = r.price_per_hour ?? '';
         });
         setRateDraft(rates);
+        setPriceDraft(prices);
         const cola: Record<string, string> = {};
         const ids: Record<string, string | null> = {};
         payload.cola.forEach((r) => {
@@ -338,6 +346,7 @@ export function LivePricingMasterEditor({ onColaSaved }: { onColaSaved?: () => v
               <th>Role</th>
               <th>Experience</th>
               <th>Cost $/hr</th>
+              <th>Price $/hr</th>
             </tr>
           </thead>
           <tbody>
@@ -362,6 +371,20 @@ export function LivePricingMasterEditor({ onColaSaved }: { onColaSaved?: () => v
                       r.cost_per_hour ?? '—'
                     )}
                   </td>
+                  <td className="r">
+                    {data!.can_edit ? (
+                      <input
+                        className="in"
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={priceDraft[key] ?? ''}
+                        onChange={(e) => setPriceDraft((prev) => ({ ...prev, [key]: e.target.value }))}
+                      />
+                    ) : (
+                      r.price_per_hour ?? '—'
+                    )}
+                  </td>
                 </tr>
               );
             })}
@@ -382,6 +405,7 @@ export function LivePricingMasterEditor({ onColaSaved }: { onColaSaved?: () => v
                   role: r.role,
                   experience: r.experience,
                   cost_per_hour: rateDraft[key]?.trim() ? rateDraft[key].trim() : null,
+                  price_per_hour: priceDraft[key]?.trim() ? priceDraft[key].trim() : null,
                 };
               });
               await saveMasterRates(side, rates);
@@ -465,6 +489,116 @@ export function LivePricingMasterEditor({ onColaSaved }: { onColaSaved?: () => v
             Save COLA
           </button>
         </div>
+      ) : null}
+      {error && data ? <div className="note e" style={{ marginTop: 8 }}>{esc(error)}</div> : null}
+    </>
+  );
+}
+
+export function LiveVerticalGmEditor({ onSaved }: { onSaved?: () => void }) {
+  const [data, setData] = useState<VerticalGmMasterPayload | null>(null);
+  const [draft, setDraft] = useState<Record<string, { on: string; off: string; all: string }>>({});
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setError('');
+    const payload = await fetchVerticalGmMaster();
+    setData(payload);
+    const next: Record<string, { on: string; off: string; all: string }> = {};
+    payload.rows.forEach((r) => {
+      next[r.project_vertical] = {
+        on: r.onshore_gm_ratio != null ? String(r.onshore_gm_ratio) : '',
+        off: r.offshore_gm_ratio != null ? String(r.offshore_gm_ratio) : '',
+        all: r.overall_gm_ratio != null ? String(r.overall_gm_ratio) : '',
+      };
+    });
+    setDraft(next);
+  }, []);
+
+  useEffect(() => {
+    void load().catch((e) => setError(e instanceof Error ? e.message : 'Load failed'));
+  }, [load]);
+
+  if (!data && !error) return <p className="mut">Loading…</p>;
+  if (error && !data) return <div className="note e">{esc(error)}</div>;
+
+  return (
+    <>
+      {data!.derivation_note ? (
+        <div className="note i" style={{ marginBottom: 8 }}>
+          {esc(data!.derivation_note)}
+        </div>
+      ) : null}
+      <table>
+        <thead>
+          <tr>
+            <th>Project Vertical</th>
+            <th>Onshore GM ratio</th>
+            <th>Offshore GM ratio</th>
+            <th>Overall GM ratio</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data!.rows.map((r) => (
+            <tr key={r.project_vertical}>
+              <td>{esc(r.project_vertical)}</td>
+              {(['on', 'off', 'all'] as const).map((key) => (
+                <td key={key}>
+                  {data!.can_edit ? (
+                    <input
+                      className="in"
+                      type="number"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={draft[r.project_vertical]?.[key] ?? ''}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          [r.project_vertical]: {
+                            ...prev[r.project_vertical],
+                            [key]: e.target.value,
+                          },
+                        }))
+                      }
+                    />
+                  ) : (
+                    (key === 'on' ? r.onshore_gm_ratio : key === 'off' ? r.offshore_gm_ratio : r.overall_gm_ratio) ?? '—'
+                  )}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {data!.can_edit ? (
+        <SaveRateButtons
+          saving={saving}
+          onSave={async () => {
+            setSaving(true);
+            setError('');
+            try {
+              const rows = data!.rows.map((r) => {
+                const d = draft[r.project_vertical];
+                return {
+                  project_vertical: r.project_vertical,
+                  onshore_gm_ratio: Number(d.on),
+                  offshore_gm_ratio: Number(d.off),
+                  overall_gm_ratio: Number(d.all),
+                };
+              });
+              await saveVerticalGmMaster(rows);
+              await load();
+              onSaved?.();
+            } catch (e) {
+              setError(e instanceof Error ? e.message : 'Save failed');
+            } finally {
+              setSaving(false);
+            }
+          }}
+          onCancel={() => void load()}
+        />
       ) : null}
       {error && data ? <div className="note e" style={{ marginTop: 8 }}>{esc(error)}</div> : null}
     </>

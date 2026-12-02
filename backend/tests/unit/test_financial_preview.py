@@ -7,7 +7,7 @@ from uuid import uuid4
 from price_track.services.financial import preview_inputs
 
 
-def resource(side, people, cost=50, price=100):
+def resource(side, people, cost=50, price=100, *, covered=False):
     return {
         "draft_resource_id": uuid4(),
         "delivery_side": side,
@@ -16,6 +16,8 @@ def resource(side, people, cost=50, price=100):
         "billability_pct": D("0.8"),
         "effective_cost_rate": D(str(cost)),
         "effective_price_rate": D(str(price)),
+        "unused_capacity_covered": covered,
+        "rate_currency": "USD",
     }
 
 

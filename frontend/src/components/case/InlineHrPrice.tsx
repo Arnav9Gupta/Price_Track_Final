@@ -26,7 +26,7 @@ export function InlineHrPrice({
 }) {
   const q = c.hrRequests?.find((x) => x.rowId === r.id && x.version === v.n);
   const x = calcRow(side, r, db);
-  const missing = x.err === 'rate' || r.missingLocation || (r.source === 'HR cost' && !r.hrValidated);
+  const missing = (x.cost == null && x.rev == null) || r.missingLocation || (r.source === 'HR cost' && !r.hrValidated);
   if (!q) {
     if (!missing) return null;
     return (

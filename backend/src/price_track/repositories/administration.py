@@ -150,13 +150,15 @@ class AdministrationRepository:
     def master_cost_rate_rows(self) -> list[dict]:
         if not self.table_exists('pt', 'master_cost_rate'):
             return []
+        has_price = self.column_exists('pt', 'master_cost_rate', 'price_per_hour')
+        price_sql = ', price_per_hour' if has_price else ''
         return [
             dict(row)
             for row in self.session.execute(
                 text(
-                    '''
+                    f'''
                 SELECT delivery_side, category_snapshot AS category, role_ref AS role,
-                       experience_snapshot AS experience, cost_per_hour
+                       experience_snapshot AS experience, cost_per_hour{price_sql}
                 FROM pt.master_cost_rate
                 ORDER BY delivery_side, category_snapshot, role_ref, experience_snapshot
                 '''

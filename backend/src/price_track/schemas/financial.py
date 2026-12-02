@@ -1,7 +1,10 @@
 from decimal import Decimal
 from uuid import UUID
 from typing import Literal
-from pydantic import BaseModel
+
+from pydantic import BaseModel, Field
+
+from price_track.schemas.resources import ResourceCreate
 
 class EffortLine(BaseModel):
     draft_resource_id: UUID
@@ -29,3 +32,24 @@ class FinancialPreview(BaseModel):
     cm_pct: Decimal|None=None
     projected_onshore_gm_pct: Decimal|None=None
     projected_offshore_gm_pct: Decimal|None=None
+    provisional_onshore_cm_pct: Decimal|None=None
+    provisional_offshore_cm_pct: Decimal|None=None
+    provisional_base_revenue: Decimal|None=None
+    provisional_net_revenue: Decimal|None=None
+    cola_fraction_applied: Decimal|None=None
+    discount_fraction_applied: Decimal|None=None
+    actual_onshore_gm_pct: Decimal|None=None
+    actual_offshore_gm_pct: Decimal|None=None
+    actual_overall_gm_pct: Decimal|None=None
+    quote_blockers: list[str] = Field(default_factory=list)
+
+
+class StagedResourceLine(ResourceCreate):
+    draft_resource_id: UUID | None = None
+
+
+class FinancialCalculateRequest(BaseModel):
+    """Staged workspace inputs — does not persist resources or costs."""
+
+    hours_per_month: Decimal | None = Field(default=None, gt=0, max_digits=9, decimal_places=2)
+    resources: list[StagedResourceLine] = Field(min_length=0)

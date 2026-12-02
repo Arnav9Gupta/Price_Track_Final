@@ -10,7 +10,12 @@ import {
   type DataImportPayload,
   type SystemStatusPayload,
 } from '../../live/liveAdminApi';
-import { LiveAssignmentsEditor, LivePricingMasterEditor, LiveUsersAccessEditor } from './LiveAdminEditableSections';
+import {
+  LiveAssignmentsEditor,
+  LivePricingMasterEditor,
+  LiveUsersAccessEditor,
+  LiveVerticalGmEditor,
+} from './LiveAdminEditableSections';
 
 function FinancialPermissionCell({ state }: { state: 'granted' | 'not_granted' | 'never_hr' }) {
   if (state === 'never_hr') {
@@ -54,7 +59,12 @@ export function LiveAdministrationWorkspace({
     setError('');
     (async () => {
       try {
-        if (area === 'Users & Access' || area === 'Assignments' || area === 'Pricing Master') {
+        if (
+          area === 'Users & Access' ||
+          area === 'Assignments' ||
+          area === 'Pricing Master' ||
+          area === 'Vertical GM Master'
+        ) {
           setLoading(false);
           return;
         }
@@ -79,6 +89,7 @@ export function LiveAdministrationWorkspace({
   if (area === 'Users & Access') body = <LiveUsersAccessEditor onSaved={onFinancialSaved} />;
   else if (area === 'Assignments') body = <LiveAssignmentsEditor onSaved={onColaSaved} />;
   else if (area === 'Pricing Master') body = <LivePricingMasterEditor onColaSaved={onColaSaved} />;
+  else if (area === 'Vertical GM Master') body = <LiveVerticalGmEditor onSaved={onFinancialSaved} />;
   else if (loading) body = <LoadingBody />;
   else if (error) body = <ErrorBody message={error} />;
   else if (area === 'Approval Policy' && policy) {

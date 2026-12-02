@@ -1,0 +1,14 @@
+# Price Track backend — runtime (see pyproject.toml)
+# Python: >=3.13,<3.14
+# System: Microsoft ODBC Driver 18 for SQL Server (not installed via pip)
+
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+SQLAlchemy>=2.0,<2.1
+pyodbc>=5.2,<6
+pydantic>=2.10,<3
+pydantic-settings>=2.7,<3
+
+# Tests & API client (optional; needed for pytest and FastAPI TestClient)
+pytest>=8.3,<10
+httpx>=0.27,<1

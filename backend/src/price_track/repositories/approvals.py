@@ -98,6 +98,24 @@ class ApprovalReadRepository:
             ORDER BY s.sequence_number,s.step_id'''),
             {'case_id': str(case_id), 'actor': str(actor_id)}).mappings()]
 
+    def request_id_for_version_number(self, case_id: UUID, version_number: int) -> UUID | None:
+        row = self.session.execute(
+            text(
+                '''
+                SELECT TOP (1) r.approval_request_id
+                FROM pt.approval_request AS r
+                INNER JOIN pt.pricing_version AS v ON v.version_id = r.version_id
+                WHERE v.case_id = :case_id AND v.version_number = :vn
+                ORDER BY r.submitted_at DESC, r.approval_request_id DESC
+                ''',
+            ),
+            {'case_id': str(case_id), 'vn': int(version_number)},
+        ).mappings().first()
+        if row is None:
+            return None
+        raw = row.get('approval_request_id')
+        return UUID(str(raw)) if raw is not None else None
+
     def latest_request_status(self, case_id: UUID) -> str | None:
         row = self.session.execute(
             text(

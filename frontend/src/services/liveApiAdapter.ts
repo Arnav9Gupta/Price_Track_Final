@@ -47,19 +47,62 @@ export class LiveApiError extends Error {
   }
 }
 
+function newRequestCorrelationId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}`;
+}
+
+function emitLiveFetchTrace(
+  correlationId: string,
+  method: string,
+  resolvedUrl: string,
+  status?: number,
+  error?: string,
+): void {
+  const isDev = typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV);
+  if (!isDev || !__LIVE_MODE__) return;
+  const payload = {
+    sessionId: '59d6e5',
+    timestamp: Date.now(),
+    location: 'liveApiAdapter.ts',
+    message: status !== undefined ? 'live_api_response' : 'live_api_dispatch',
+    hypothesisId: 'D',
+    data: { correlationId, method, resolvedUrl, status, error },
+  };
+  // region agent log
+  console.info('[live-api]', payload.message, payload.data);
+  fetch('http://127.0.0.1:7574/ingest/aefbde30-533b-4de1-af82-8b35415bf5d2', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '59d6e5' },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+  // endregion
+}
+
 export async function api(path: string, options: RequestInit = {}): Promise<unknown> {
   const method = (options.method || 'GET').toUpperCase();
+  const correlationId = newRequestCorrelationId();
+  const resolvedUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? new URL(path, window.location.origin).href
+      : path;
+  emitLiveFetchTrace(correlationId, method, resolvedUrl);
   const response = await fetch(path, {
     ...options,
     credentials: 'same-origin',
     headers: {
       Accept: 'application/json',
+      'X-Request-ID': correlationId,
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...(liveState.csrf && method !== 'GET' ? { 'X-CSRF-Token': liveState.csrf } : {}),
       ...options.headers,
     },
   });
   const body = response.status === 204 ? null : await response.json().catch(() => null);
+  const responseCorrelation = response.headers.get('X-Request-ID') ?? correlationId;
+  emitLiveFetchTrace(responseCorrelation, method, resolvedUrl, response.status);
   if (!response.ok) {
     if (response.status === 401 && path !== '/auth/login') {
       liveState.authenticated = false;
@@ -68,6 +111,7 @@ export async function api(path: string, options: RequestInit = {}): Promise<unkn
     const detail = (body as { detail?: unknown })?.detail;
     const message =
       typeof detail === 'string' ? detail : JSON.stringify(detail || body || `HTTP ${response.status}`);
+    emitLiveFetchTrace(responseCorrelation, method, resolvedUrl, response.status, message.slice(0, 160));
     throw new LiveApiError(response.status, message, detail);
   }
   return body;

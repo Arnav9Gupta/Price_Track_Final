@@ -12,6 +12,7 @@ from price_track.diagnostics.approval_sql import (
     log_sqlalchemy_failure,
     log_unhandled_preview_failure,
 )
+from price_track.diagnostics.request_trace import trace_enabled, trace_event, trace_exception
 from price_track.repositories.opportunities import OpportunityReader
 from price_track.security.dependencies import authenticated_principal
 from price_track.services.approvals import ApprovalService
@@ -30,8 +31,52 @@ def service(
     principal=Depends(authenticated_principal),
     session=Depends(price_session),
 ):
-    reader = OpportunityReader(request.app.state.databases.project_sessions)
-    return ApprovalService(session, principal, opportunity_reader=reader)
+    settings = getattr(request.app.state, 'settings', None)
+    app_env = getattr(settings, 'app_env', None) if settings else None
+    request_id = getattr(request.state, 'request_id', None)
+    submit_preview = '/approvals/submit-preview' in request.url.path
+    if trace_enabled(app_env) and submit_preview:
+        trace_event(
+            event='approval_service_dep_start',
+            request_id=request_id,
+            app_env=app_env,
+            hypothesis_id='B',
+            configured_database=getattr(settings, 'price_track_database', None),
+        )
+    try:
+        reader = OpportunityReader(request.app.state.databases.project_sessions)
+        svc = ApprovalService(session, principal, opportunity_reader=reader)
+    except Exception as exc:
+        if trace_enabled(app_env) and submit_preview:
+            trace_exception(
+                request_id=request_id,
+                phase='approval_service_construct',
+                exc=exc,
+                app_env=app_env,
+                hypothesis_id='B',
+            )
+        raise
+    if trace_enabled(app_env) and submit_preview:
+        contract_ok = None
+        if getattr(svc, '_sql_writes', None):
+            try:
+                contract_ok = svc._sql_writes.contract_available()
+            except Exception as probe_exc:
+                trace_exception(
+                    request_id=request_id,
+                    phase='approval_service_contract_probe',
+                    exc=probe_exc,
+                    app_env=app_env,
+                    hypothesis_id='B',
+                )
+        trace_event(
+            event='approval_service_dep_ok',
+            request_id=request_id,
+            app_env=app_env,
+            hypothesis_id='B',
+            contract_available=contract_ok,
+        )
+    return svc
 
 
 def run(call, *args, session=None, case_id=None):
@@ -62,11 +107,25 @@ def submit_preview(
     svc=Depends(service),
     session=Depends(price_session),
 ):
-    configured_db = getattr(getattr(request.app.state, 'settings', None), 'price_track_database', None)
+    settings = getattr(request.app.state, 'settings', None)
+    app_env = getattr(settings, 'app_env', None) if settings else None
+    request_id = getattr(request.state, 'request_id', None)
+    configured_db = getattr(settings, 'price_track_database', None)
     active_db = active_database_name(session)
+    if trace_enabled(app_env):
+        trace_event(
+            event='submit_preview_handler_enter',
+            request_id=request_id,
+            app_env=app_env,
+            hypothesis_id='C',
+            case_id=str(case_id),
+            configured_database=configured_db,
+            session_database=active_db,
+        )
     log.info(
-        'submit_preview_http case_id=%s configured_database=%s session_database=%s',
+        'submit_preview_http case_id=%s request_id=%s configured_database=%s session_database=%s',
         case_id,
+        request_id,
         configured_db,
         active_db,
     )

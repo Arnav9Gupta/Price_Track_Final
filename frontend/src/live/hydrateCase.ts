@@ -31,6 +31,7 @@ import { applyRenewalReviewHydration } from './liveRenewalHydration';
 import type { RenewalReviewApi } from './liveRenewalReviewState';
 import { numOrNull } from './liveRenewalReviewState';
 import { enrichCaseFromWorkspace, mapDashboardCase, normalizeOpportunityKey, parseResourceList } from './liveMappers';
+import { resolveSavedCalculationForBundle } from './liveSavedCalculationSnapshot';
 
 async function safeOptional<T>(label: string, run: () => Promise<T>): Promise<T | null> {
   try {
@@ -148,15 +149,32 @@ export async function hydratePricingCase(
 
   const draft = draftRevision as {
     current_revision?: string;
+    saved_revision?: string | null;
     draft_status?: string;
     resources_writable?: boolean;
     effective_rates_writable?: boolean;
     reopen_permitted?: boolean;
     reopen_block_reason?: string | null;
     draft_saved_at?: string | null;
+    saved_calculation?: {
+      saved_revision?: string | null;
+      saved_at?: string | null;
+      financial_preview?: Record<string, unknown> | null;
+      available?: boolean;
+      source?: string;
+    } | null;
   } | null;
 
   const historyRows = Array.isArray(history) ? history : [];
+  const savedCalc = resolveSavedCalculationForBundle(
+    caseId,
+    {
+      saved_revision: draft?.saved_revision ?? null,
+      draft_saved_at: draft?.draft_saved_at ?? null,
+      current_revision: draft?.current_revision ?? null,
+    },
+    draft?.saved_calculation ?? null,
+  );
 
   return {
     pricingCase,
@@ -169,8 +187,9 @@ export async function hydratePricingCase(
       reopenPermitted: typeof draft?.reopen_permitted === 'boolean' ? draft.reopen_permitted : null,
       reopenBlockReason: draft?.reopen_block_reason ?? null,
       financial: fin as Record<string, unknown> | null,
-      savedFinancial: fin as Record<string, unknown> | null,
-      draftSavedAt: draft?.draft_saved_at ?? null,
+      savedFinancial: savedCalc.savedFinancial,
+      draftSavedAt: savedCalc.draftSavedAt,
+      savedRevision: savedCalc.savedRevision,
       approvalReadiness: (readiness ?? null) as Record<string, unknown> | null,
       approvalHistory: historyRows,
       agreementStatus: agreementStatus as Record<string, unknown> | null,

@@ -1,5 +1,6 @@
 import { odcDefaults } from '../domain/odc';
 import { liveOdcDefaults } from './liveOdc';
+import { historicalPricingVersionStubs, resolveWorkingDraftVersionNumber } from './liveWorkingDraftVersion';
 import { normalizeLiveExperience } from './liveResourceOptions';
 import { mapSalesforceOpportunityTypeToRateCard } from './liveRateCardType';
 import type { OdcRow, PricingCase, ResourceRow, Version } from '../domain/types';
@@ -103,13 +104,9 @@ function workingDraftVersion(
   on: ResourceRow[],
   off: ResourceRow[],
   costs: OdcRow[],
-  financial: ApiFinancialPreview | null,
+  _financial: ApiFinancialPreview | null,
 ): Version {
-  const header = versions[0];
-  const n =
-    header?.version_number != null
-      ? header.version_number + 1
-      : Math.max(1, ...versions.map((v) => v.version_number ?? 0), 1);
+  const n = resolveWorkingDraftVersionNumber(versions);
   const state = 'Working Draft';
   return {
     n,
@@ -288,6 +285,7 @@ export function enrichCaseFromWorkspace(
   const off = input.off.map(mapResourceRow);
   const costs = mapAdditionalCosts(input.costs);
   const version = workingDraftVersion(input.versions, on, off, costs, input.financial);
+  const historical = historicalPricingVersionStubs(input.versions, version.n);
   const fields = opportunityFields(input.opp);
   return {
     ...base,
@@ -311,7 +309,7 @@ export function enrichCaseFromWorkspace(
     contractTerm: fields.contractTerm ?? base.contractTerm,
     owner: fields.owner !== UNAVAIL ? fields.owner : base.owner,
     status: base.status,
-    vs: [version],
+    vs: [...historical, version],
     ev: [
       ...base.ev,
       { ts: new Date().toISOString(), who: 'API', type: 'hydrate', txt: 'Draft resources loaded from SQL Server' },

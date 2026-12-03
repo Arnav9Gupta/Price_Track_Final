@@ -12,7 +12,7 @@ const overlay = readFileSync(join(dir, '../components/case/CaseOverlay.tsx'), 'u
 const live = readFileSync(join(dir, 'LiveContext.tsx'), 'utf8');
 
 const actionBar = overlay.slice(overlay.indexOf('function ActionBar'), overlay.indexOf('function ActionBar') + 4800);
-assert.match(actionBar, /disabled=\{!!blockedReopen \|\| !workspaceDirty\}/);
+assert.match(actionBar, /disabled=\{!!blockedReopen \|\| !workspaceDirty \|\| !!resourceBaselineMissing\}/);
 assert.match(actionBar, /onSaveWorkspace/);
 
 const resourceSave = live.slice(

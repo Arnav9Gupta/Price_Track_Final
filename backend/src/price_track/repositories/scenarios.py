@@ -73,7 +73,7 @@ class ScenarioRepository:
                WHERE case_id=:case AND draft_id=:draft AND draft_status=N'Locked' ''',
             {'case': str(case_id), 'draft': str(draft_id)},
         ).mappings().first()
-        return dict(row) if row else None.one()
+        return dict(row) if row else None
     def header(self,case_id,scenario_id):
         return self.execute('SELECT '+','.join(HEADER)+' FROM pt.pricing_scenario WITH (HOLDLOCK) WHERE case_id=:c AND scenario_id=:s AND deleted_at IS NULL',{'c':str(case_id),'s':str(scenario_id)}).mappings().first()
     def headers(self,case_id):

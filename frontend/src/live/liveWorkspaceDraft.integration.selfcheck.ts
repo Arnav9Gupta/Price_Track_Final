@@ -36,7 +36,7 @@ assert.match(workspaceDraft, /saveAdditionalCosts: acDirty/);
 assert.match(workspaceDraft, /includeAdditionalCosts/);
 
 const actionBar = overlay.slice(overlay.indexOf('function ActionBar'), overlay.indexOf('function ActionBar') + 4800);
-assert.match(actionBar, /disabled=\{!!blockedReopen \|\| !workspaceDirty\}/);
+assert.match(actionBar, /disabled=\{!!blockedReopen \|\| !workspaceDirty \|\| !!resourceBaselineMissing\}/);
 assert.match(actionBar, /onClick=\{onSaveWorkspace\}/);
 assert.match(actionBar, /Save draft/);
 assert.doesNotMatch(actionBar, /Save resource changes/);

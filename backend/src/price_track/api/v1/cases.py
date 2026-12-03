@@ -21,14 +21,29 @@ from price_track.services.working_draft_revise import WorkingDraftReviseService
 router=APIRouter(dependencies=[Depends(authenticated_principal)])
 
 @router.get('/pricing-cases/{case_id}/draft/revision',response_model=DraftRevisionResult)
-def draft_revision(case_id: UUID,principal: Principal=Depends(authenticated_principal),
+def draft_revision(case_id: UUID,request: Request,principal: Principal=Depends(authenticated_principal),
                    session=Depends(price_session)):
-    return DraftSaveService(session,principal).revision(case_id)
+    svc = DraftSaveService(session, principal)
+    svc.opportunity_reader = OpportunityReader(request.app.state.databases.project_sessions)
+    result = svc.revision(case_id)
+    from price_track.security.financial_guard import FinancialGuard
+
+    guard = FinancialGuard(session, principal)
+    calc = result.get('saved_calculation')
+    if calc is not None and hasattr(calc, 'model_dump'):
+        calc = calc.model_dump()
+    if calc and isinstance(calc, dict) and calc.get('financial_preview') and not guard.can_view_costs():
+        calc = dict(calc)
+        calc['financial_preview'] = guard.redact_financial_preview(calc['financial_preview'])
+        result['saved_calculation'] = calc
+    return result
 
 @router.post('/pricing-cases/{case_id}/draft/save',response_model=SaveDraftResult)
-def save_draft(case_id: UUID,payload: SaveDraftRequest,
+def save_draft(case_id: UUID,payload: SaveDraftRequest,request: Request,
                principal: Principal=Depends(authenticated_principal),session=Depends(price_session)):
-    return DraftSaveService(session,principal).save(case_id,payload.expected_revision)
+    svc = DraftSaveService(session, principal)
+    svc.opportunity_reader = OpportunityReader(request.app.state.databases.project_sessions)
+    return svc.save(case_id, payload.expected_revision)
 
 @router.post('/pricing-cases/{case_id}/draft/reopen', response_model=WorkingDraftReopenResult)
 def reopen_working_draft(

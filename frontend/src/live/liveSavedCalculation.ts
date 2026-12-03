@@ -7,7 +7,9 @@ export function formatLiveSavedCalculation(
 ): string {
   if (!draftSavedAt) return 'No saved calculation yet.';
   const fin = parseLiveFinancial(savedFinancial ?? null);
-  if (!fin || fin.provisionalRevenue == null) return 'No saved calculation yet.';
+  if (!fin || fin.provisionalRevenue == null) {
+    return `Saved draft revision on file · saved ${fT(draftSavedAt)} · financial snapshot unavailable`;
+  }
   const rev = money(Math.round(fin.provisionalRevenue));
   const cm =
     fin.provisionalCm == null

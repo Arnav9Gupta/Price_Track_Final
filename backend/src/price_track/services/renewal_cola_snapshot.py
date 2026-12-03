@@ -306,51 +306,16 @@ def _insert_deduped_notification(
     dedupe_key: str,
     title: str,
     body: str,
+    version_id: UUID | None = None,
 ) -> bool:
-    field = notifications._details_field_name()
-    if not field or not notifications.schema_ok():
+    del session, title, body
+    if not notifications.schema_ok():
         return False
-    exists = session.scalar(
-        text(
-            f'''SELECT TOP (1) 1 FROM pt.notification_event
-                WHERE event_type = :etype
-                  AND JSON_VALUE({field}, '$.dedupe_key') = :key''',
-        ),
-        {'etype': event_type, 'key': dedupe_key},
+    event_id = notifications.insert_in_app(
+        case_id=case_id,
+        version_id=version_id,
+        event_type=event_type,
+        dedupe_key=dedupe_key,
+        recipient_user_id=recipient_user_id,
     )
-    if exists:
-        return False
-    event_id = uuid4()
-    ts = datetime.now(timezone.utc).replace(tzinfo=None)
-    details = json.dumps({'dedupe_key': dedupe_key, 'case_id': str(case_id)})
-    cols = notifications._table_columns('notification_event')
-    row = {}
-    for id_col in ('notification_event_id', 'event_id', 'id'):
-        if id_col in cols:
-            row[id_col] = str(event_id)
-            break
-    if 'case_id' in cols:
-        row['case_id'] = str(case_id)
-    if 'event_type' in cols:
-        row['event_type'] = event_type
-    if 'title' in cols:
-        row['title'] = title
-    if 'body' in cols:
-        row['body'] = body
-    if field:
-        row[field] = details
-    if 'created_at' in cols:
-        row['created_at'] = ts
-    if not row:
-        return False
-    names = tuple(row.keys())
-    session.execute(
-        text(
-            f'INSERT INTO pt.notification_event ({",".join(names)}) '
-            f'VALUES ({",".join(":" + n for n in names)})',
-        ),
-        row,
-    )
-    notifications._insert_recipient(event_id, recipient_user_id, ts)
-    notifications._insert_attempt(event_id, recipient_user_id, ts)
-    return True
+    return event_id is not None

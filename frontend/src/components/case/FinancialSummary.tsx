@@ -53,6 +53,7 @@ export function FinancialSummary({
   draftSavedAt,
   onBench,
   onOpenSimulation,
+  approvedQuote,
 }: {
   c: PricingCase;
   v: Version;
@@ -66,6 +67,8 @@ export function FinancialSummary({
   draftSavedAt?: string | null;
   onBench: (v: string) => void;
   onOpenSimulation: () => void;
+  /** Captured approved version total_revenue (not working-draft preview). */
+  approvedQuote?: number | null;
 }) {
   const liveFin = mode === 'live' ? parseLiveFinancial(apiFinancial ?? null) : null;
   const permissionBlockers =
@@ -377,7 +380,13 @@ export function FinancialSummary({
           <tr className="simulation-row">
             <td className="mut">Approved quote</td>
             <td className="r" colSpan={2}>
-              {typeof c.quote === 'number' ? money(c.quote) : <span className="mut">Not set — recorded at approval (demo)</span>}
+              {approvedQuote != null && Number.isFinite(approvedQuote) ? (
+                money(approvedQuote)
+              ) : typeof c.quote === 'number' ? (
+                money(c.quote)
+              ) : (
+                <span className="mut">Not set — recorded at approval from captured version financials</span>
+              )}
             </td>
             <td className="mut">Opportunity amount</td>
             <td className="r" colSpan={2}>

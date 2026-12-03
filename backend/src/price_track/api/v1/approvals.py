@@ -36,6 +36,11 @@ def readiness(case_id: UUID, svc=Depends(service)):
     return run(svc.readiness, case_id)
 
 
+@router.get('/submit-preview')
+def submit_preview(case_id: UUID, svc=Depends(service)):
+    return run(svc.submit_preview, case_id)
+
+
 @router.get('/history')
 def history(case_id: UUID, svc=Depends(service)):
     return run(svc.history, case_id)

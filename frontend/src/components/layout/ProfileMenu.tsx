@@ -5,8 +5,22 @@ import { usePreview } from '../../preview/PreviewContext';
 import { LOCAL_DEV_PERSONAS } from '../../live/localDevPersonas';
 
 export function ProfileMenu() {
-  const { ui, setUi, db, setDb, user, resetAll, closeCase, openCase, mode, signOut, liveSessionEmail, switchDevPersona } =
-    usePreview();
+  const {
+    ui,
+    setUi,
+    db,
+    setDb,
+    user,
+    resetAll,
+    closeCase,
+    openCase,
+    mode,
+    signOut,
+    liveSessionEmail,
+    switchDevPersona,
+    liveSessionUserId,
+    markNotificationRead,
+  } = usePreview();
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -31,7 +45,10 @@ export function ProfileMenu() {
   if (!ui.menu) return <div id="menu" ref={menuRef} />;
 
   if (ui.menu === 'bell') {
-    const list = db.notifs.filter((n) => n.to === user.name).sort((a, b) => b.ts.localeCompare(a.ts));
+    const inboxOwner = mode === 'live' ? liveSessionUserId || liveSessionEmail || user.name : user.name;
+    const list = db.notifs
+      .filter((n) => n.to === inboxOwner || n.to === user.name)
+      .sort((a, b) => b.ts.localeCompare(a.ts));
     return (
       <div id="menu" ref={menuRef}>
         <div className="mn">
@@ -42,25 +59,30 @@ export function ProfileMenu() {
               type="button"
               className={`mi ${n.read ? '' : 'on'}`}
               onClick={() => {
+                void markNotificationRead?.(n.id);
                 n.read = true;
-                setDb((d) => ({ ...d }));
+                setDb((d) => ({
+                  ...d,
+                  notifs: d.notifs.map((row) => (row.id === n.id ? { ...row, read: true } : row)),
+                }));
                 setUi({ menu: null, page: 'cases' });
                 closeCase();
-                openCase(n.caseId, n.anchor);
+                openCase(n.caseId, n.anchor || 'sec-rev');
               }}
             >
               <span>
                 {!n.read && '● '}
                 {n.txt}
                 <small>
-                  {n.caseId} · synthetic
+                  {n.caseId}
+                  {mode === 'live' ? '' : ' · synthetic'}
                 </small>
               </span>
             </button>
           ))}
           {!list.length && <div className="mut" style={{ padding: 8 }}>No notifications.</div>}
           <div className="mut" style={{ padding: 6, fontSize: 11 }}>
-            Preview only — in-app only; no email.
+            {mode === 'live' ? 'In-app only — SQL-backed inbox.' : 'Preview only — in-app only; no email.'}
           </div>
         </div>
       </div>

@@ -18,6 +18,8 @@ class ApprovalWriteRepository:
     def __init__(self, session):
         self.session = session
 
+    ACTIONABLE_REQUEST_STATUS = 'Pending'
+
     def contract_available(self) -> bool:
         from price_track.repositories.versions import VersionRepository
 
@@ -42,6 +44,23 @@ class ApprovalWriteRepository:
             and "N'Submitted'" in defn
             and 'Provisional' in defn
         )
+
+    def decision_contract_available(self) -> bool:
+        if not self.contract_available():
+            return False
+        if self.session.scalar(text("SELECT OBJECT_ID(N'pt.approval_decision', N'U')")) is None:
+            return False
+        required = {'decision_id', 'step_id', 'actor_user_id', 'decision', 'decided_at'}
+        cols = {
+            row[0]
+            for row in self.session.execute(
+                text(
+                    '''SELECT c.name FROM sys.columns c
+                       WHERE c.object_id=OBJECT_ID(N'pt.approval_decision')''',
+                ),
+            ).all()
+        }
+        return required.issubset(cols)
 
     def begin_submit_context(self) -> None:
         self.session.execute(text('SET CONTEXT_INFO 0x0'))
@@ -171,7 +190,141 @@ class ApprovalWriteRepository:
             ),
         )
 
+    def lock_step_for_decision(
+        self,
+        *,
+        step_id: UUID,
+        approval_request_id: UUID,
+        actor_id: UUID,
+    ) -> dict:
+        row = self.session.execute(
+            text(
+                '''SELECT s.step_id, s.status, s.reviewer_user_id, s.sequence_number,
+                          r.status AS request_status, r.approval_request_id
+                   FROM pt.approval_step AS s WITH (UPDLOCK, ROWLOCK)
+                   INNER JOIN pt.approval_request AS r WITH (UPDLOCK, ROWLOCK)
+                       ON r.approval_request_id = s.approval_request_id
+                   WHERE s.step_id=:sid
+                     AND s.approval_request_id=:rid
+                     AND r.status=N'Pending' ''',
+            ),
+            {'sid': str(step_id), 'rid': str(approval_request_id)},
+        ).mappings().first()
+        if row is None:
+            raise RuntimeError('Approval request or stage is not actionable')
+        if str(row.get('reviewer_user_id', '')).lower() != str(actor_id).lower():
+            raise RuntimeError('Actor is not the assigned reviewer for the locked stage')
+        if row.get('status') != 'Pending':
+            raise RuntimeError('Approval stage is not pending')
+        decided = self.session.scalar(
+            text(
+                '''SELECT TOP (1) 1 FROM pt.approval_decision WITH (UPDLOCK, HOLDLOCK)
+                   WHERE step_id=:sid''',
+            ),
+            {'sid': str(step_id)},
+        )
+        if decided:
+            raise RuntimeError('Approval decision already recorded for this stage')
+        return dict(row)
+
     def low_cm_escalation_exists(self, approval_request_id: UUID) -> bool:
         from price_track.repositories.notifications import NotificationRepository
 
         return NotificationRepository(self.session).low_cm_exists_for_request(approval_request_id)
+
+    def record_decision(
+        self,
+        *,
+        step_id: UUID,
+        actor_id: UUID,
+        decision: str,
+        comments: str | None,
+    ) -> UUID:
+        decision_id = uuid4()
+        ts = datetime.now(timezone.utc).replace(tzinfo=None)
+        cols = {
+            row[0]
+            for row in self.session.execute(
+                text(
+                    '''SELECT c.name FROM sys.columns c
+                       WHERE c.object_id=OBJECT_ID(N'pt.approval_decision')''',
+                ),
+            ).all()
+        }
+        row: dict[str, object] = {}
+        if 'decision_id' in cols:
+            row['decision_id'] = str(decision_id)
+        if 'step_id' in cols:
+            row['step_id'] = str(step_id)
+        if 'actor_user_id' in cols:
+            row['actor_user_id'] = str(actor_id)
+        if 'decision' in cols:
+            row['decision'] = decision
+        if 'comments' in cols:
+            row['comments'] = (comments or '').strip() or None
+        if 'decided_at' in cols:
+            row['decided_at'] = ts
+        if not row:
+            raise RuntimeError('approval_decision table missing expected columns')
+        names = tuple(row.keys())
+        self.session.execute(
+            text(
+                f'INSERT INTO pt.approval_decision ({",".join(names)}) '
+                f'VALUES ({",".join(":" + n for n in names)})',
+            ),
+            row,
+        )
+        return decision_id
+
+    def update_approval_step_status(self, step_id: UUID, status: str) -> None:
+        self.session.execute(
+            text('UPDATE pt.approval_step SET status=:st WHERE step_id=:id'),
+            {'id': str(step_id), 'st': status},
+        )
+
+    def update_approval_request_status(self, request_id: UUID, status: str) -> None:
+        self.session.execute(
+            text('UPDATE pt.approval_request SET status=:st WHERE approval_request_id=:id'),
+            {'id': str(request_id), 'st': status},
+        )
+
+    def mark_version_approved(self, *, version_id: UUID, actor_id: UUID) -> None:
+        ts = datetime.now(timezone.utc).replace(tzinfo=None)
+        params: dict[str, object] = {'vid': str(version_id), 'st': 'Approved', 'ts': ts, 'actor': str(actor_id)}
+        set_parts = ['version_status=:st']
+        if self.session.scalar(
+            text(
+                '''SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID(N'pt.pricing_version')
+                   AND name=N'approved_at' ''',
+            ),
+        ):
+            set_parts.append('approved_at=:ts')
+        if self.session.scalar(
+            text(
+                '''SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID(N'pt.pricing_version')
+                   AND name=N'approved_by' ''',
+            ),
+        ):
+            set_parts.append('approved_by=:actor')
+        self.session.execute(
+            text(
+                f'''UPDATE pt.pricing_version SET {", ".join(set_parts)}
+                    WHERE version_id=:vid AND version_status=N'Submitted' ''',
+            ),
+            params,
+        )
+
+    def mark_version_returned(self, *, version_id: UUID) -> None:
+        self.session.execute(
+            text(
+                '''UPDATE pt.pricing_version SET version_status=N'Returned'
+                   WHERE version_id=:vid AND version_status=N'Submitted' ''',
+            ),
+            {'vid': str(version_id)},
+        )
+
+    def update_case_status(self, case_id: UUID, status: str) -> None:
+        self.session.execute(
+            text('UPDATE pt.pricing_case SET case_status=:st WHERE case_id=:id'),
+            {'id': str(case_id), 'st': status},
+        )

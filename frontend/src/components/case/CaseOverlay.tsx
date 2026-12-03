@@ -19,6 +19,8 @@ import {
 } from '../../domain/permissions';
 import { workSig } from '../../domain/scenario';
 import { submitPreviewHtml, valueApprovalPlan } from '../../domain/valueApproval';
+import { resolveApprovedQuoteForView } from '../../live/liveApprovedQuote';
+import type { ApprovedQuotesPayload } from '../../live/liveApprovedQuote';
 import { runCaseChecks } from '../../domain/caseChecks';
 import { buildCaseCsv } from '../../domain/caseExport';
 import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
@@ -161,6 +163,17 @@ export function CaseOverlay() {
   const workspaceSavable =
     mode === 'live' ? canSaveLiveWorkspace(c, user, ui.open.v, db, liveCaseBundle) : editable;
   const hist = viewingHistorical || v.n !== latest(c).n;
+  const approvedQuoteDisplay =
+    mode === 'live'
+      ? resolveApprovedQuoteForView(
+          c,
+          ui.open.v,
+          ui.historicalVersionFinancial,
+          liveCaseBundle?.approvedQuotes as ApprovedQuotesPayload | null | undefined,
+        )
+      : typeof c.quote === 'number'
+        ? c.quote
+        : null;
   const t = isRenewal(c)
     ? totalsWithRenewalCola(c, v, displayWork, db)
     : totals(
@@ -328,6 +341,10 @@ export function CaseOverlay() {
         ? resourcesDirtyLive || additionalPending
         : ui.dirty;
     if (workspaceBlocked || blockers.length) return;
+    if (mode === 'live' && liveActions) {
+      await liveActions.submitForApproval();
+      return;
+    }
     const plan = valueApprovalPlan(c, v);
     if (!plan.roles.length) {
       toast(plan.text);
@@ -340,10 +357,6 @@ export function CaseOverlay() {
       ])) !== 'y'
     )
       return;
-    if (mode === 'live' && liveActions) {
-      await liveActions.submitForApproval();
-      return;
-    }
     const err = submitCase(db, ui, persist);
     if (err) toast(err);
     else {
@@ -403,7 +416,10 @@ export function CaseOverlay() {
       <b>{mode === 'live' ? 'Loaded from FastAPI readiness (writes blocked)' : revOk(user, db, mode) ? valueApprovalPlan(c, v).text : 'Restricted'}</b>
       <small>
         {mode === 'live'
-          ? `Backend blockers: ${((liveCaseBundle?.approvalReadiness as { blockers?: string[] } | null)?.blockers ?? ['Unavailable']).slice(0, 2).join(' · ')}`
+          ? ((liveCaseBundle?.approvalReadiness as { blockers?: string[] } | null)?.blockers ?? [])
+              .length
+            ? `Backend blockers: ${((liveCaseBundle?.approvalReadiness as { blockers?: string[] } | null)?.blockers ?? ['Unavailable']).slice(0, 2).join(' · ')}`
+            : 'Server governance routing (governance 9003)'
           : (
             <>
               Value {money(c.src)}
@@ -730,6 +746,7 @@ export function CaseOverlay() {
                     editable={editable}
                     onBench={(bench) => markResourceWork({ ...ui.work!, bench })}
                     onOpenSimulation={openSimulation}
+                    approvedQuote={approvedQuoteDisplay}
                   />
                 )}
               </div>
@@ -764,7 +781,7 @@ export function CaseOverlay() {
               }}
               onDecide={(d, reason) => {
                 if (mode === 'live') {
-                  void liveActions?.recordApprovalDecision();
+                  void liveActions?.recordApprovalDecision(d, reason);
                   return;
                 }
                 if (decide(db, ui, d, reason, persist)) toast('Decision recorded (Preview Only)');
@@ -1026,7 +1043,7 @@ function RatePathPanel({
   );
 }
 
-function ReviewSection({
+export function ReviewSection({
   c,
   v,
   user,

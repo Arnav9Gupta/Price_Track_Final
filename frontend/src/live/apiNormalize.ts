@@ -85,6 +85,17 @@ export function normalizeApiCaseDashboardContext(raw: unknown): ApiCaseDashboard
     latest_version_status: optStr(r.latest_version_status ?? r.latestVersionStatus),
     provisional_total_revenue:
       rev == null || rev === '' ? null : typeof rev === 'number' ? rev : String(rev),
+    approved_quote_total_revenue: (() => {
+      const q = r.approved_quote_total_revenue ?? r.approvedQuoteTotalRevenue;
+      if (q == null || q === '') return null;
+      return typeof q === 'number' ? q : Number(q);
+    })(),
+    approved_quote_version_number:
+      r.approved_quote_version_number != null
+        ? Number(r.approved_quote_version_number)
+        : r.approvedQuoteVersionNumber != null
+          ? Number(r.approvedQuoteVersionNumber)
+          : null,
   };
 }
 

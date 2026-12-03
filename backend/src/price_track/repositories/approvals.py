@@ -49,16 +49,38 @@ class ApprovalReadRepository:
             {'case_id': str(case_id), 'request_id': str(request_id)}).mappings().first()
         if row is None:
             return None
-        steps = [dict(s) for s in self.session.execute(text('''
-            SELECT step_id,reviewer_role_key,reviewer_user_id,sequence_number,status
-            FROM pt.approval_step WHERE approval_request_id=:request_id
-            ORDER BY sequence_number,step_id'''), {'request_id': str(request_id)}).mappings()]
-        decisions = [dict(d) for d in self.session.execute(text('''
-            SELECT d.decision_id,d.step_id,d.actor_user_id,d.decision,d.comments,d.decided_at
-            FROM pt.approval_decision d JOIN pt.approval_step s ON s.step_id=d.step_id
-            WHERE s.approval_request_id=:request_id ORDER BY d.decided_at,d.decision_id'''),
-            {'request_id': str(request_id)}).mappings()]
-        return {'request': dict(row), 'steps': steps, 'decisions': decisions}
+        steps = [
+            dict(s)
+            for s in self.session.execute(
+                text(
+                    '''SELECT s.step_id, s.reviewer_role_key, s.reviewer_user_id, s.sequence_number, s.status,
+                              COALESCE(NULLIF(LTRIM(RTRIM(u.display_name)), N''), u.email) AS reviewer_display_name
+                       FROM pt.approval_step AS s
+                       LEFT JOIN dbo.auth_users AS u ON u.id = s.reviewer_user_id
+                       WHERE s.approval_request_id=:request_id
+                       ORDER BY s.sequence_number, s.step_id''',
+                ),
+                {'request_id': str(request_id)},
+            ).mappings()
+        ]
+        decisions = [
+            dict(d)
+            for d in self.session.execute(
+                text(
+                    '''SELECT d.decision_id, d.step_id, d.actor_user_id, d.decision, d.comments, d.decided_at,
+                              COALESCE(NULLIF(LTRIM(RTRIM(a.display_name)), N''), a.email) AS actor_display_name
+                       FROM pt.approval_decision AS d
+                       JOIN pt.approval_step AS s ON s.step_id = d.step_id
+                       LEFT JOIN dbo.auth_users AS a ON a.id = d.actor_user_id
+                       WHERE s.approval_request_id=:request_id
+                       ORDER BY d.decided_at, d.decision_id''',
+                ),
+                {'request_id': str(request_id)},
+            ).mappings()
+        ]
+        payload = {'request': dict(row), 'steps': steps, 'decisions': decisions}
+        payload['actionable'] = str(row.get('status', '')) == 'Pending'
+        return payload
 
     def pending_for_actor(self, case_id: UUID, actor_id: UUID):
         return [dict(row) for row in self.session.execute(text('''

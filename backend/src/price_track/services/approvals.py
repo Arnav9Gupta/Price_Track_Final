@@ -17,6 +17,7 @@ from price_track.services.approval_commands import (
 )
 from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
+from price_track.services.approval_decisions import ApprovalDecisionService
 from price_track.services.approval_submission import ApprovalSubmissionService
 
 
@@ -99,6 +100,23 @@ class ApprovalService:
             opportunity_reader=self._opportunity_reader,
         ).submit(case_id)
 
+    def submit_preview(self, case_id: UUID):
+        with price_transaction(self.session):
+            self._scope(case_id)
+            return ApprovalSubmissionService(
+                self.session,
+                self.principal,
+                opportunity_reader=self._opportunity_reader,
+            ).preview(case_id)
+
+    def decide(self, case_id: UUID, request_id: UUID, action: str, comments: str | None = None):
+        return ApprovalDecisionService(self.session, self.principal).decide(
+            case_id,
+            request_id,
+            action,
+            comments,
+        )
+
     def blocked_action(self, case_id, action, request_id: UUID | None = None,
                        comments: str | None = None):
         if action in ('submit', 'resubmit'):
@@ -108,11 +126,10 @@ class ApprovalService:
                 raise
             except Exception as exc:
                 raise HTTPException(503, f'Approval submission failed: {exc}') from exc
-        readiness = self.readiness(case_id)
-        blockers = list(readiness['blockers'])
         if action in ('approve', 'reject', 'request_changes'):
             if request_id is None:
                 raise HTTPException(422, 'Approval request identifier is required')
+            contract_ok = self._sql_writes.decision_contract_available()
             detail = self.detail(case_id, request_id)
             blockers = assess_decision_blockers(
                 action=action,
@@ -120,11 +137,44 @@ class ApprovalService:
                 steps=detail['steps'],
                 actor_id=self.principal.user_id,
                 decision_payload_comments=comments,
+                contract_verified=contract_ok,
             )
-        raise HTTPException(409, blocked_write_payload(
-            action,
-            case_id=case_id,
-            version_id=readiness.get('version_id'),
-            blockers=blockers,
-            request_id=request_id,
-        ))
+            if blockers:
+                readiness = self.readiness(case_id)
+                raise HTTPException(
+                    409,
+                    blocked_write_payload(
+                        action,
+                        case_id=case_id,
+                        version_id=readiness.get('version_id'),
+                        blockers=blockers,
+                        request_id=request_id,
+                    ),
+                )
+            if not contract_ok:
+                readiness = self.readiness(case_id)
+                raise HTTPException(
+                    409,
+                    blocked_write_payload(
+                        action,
+                        case_id=case_id,
+                        version_id=readiness.get('version_id'),
+                        blockers=[
+                            'Persisted approval decision transaction is unverified',
+                            *list(WRITE_CONTRACT_BLOCKERS[1:]),
+                        ],
+                        request_id=request_id,
+                    ),
+                )
+            return self.decide(case_id, request_id, action, comments)
+        readiness = self.readiness(case_id)
+        raise HTTPException(
+            409,
+            blocked_write_payload(
+                action,
+                case_id=case_id,
+                version_id=readiness.get('version_id'),
+                blockers=list(readiness['blockers']),
+                request_id=request_id,
+            ),
+        )

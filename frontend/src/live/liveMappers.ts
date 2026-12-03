@@ -265,7 +265,11 @@ export function mapDashboardCase(
       { ts, who: 'API', type: 'live', txt: 'Loaded from FastAPI' },
       ...(created && created !== ts ? [{ ts: created, who: UNAVAIL, type: 'live', txt: 'Case created' }] : []),
     ],
-    quote: null,
+    quote: (() => {
+      const q = ctx?.approved_quote_total_revenue;
+      if (q == null || q === '' || Number.isNaN(Number(q))) return null;
+      return Number(q);
+    })(),
     route: null,
   };
 }

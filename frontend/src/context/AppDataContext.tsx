@@ -23,6 +23,7 @@ export type LiveCaseBundle = {
   /** Persisted summary (GET financial-summary); drives Saved Calculation only. */
   savedFinancial: Record<string, unknown> | null;
   draftSavedAt: string | null;
+  savedRevision: string | null;
   approvalReadiness: Record<string, unknown> | null;
   approvalHistory: unknown[] | null;
   agreementStatus: Record<string, unknown> | null;
@@ -39,6 +40,7 @@ export type LiveCaseActions = {
   saveDraft: () => Promise<void>;
   /** Main Live Save draft — persists dirty resources and/or Additional Costs (never the revision capture). */
   saveWorkspaceDraft: (work: WorkCopy, opts: LiveCaseWorkspaceSaveOpts) => Promise<void>;
+  loadHistoricalVersion: (versionNumber: number) => Promise<void>;
   saveResourceChanges: (work: WorkCopy) => Promise<void>;
   saveAdditionalCosts: (staged: OdcRow[]) => Promise<void>;
   deleteResourceRow: (resourceId: string) => Promise<void>;

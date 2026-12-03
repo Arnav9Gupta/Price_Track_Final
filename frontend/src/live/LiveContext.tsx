@@ -26,11 +26,15 @@ import {
   fetchAdditionalCosts,
   putAdditionalCosts,
   saveDraftRevision,
+  fetchVersionSnapshot,
 } from '../services/liveApiAdapter';
 import { buildFinancialCalculateBody } from './liveFinancialCalculate';
 import { saveAdditionalCostsOnly } from './liveAdditionalCostsSave';
 import { refreshWorkspaceFinancialPreview } from './liveAdditionalCostsAfterSave';
-import { captureResourceBaseline } from './liveResourceBaseline';
+import { captureResourceBaseline, preserveResourceBaselineOnOdcMerge } from './liveResourceBaseline';
+import { patchWorkingDraftOdcInDb } from './liveCaseWorkOdcPatch';
+import { resolveSavedCalculationForBundle } from './liveSavedCalculationSnapshot';
+import { mapVersionSnapshotFinancial, mapVersionSnapshotToWork, type ApiVersionSnapshot } from './liveVersionSnapshot';
 import { liveAdditionalCostsDirty, liveWorkspacePending, liveResourcesDirty } from './liveWorkspaceDomains';
 import { additionalCostsPending } from '../domain/odc';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
@@ -438,6 +442,10 @@ export function LiveProvider({
           work,
           dirty: false,
           persistedResourceSig: baseline,
+          serverResourceBaselineSig: baseline,
+          liveWorkingStash: null,
+          historicalVersionWork: null,
+          historicalVersionFinancial: null,
           menu: null,
           additionalDraft: null,
           additionalExpanded: false,
@@ -575,9 +583,68 @@ export function LiveProvider({
           return;
         }
         try {
-          await saveDraftRevision(caseId, rev);
+          const saved = (await saveDraftRevision(caseId, rev)) as {
+            saved_revision?: string;
+            saved_at?: string;
+            saved_calculation?: {
+              saved_revision?: string;
+              saved_at?: string;
+              financial_preview?: Record<string, unknown> | null;
+              available?: boolean;
+            };
+          };
+          const savedCalc = resolveSavedCalculationForBundle(
+            caseId,
+            {
+              saved_revision: saved?.saved_revision ?? null,
+              draft_saved_at: saved?.saved_at ?? null,
+              current_revision: saved?.saved_revision ?? null,
+            },
+            saved?.saved_calculation ?? null,
+          );
+          if (savedCalc.savedFinancial) {
+            setLiveCaseBundle((b) =>
+              b
+                ? {
+                    ...b,
+                    savedFinancial: savedCalc.savedFinancial,
+                    draftSavedAt: savedCalc.draftSavedAt,
+                    savedRevision: savedCalc.savedRevision,
+                  }
+                : b,
+            );
+          }
           toast('Working draft revision saved');
           await openCaseHydrated(caseId);
+        } catch (e) {
+          toast(liveApiErrorMessage(e));
+        }
+      },
+      loadHistoricalVersion: async (versionNumber: number) => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        try {
+          const raw = (await fetchVersionSnapshot(caseId, versionNumber)) as ApiVersionSnapshot;
+          const work = mapVersionSnapshotToWork(raw);
+          const fin = mapVersionSnapshotFinancial(raw);
+          setUi((prev) => {
+            const stash =
+              prev.liveWorkingStash ??
+              (prev.work
+                ? {
+                    work: prev.work,
+                    persistedResourceSig: prev.persistedResourceSig,
+                    additionalDraft: prev.additionalDraft,
+                  }
+                : null);
+            return {
+              ...prev,
+              liveWorkingStash: stash,
+              historicalVersionWork: work,
+              historicalVersionFinancial: fin,
+              open: prev.open ? { ...prev.open, v: versionNumber } : prev.open,
+            };
+          });
         } catch (e) {
           toast(liveApiErrorMessage(e));
         }
@@ -635,22 +702,17 @@ export function LiveProvider({
             let workAfterOdc: WorkCopy | null = null;
             setUi((prev) => {
               if (!prev.work || prev.open?.id !== caseId) return prev;
-              const nextWork: WorkCopy = {
-                ...prev.work,
-                on: prev.work.on,
-                off: prev.work.off,
-                odc,
-              };
-              workAfterOdc = nextWork;
-              const dirty = liveResourcesDirty(nextWork, prev.persistedResourceSig);
+              const merged = preserveResourceBaselineOnOdcMerge(prev.work, prev.persistedResourceSig, odc);
+              workAfterOdc = merged.work;
               return {
                 ...prev,
-                work: nextWork,
+                work: merged.work,
                 additionalDraft: null,
-                dirty,
-                persistedResourceSig: prev.persistedResourceSig,
+                dirty: merged.dirty,
+                persistedResourceSig: merged.persistedResourceSig,
               };
             });
+            setDbState((d) => patchWorkingDraftOdcInDb(d, caseId, odc));
             if (workAfterOdc) {
               const fin = await refreshWorkspaceFinancialPreview(
                 { postFinancialCalculate },
@@ -707,22 +769,17 @@ export function LiveProvider({
           let workAfterOdc: WorkCopy | null = null;
           setUi((prev) => {
             if (!prev.work || prev.open?.id !== caseId) return prev;
-            const nextWork: WorkCopy = {
-              ...prev.work,
-              on: prev.work.on,
-              off: prev.work.off,
-              odc,
-            };
-            workAfterOdc = nextWork;
-            const dirty = liveResourcesDirty(nextWork, prev.persistedResourceSig);
+            const merged = preserveResourceBaselineOnOdcMerge(prev.work, prev.persistedResourceSig, odc);
+            workAfterOdc = merged.work;
             return {
               ...prev,
-              work: nextWork,
+              work: merged.work,
               additionalDraft: null,
-              dirty,
-              persistedResourceSig: prev.persistedResourceSig,
+              dirty: merged.dirty,
+              persistedResourceSig: merged.persistedResourceSig,
             };
           });
+          setDbState((d) => patchWorkingDraftOdcInDb(d, caseId, odc));
           if (workAfterOdc) {
             const fin = await refreshWorkspaceFinancialPreview(
               { postFinancialCalculate },
@@ -986,6 +1043,7 @@ export function LiveProvider({
             open: null,
             work: null,
             dirty: false,
+            persistedResourceSig: null,
             navStack: [],
             adm: null,
             f: defaultFilters(),

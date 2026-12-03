@@ -8,6 +8,7 @@ from price_track.api.v1.resources import service
 from price_track.services.resources import ResourceService
 from contextlib import contextmanager
 from copy import deepcopy
+from unittest.mock import MagicMock, patch
 
 class Session:
     def __init__(self):self.rows={};self.fail=False
@@ -40,7 +41,7 @@ BODY=dict(
 )
 
 def test_api_resource_flow(settings):
-    actor=SimpleNamespace(user_id=uuid4());session=Session();repo=Repo(session,actor.user_id)
+    actor=SimpleNamespace(user_id=uuid4(), email='resource-test@example.com');session=Session();repo=Repo(session,actor.user_id)
     app=create_app(settings,databases=SimpleNamespace())
     app.dependency_overrides[price_session]=lambda:session
     svc=lambda:ResourceService(session,actor,repo)
@@ -49,32 +50,36 @@ def test_api_resource_flow(settings):
     import price_track.services.resources as module
     original=module.ResourceRepository
     module.ResourceRepository=lambda _:repo
+    guard = MagicMock()
+    guard.can_view_costs.return_value = True
+    guard.apply_resource_rows.side_effect = lambda rows: rows
     try:
-        with TestClient(app) as client:
-            url=f'/pricing-cases/{uuid4()}/draft/resources'
-            response=client.post(url,json=BODY);assert response.status_code==201,response.text
-            id=response.json()['draft_resource_id'];assert response.json()['unused_capacity_pct']=='25.00'
-            assert client.get(url).status_code==200
-            assert client.get(url+'?delivery_side=Onshore').json()==[]
-            assert client.get(url+'/'+id).status_code==200
-            assert client.patch(url+'/'+id,json={'people':3,'effective_cost_rate':20,'effective_price_rate':40}).status_code==200
-            assert client.patch(url+'/'+id,json={'people':0}).status_code==422
-            repo.status='Locked'
-            assert client.delete(url+'/'+id).status_code==409
-            repo.status='Editable';repo.owner=uuid4()
-            assert client.post(url,json=BODY).status_code==403
-            repo.owner=actor.user_id
-            assert client.delete(url+'/'+id).status_code==204
-            assert client.delete(url+'/'+id).status_code==404
-            repo.missing=True
-            assert client.post(url,json=BODY).status_code==404
-            app.dependency_overrides.pop(authenticated_principal)
-            assert client.get(url).status_code==401
+        with patch('price_track.security.financial_guard.FinancialGuard', return_value=guard):
+            with TestClient(app) as client:
+                url=f'/pricing-cases/{uuid4()}/draft/resources'
+                response=client.post(url,json=BODY);assert response.status_code==201,response.text
+                id=response.json()['draft_resource_id'];assert response.json()['unused_capacity_pct']=='25.00'
+                assert client.get(url).status_code==200
+                assert client.get(url+'?delivery_side=Onshore').json()==[]
+                assert client.get(url+'/'+id).status_code==200
+                assert client.patch(url+'/'+id,json={'people':3,'effective_cost_rate':20,'effective_price_rate':40}).status_code==200
+                assert client.patch(url+'/'+id,json={'people':0}).status_code==422
+                repo.status='Locked'
+                assert client.delete(url+'/'+id).status_code==409
+                repo.status='Editable';repo.owner=uuid4()
+                assert client.post(url,json=BODY).status_code==403
+                repo.owner=actor.user_id
+                assert client.delete(url+'/'+id).status_code==204
+                assert client.delete(url+'/'+id).status_code==404
+                repo.missing=True
+                assert client.post(url,json=BODY).status_code==404
+                app.dependency_overrides.pop(authenticated_principal)
+                assert client.get(url).status_code==401
     finally:module.ResourceRepository=original
 
 def test_failure_rolls_back_resource():
     import pytest
-    actor=SimpleNamespace(user_id=uuid4());session=Session();repo=Repo(session,actor.user_id)
+    actor=SimpleNamespace(user_id=uuid4(), email='resource-test@example.com');session=Session();repo=Repo(session,actor.user_id)
     svc=ResourceService(session,actor,repo)
     from price_track.schemas.resources import ResourceCreate
     session.fail=True

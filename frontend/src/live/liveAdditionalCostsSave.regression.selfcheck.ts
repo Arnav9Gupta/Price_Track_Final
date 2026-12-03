@@ -131,10 +131,10 @@ const resourceDelegate = liveContextSource.slice(
 );
 assert.match(resourceDelegate, /includeAdditionalCosts: false/);
 assert.match(saveBlock, /refreshWorkspaceFinancialPreview/);
-assert.match(saveBlock, /persistedResourceSig/);
+assert.match(saveBlock, /preserveResourceBaselineOnOdcMerge|persistedResourceSig/);
 assert.doesNotMatch(saveBlock, /savedFinancial|draftSavedAt/);
 assert.match(saveBlock, /saveAdditionalCostsOnly/);
-assert.match(saveBlock, /liveResourcesDirty/);
+assert.match(saveBlock, /preserveResourceBaselineOnOdcMerge/);
 
 // Test I: AdditionalCosts.tsx uses type="button" and stopPropagation
 const additionalCostsSource = readFileSync(join(__dir, '../components/case/AdditionalCosts.tsx'), 'utf8');

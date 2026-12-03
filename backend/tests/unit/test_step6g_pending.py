@@ -1,6 +1,7 @@
 """Pending Step 6G tests: Save Draft plus explicit unsupported-operation gates."""
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -41,8 +42,9 @@ class Repo:
             if k not in ('saved_at','saved_by','saved_revision')}})
     def save_draft(self,case,draft,actor,revision):
         if self.fail:raise RuntimeError('injected persistence failure')
-        self.state['draft'].update(saved_at='timestamp',saved_by=str(actor),saved_revision=revision)
-        return {'saved_at':'timestamp','saved_by':actor,'saved_revision':revision}
+        ts = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc).replace(tzinfo=None)
+        self.state['draft'].update(saved_at=ts, saved_by=str(actor), saved_revision=revision)
+        return {'saved_at': ts, 'saved_by': actor, 'saved_revision': revision}
     def base_scenario(self,case_id):
         return None
 

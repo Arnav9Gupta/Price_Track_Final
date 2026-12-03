@@ -51,8 +51,9 @@ const enriched = enrichCaseFromWorkspace(base, {
   financial: null,
 });
 
-assert.equal(enriched.vs.length, 1, 'must not keep placeholder dashboard version stub');
+assert.equal(enriched.vs.length, 2, 'historical V1 stub + working draft V2');
 const v = latest(enriched);
+assert.equal(v.n, 2, 'working draft is max(version)+1');
 assert.equal(v.on.length, 1);
 assert.equal(v.off.length, 1);
 assert.equal(v.on[0].role, 'Fictional Data Science');

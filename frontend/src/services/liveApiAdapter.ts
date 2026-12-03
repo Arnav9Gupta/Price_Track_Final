@@ -252,6 +252,10 @@ export async function fetchVersions(caseId: string) {
   return api(`/pricing-cases/${caseId}/versions`);
 }
 
+export async function fetchVersionSnapshot(caseId: string, versionNumber: number) {
+  return api(`/pricing-cases/${caseId}/versions/${versionNumber}/snapshot`);
+}
+
 export async function fetchVersionColaSnapshots(caseId: string) {
   return api(`/pricing-cases/${caseId}/versions/cola-snapshots`);
 }

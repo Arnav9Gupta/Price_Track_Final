@@ -34,10 +34,10 @@ export function applyVersionColaHydration(c: PricingCase, snapshots: ApiVersionC
   const working = latest({ ...c, vs });
   const workingSnap = byNum.get(working.n);
   if (!workingSnap && !validRegionalPct(working.colaSnapshot?.pct)) {
-    const fallback = snapshots.find((s) => Number(s.version_number) === working.n) ?? snapshots[0];
-    if (fallback && fallback !== workingSnap) {
+    const matching = snapshots.find((s) => Number(s.version_number) === working.n);
+    if (matching) {
       const idx = vs.findIndex((row) => row.n === working.n);
-      if (idx >= 0) vs[idx] = applySnapToVersion(vs[idx], fallback, region);
+      if (idx >= 0) vs[idx] = applySnapToVersion(vs[idx], matching, region);
     }
   }
   return { ...c, vs };

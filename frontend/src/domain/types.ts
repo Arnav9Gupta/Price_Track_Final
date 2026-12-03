@@ -275,6 +275,16 @@ export type UiState = {
   dirty: boolean;
   /** Live Mode — last persisted onshore/offshore/bench snapshot (resource domain only). */
   persistedResourceSig: string | null;
+  /** Server baseline captured at hydration — never patched from unsaved workspace edits. */
+  serverResourceBaselineSig: string | null;
+  /** Preserved editable working draft while viewing a historical pricing version. */
+  liveWorkingStash: {
+    work: WorkCopy;
+    persistedResourceSig: string | null;
+    additionalDraft: OdcRow[] | null;
+  } | null;
+  historicalVersionWork: WorkCopy | null;
+  historicalVersionFinancial: Record<string, unknown> | null;
   work: WorkCopy | null;
   /** Simulator-only edits that do not change Working Draft until Apply (Live Mode). */
   scenarioStagingWork: WorkCopy | null;

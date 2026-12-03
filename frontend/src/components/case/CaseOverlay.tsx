@@ -26,7 +26,7 @@ import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
 import { applyDemoRateFieldChange } from '../../live/liveRateInput';
 import { liveWorkspaceSaveBlockedReason } from '../../live/liveWorkspaceSave';
 import { liveResourcesDirty } from '../../live/liveWorkspaceDomains';
-import { resourceWorkSig } from '../../live/liveResourceBaseline';
+import { resourceBaselineUnset, resourceWorkSig } from '../../live/liveResourceBaseline';
 import { LiveEffortPricingPanel } from '../../live/LiveEffortPricingPanel';
 import { totalsWithRenewalCola } from '../../domain/renewalCola';
 import { TYPES, TBC } from '../../domain/constants';
@@ -104,12 +104,14 @@ export function CaseOverlay() {
         : '';
   useEffect(() => {
     if (mode !== 'live' || !ui.work || !ui.open?.id || !liveActions?.reconcileStagedFinancial) return;
+    const liveCase = findCase(db, ui.open.id);
+    if (!liveCase || ui.open.v !== latest(liveCase).n) return;
     if (additionalSaving) return;
     const timer = window.setTimeout(() => {
       void liveActions.reconcileStagedFinancial?.(ui.work!);
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [mode, ui.open?.id, stagedFinancialSig, liveActions, ui.work, additionalSaving]);
+  }, [mode, ui.open?.id, ui.open?.v, stagedFinancialSig, liveActions, ui.work, additionalSaving, db]);
 
   if (!ui.open || !open) return null;
   if (!ui.work) {
@@ -148,19 +150,36 @@ export function CaseOverlay() {
     return null;
   }
   const { case: c, version: v } = open;
-  const editable = canEditCase(c, user, ui.open.v, mode, liveCaseBundle);
+  const workingN = latest(c).n;
+  const viewingHistorical = mode === 'live' && ui.open.v !== workingN;
+  const displayWork = viewingHistorical && ui.historicalVersionWork ? ui.historicalVersionWork : ui.work!;
+  const editable =
+    !viewingHistorical && canEditCase(c, user, ui.open.v, mode, liveCaseBundle);
   const rateFieldsEditable = canEditLiveRateFields(c, user, ui.open.v, mode, liveCaseBundle);
-  const additionalEditable = canEditLiveAdditionalCosts(c, user, ui.open.v, db, mode, liveCaseBundle);
+  const additionalEditable =
+    !viewingHistorical && canEditLiveAdditionalCosts(c, user, workingN, db, mode, liveCaseBundle);
   const workspaceSavable =
     mode === 'live' ? canSaveLiveWorkspace(c, user, ui.open.v, db, liveCaseBundle) : editable;
-  const hist = v.n !== latest(c).n;
+  const hist = viewingHistorical || v.n !== latest(c).n;
   const t = isRenewal(c)
-    ? totalsWithRenewalCola(c, v, ui.work, db)
-    : totals(ui.work.on, ui.work.off, ui.work.bench, ui.work.odc, ui.work.legacyODC, ui.work.legacyAdditionalCost, db);
-  const staged = ui.additionalDraft ?? ui.work.odc;
-  const additionalPending = additionalCostsPending(ui.work.odc, staged);
+    ? totalsWithRenewalCola(c, v, displayWork, db)
+    : totals(
+        displayWork.on,
+        displayWork.off,
+        displayWork.bench,
+        displayWork.odc,
+        displayWork.legacyODC,
+        displayWork.legacyAdditionalCost,
+        db,
+      );
+  const staged = viewingHistorical ? displayWork.odc : (ui.additionalDraft ?? ui.work.odc);
+  const additionalPending = viewingHistorical
+    ? false
+    : additionalCostsPending(ui.work.odc, staged);
   const resourcesDirtyLive =
     mode === 'live' ? liveResourcesDirty(ui.work, ui.persistedResourceSig) : ui.dirty;
+  const resourceBaselineMissing =
+    mode === 'live' && !viewingHistorical && resourceBaselineUnset(ui.work, ui.persistedResourceSig);
 
   const markResourceWork = (work: NonNullable<typeof ui.work>) => {
     if (mode === 'live') {
@@ -246,8 +265,10 @@ export function CaseOverlay() {
     if (err) toast(err);
     else toast('HR response validated (Preview Only)');
   };
-  const blockers = runCaseChecks(c, v, ui.work, resourcesDirtyLive, db, mode === 'live').filter((x) => !x[0]);
-  const longestMo = Math.max(0, ...ui.work.on.concat(ui.work.off).map((r) => +r.mo || 0));
+  const blockers = runCaseChecks(c, v, displayWork, resourcesDirtyLive, db, mode === 'live').filter(
+    (x) => !x[0],
+  );
+  const longestMo = Math.max(0, ...displayWork.on.concat(displayWork.off).map((r) => +r.mo || 0));
 
   const removeRow = async (side: 'Onshore' | 'Offshore', index: number) => {
     const arr = side === 'Onshore' ? ui.work!.on : ui.work!.off;
@@ -332,6 +353,35 @@ export function CaseOverlay() {
   };
 
   const switchVersion = async (nextV: number) => {
+    if (mode === 'live' && liveActions) {
+      const working = latest(c);
+      if (ui.open && nextV === ui.open.v) return;
+      if (nextV === working.n) {
+        if (ui.liveWorkingStash) {
+          setUi({
+            work: ui.liveWorkingStash.work,
+            persistedResourceSig: ui.liveWorkingStash.persistedResourceSig,
+            additionalDraft: ui.liveWorkingStash.additionalDraft,
+            liveWorkingStash: null,
+            historicalVersionWork: null,
+            historicalVersionFinancial: null,
+            open: { ...ui.open!, v: working.n },
+          });
+        } else {
+          setUi({
+            historicalVersionWork: null,
+            historicalVersionFinancial: null,
+            open: { ...ui.open!, v: working.n },
+          });
+        }
+        return;
+      }
+      if (nextV < working.n) {
+        await liveActions.loadHistoricalVersion(nextV);
+        return;
+      }
+      return;
+    }
     if (ui.dirty) {
       const choice = await ask('Unsaved changes', 'Save the current draft before viewing another version?', [
         { label: 'Keep editing', value: 'k' },
@@ -526,7 +576,7 @@ export function CaseOverlay() {
                   v={v}
                   user={user}
                   db={db}
-                  work={ui.work}
+                  work={displayWork}
                   editable={editable}
                   uiUid={user.id}
                   persist={persist}
@@ -568,8 +618,8 @@ export function CaseOverlay() {
               <div id="tb-Onshore">
                 <ResourceTable
                   side="Onshore"
-                  rows={ui.work.on}
-                  work={ui.work}
+                  rows={displayWork.on}
+                  work={displayWork}
                   mode={mode}
                   editable={user.cls !== 'hr' && editable}
                   liveEstimationDropdowns={mode === 'live'}
@@ -592,8 +642,8 @@ export function CaseOverlay() {
               <div id="tb-Offshore">
                 <ResourceTable
                   side="Offshore"
-                  rows={ui.work.off}
-                  work={ui.work}
+                  rows={displayWork.off}
+                  work={displayWork}
                   mode={mode}
                   editable={user.cls !== 'hr' && editable}
                   liveEstimationDropdowns={mode === 'live'}
@@ -616,7 +666,7 @@ export function CaseOverlay() {
               {user.cls !== 'hr' && (
                 <div id="tb-ODC">
                   <AdditionalCosts
-                    rows={ui.work.odc}
+                    rows={viewingHistorical ? displayWork.odc : ui.work.odc}
                     staged={staged}
                     editable={additionalEditable}
                     expanded={ui.additionalExpanded}
@@ -632,7 +682,11 @@ export function CaseOverlay() {
                     mode={mode}
                     saving={additionalSaving}
                     onSave={() => {
-                      if (mode === 'live' && liveActions) {
+                      if (mode === 'live') {
+                        if (!liveActions) {
+                          toast('Live workspace still loading — reload the case if this persists');
+                          return;
+                        }
                         if (additionalSaving) return;
                         setAdditionalSaving(true);
                         void liveActions
@@ -662,11 +716,15 @@ export function CaseOverlay() {
                   <FinancialSummary
                     c={c}
                     v={v}
-                    work={ui.work}
+                    work={displayWork}
                     user={user}
                     db={db}
                     mode={mode}
-                    apiFinancial={liveCaseBundle?.financial ?? null}
+                    apiFinancial={
+                      viewingHistorical
+                        ? ui.historicalVersionFinancial
+                        : (liveCaseBundle?.financial ?? null)
+                    }
                     savedFinancial={liveCaseBundle?.savedFinancial ?? null}
                     draftSavedAt={liveCaseBundle?.draftSavedAt ?? null}
                     editable={editable}
@@ -761,6 +819,7 @@ export function CaseOverlay() {
             blockers={blockers}
             additionalPending={additionalPending}
             resourcesDirty={resourcesDirtyLive}
+            resourceBaselineMissing={resourceBaselineMissing}
             onSaveWorkspace={() => {
               if (mode === 'live' && liveActions && ui.work) {
                 void liveActions.saveWorkspaceDraft(ui.work, {
@@ -1244,6 +1303,7 @@ function ActionBar({
   rateFieldsEditable,
   additionalPending,
   resourcesDirty,
+  resourceBaselineMissing,
   liveCaseBundle,
   openVersion,
   blockers,
@@ -1265,6 +1325,7 @@ function ActionBar({
   rateFieldsEditable: boolean;
   additionalPending: boolean;
   resourcesDirty: boolean;
+  resourceBaselineMissing: boolean;
   liveCaseBundle?: import('../../context/AppDataContext').LiveCaseBundle | null;
   openVersion: number;
   blockers: ReturnType<typeof runCaseChecks>;
@@ -1323,7 +1384,7 @@ function ActionBar({
           <button
             type="button"
             className="btn"
-            disabled={!!blockedReopen || !workspaceDirty}
+            disabled={!!blockedReopen || !workspaceDirty || !!resourceBaselineMissing}
             title={
               workspaceDirty
                 ? 'Save Onshore/Offshore resources, pending Additional Costs, and refresh financial context'

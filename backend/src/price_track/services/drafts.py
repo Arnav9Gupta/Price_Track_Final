@@ -10,6 +10,8 @@ from price_track.services.case_access import CaseAccessContext
 from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
 from price_track.services.working_draft_revise import WorkingDraftReviseService
+from price_track.services.draft_saved_calculation import DraftSavedCalculationService
+from price_track.schemas.drafts import SavedCalculationResult
 
 
 class DraftSaveService:
@@ -18,6 +20,7 @@ class DraftSaveService:
         self.principal=principal
         self.repo=repository or ScenarioRepository(session)
         self.scope=scope_service or ResourceService(session,principal)
+        self.opportunity_reader = None
 
     def revision(self,case_id):
         try:
@@ -41,7 +44,17 @@ class DraftSaveService:
                     'resources_writable': self.scope.case_access.can_write_resources(ctx),
                     'effective_rates_writable': self.scope.case_access.can_write_effective_rates(ctx),
                     'draft_saved_at': state['draft'].get('saved_at'),
+                    'saved_revision': state['draft'].get('saved_revision'),
                 }
+                saved_calc = DraftSavedCalculationService(
+                    self.session, self.opportunity_reader,
+                ).resolve(
+                    case_id,
+                    UUID(str(draft_id)),
+                    saved_revision=state['draft'].get('saved_revision'),
+                    saved_at=state['draft'].get('saved_at'),
+                )
+                payload['saved_calculation'] = SavedCalculationResult.model_validate(saved_calc)
                 return WorkingDraftReviseService(self.session, self.principal, self.repo, self.scope).enrich_revision(
                     case_id, draft_row, payload,
                 )
@@ -75,12 +88,44 @@ class DraftSaveService:
                     if case_row is not None
                     else False
                 )
+                state['draft']['saved_at'] = saved['saved_at']
+                state['draft']['saved_revision'] = revision
+                try:
+                    DraftSavedCalculationService(self.session, self.opportunity_reader).capture_on_save(
+                        case_id,
+                        UUID(str(draft_id)),
+                        state,
+                        saved_revision=revision,
+                        saved_at=saved['saved_at'],
+                        actor_id=UUID(str(self.principal.user_id)),
+                    )
+                except Exception:
+                    pass
+                saved_calc = DraftSavedCalculationService(
+                    self.session, self.opportunity_reader,
+                ).resolve(
+                    case_id,
+                    UUID(str(draft_id)),
+                    saved_revision=revision,
+                    saved_at=saved['saved_at'],
+                )
+                try:
+                    from price_track.security.financial_guard import FinancialGuard
+
+                    guard = FinancialGuard(self.session, self.principal)
+                    if saved_calc.get('financial_preview') and not guard.can_view_costs():
+                        saved_calc['financial_preview'] = guard.redact_financial_preview(
+                            saved_calc['financial_preview'],
+                        )
+                except Exception:
+                    pass
                 return {
                     'draft_id': str(draft_id),
                     'saved_revision': revision,
                     'saved_at': saved['saved_at'],
                     'saved_by': str(saved['saved_by']),
                     'base_scenario_captured': base_captured,
+                    'saved_calculation': SavedCalculationResult.model_validate(saved_calc),
                 }
         except SQLAlchemyError:
             raise HTTPException(503,'Save Draft database operation failed') from None

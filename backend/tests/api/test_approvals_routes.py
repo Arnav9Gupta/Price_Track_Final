@@ -89,3 +89,13 @@ def test_submit_preview_is_read_only(client):
     test_client.get(f'/pricing-cases/{case_id}/approvals/submit-preview')
     mock.submit.assert_not_called()
     assert getattr(mock, 'decide', MagicMock()).call_count == 0
+
+
+def test_submit_preview_sqlalchemy_returns_503_not_uuid_validation(client):
+    from sqlalchemy.exc import ProgrammingError
+
+    test_client, case_id, mock = client
+    mock.submit_preview.side_effect = ProgrammingError('SELECT', {}, Exception('207 invalid column'))
+    resp = test_client.get(f'/pricing-cases/{case_id}/approvals/submit-preview')
+    assert resp.status_code == 503
+    assert resp.json()['detail'] == 'Approval database unavailable'

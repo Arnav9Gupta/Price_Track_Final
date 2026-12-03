@@ -20,6 +20,13 @@ import {
 import { workSig } from '../../domain/scenario';
 import { submitPreviewHtml, valueApprovalPlan } from '../../domain/valueApproval';
 import { resolveApprovedQuoteForView } from '../../live/liveApprovedQuote';
+import {
+  mergeChronologicalHistory,
+  rowsFromApprovalDetails,
+  rowsFromApprovedVersions,
+  rowsFromCaseEvents,
+} from '../../live/liveCaseHistory';
+import type { VersionApprovalDetail } from '../../live/liveApprovalByVersion';
 import type { ApprovedQuotesPayload } from '../../live/liveApprovedQuote';
 import { runCaseChecks } from '../../domain/caseChecks';
 import { buildCaseCsv } from '../../domain/caseExport';
@@ -389,8 +396,16 @@ export function CaseOverlay() {
         }
         return;
       }
-      if (nextV < working.n) {
-        await liveActions.loadHistoricalVersion(nextV);
+      if (nextV !== working.n || v.n !== nextV) {
+        setUi({
+          historicalVersionWork: null,
+          historicalVersionFinancial: null,
+          open: { ...ui.open!, v: nextV },
+        });
+        if (nextV < working.n || c.vs.find((x) => x.n === nextV)?.state !== 'Draft') {
+          await liveActions.loadHistoricalVersion(nextV);
+        }
+        await liveActions.syncVersionApproval(nextV);
         return;
       }
       return;
@@ -480,27 +495,81 @@ export function CaseOverlay() {
           <button
             type="button"
             className="btn"
-            disabled={!(user.cls === 'est' && c.est === user.name && v.n === latest(c).n)}
+            data-a="editversion"
+            disabled={
+              !(user.cls === 'est' && c.est === user.name && v.n === latest(c).n) ||
+              (mode === 'live' && viewingHistorical)
+            }
             title="Edit current draft; submitted versions require a revised draft"
             onClick={() => {
-              if (mode === 'live') {
-                document.getElementById('sec-eff')?.scrollIntoView({ block: 'start' });
-                return;
-              }
-              if (v.state !== 'Draft' && v.n === latest(c).n) {
-                reviseCase(db, ui, persist, user.name);
-                toast('Revised draft created (Preview Only)');
-              }
+              void (async () => {
+                if (mode === 'live' && liveActions) {
+                  if (v.state === 'Draft') {
+                    document.getElementById('sec-eff')?.scrollIntoView({ block: 'start' });
+                    toast('Current draft is ready to edit.');
+                    return;
+                  }
+                  const ok = await ask(
+                    `Edit version V${v.n}`,
+                    `V${v.n} has been returned. Editing creates draft V${v.n + 1}. The saved version and its approval decisions remain unchanged.`,
+                    [
+                      { label: 'Cancel', value: 'n' },
+                      { label: 'Create editable draft', value: 'y', className: 'p' },
+                    ],
+                  );
+                  if (ok !== 'y') return;
+                  await liveActions.createPricingRevision(v.n);
+                  return;
+                }
+                if (v.state === 'Draft') {
+                  document.getElementById('sec-eff')?.scrollIntoView({ block: 'start' });
+                  return;
+                }
+                if (v.state !== 'Draft' && v.n === latest(c).n) {
+                  reviseCase(db, ui, persist, user.name);
+                  toast('Revised draft created (Preview Only)');
+                }
+              })();
             }}
           >
             {v.state === 'Draft' ? `Edit V${v.n}` : `Edit / revise V${v.n}`}
           </button>
+          {mode === 'live' &&
+          user.cls === 'est' &&
+          c.est === user.name &&
+          v.n === latest(c).n &&
+          v.state === 'Returned' ? (
+            <button
+              type="button"
+              className="btn p sm"
+              onClick={async () => {
+                const ok = await ask(
+                  `Create revised draft V${v.n + 1}`,
+                  `V${v.n} has been returned. Editing creates draft V${v.n + 1}. The saved version and its approval decisions remain unchanged.`,
+                  [
+                    { label: 'Cancel', value: 'n' },
+                    { label: 'Create editable draft', value: 'y', className: 'p' },
+                  ],
+                );
+                if (ok !== 'y') return;
+                await liveActions?.createPricingRevision(v.n);
+              }}
+            >
+              Create revised draft V{v.n + 1}
+            </button>
+          ) : null}
           {user.cls !== 'hr' && (
             <button
               type="button"
               className="btn"
               title={`Export curated CSV${costOk(user, db, mode) ? '' : ' (cost fields omitted)'}`}
-              onClick={() => setUi({ csvPreview: buildCaseCsv(c, v, user, db) })}
+              onClick={() => {
+                const exportV =
+                  viewingHistorical && ui.historicalVersionWork
+                    ? { ...v, on: displayWork.on, off: displayWork.off, odc: displayWork.odc }
+                    : v;
+                setUi({ csvPreview: buildCaseCsv(c, exportV, user, db) });
+              }}
             >
               Export
             </button>
@@ -771,6 +840,12 @@ export function CaseOverlay() {
               db={db}
               ui={ui}
               mode={mode}
+              viewingHistorical={viewingHistorical}
+              caseEvents={(liveCaseBundle?.caseEvents as { event_type?: string; occurred_at?: string; actor_display_name?: string; details_json?: string }[] | null) ?? null}
+              approvalDetailsByVersion={
+                (liveCaseBundle?.approvalDetailsByVersion as Record<number, VersionApprovalDetail | null>) ?? null
+              }
+              approvedQuotes={liveCaseBundle?.approvedQuotes as import('../../live/liveApprovedQuote').ApprovedQuotesPayload | null}
               setUi={setUi}
               persist={persist}
               onValidateHrPrice={(id) => void handleValidateHrPriceRequest(id)}
@@ -1050,6 +1125,10 @@ export function ReviewSection({
   db,
   ui,
   mode,
+  viewingHistorical = false,
+  caseEvents = null,
+  approvalDetailsByVersion = null,
+  approvedQuotes = null,
   setUi,
   persist,
   onValidateHrPrice,
@@ -1064,6 +1143,10 @@ export function ReviewSection({
   db: import('../../domain/types').AppDatabase;
   ui: import('../../domain/types').UiState;
   mode: import('../../context/AppDataContext').AppDataMode;
+  viewingHistorical?: boolean;
+  caseEvents?: { event_type?: string; occurred_at?: string; actor_display_name?: string; details_json?: string }[] | null;
+  approvalDetailsByVersion?: Record<number, VersionApprovalDetail | null> | null;
+  approvedQuotes?: import('../../live/liveApprovedQuote').ApprovedQuotesPayload | null;
   setUi: (p: Partial<import('../../domain/types').UiState>) => void;
   persist: () => void;
   onValidateHrPrice: (requestId: string) => void;
@@ -1075,13 +1158,13 @@ export function ReviewSection({
   const [negNote, setNegNote] = useState('');
   const [negDiscount, setNegDiscount] = useState('');
   const canNeg = (user.cls === 'est' && c.est === user.name) || (user.cls === 'cp' && c.cp === user.name);
-  const step = myStep(c, user);
-  const cur = v.n === latest(c).n;
+  const step = viewingHistorical || (mode === 'live' && v.state === 'Returned') ? null : myStep(c, user);
+  const cur = v.n === latest(c).n && !viewingHistorical;
   const cmpFrom = Number(ui.noteOpen?.split('|')[0] || c.vs[0]?.n || 1);
   const cmpTo = Number(ui.noteOpen?.split('|')[1] || latest(c).n);
   const va = c.vs.find((x) => x.n === cmpFrom);
   const vb = c.vs.find((x) => x.n === cmpTo);
-  const route = c.route && (!c.route.ver || c.route.ver === v.n) ? c.route : v.approvalSnapshot ?? null;
+  const route = v.approvalSnapshot ?? (c.route && (!c.route.ver || c.route.ver === v.n) ? c.route : null);
   return (
     <section className="sec" id="sec-rev">
       <div className="cardh">
@@ -1121,7 +1204,11 @@ export function ReviewSection({
             })}
           </div>
         ) : (
-          <div className="note">This version has not been submitted for approval.</div>
+          <div className="note">
+            {mode === 'live' && v.state === 'Draft'
+              ? 'This version has not been submitted for approval.'
+              : 'This version has not been submitted for approval.'}
+          </div>
         )}
         <HrWorkflowPanel
           c={c}
@@ -1228,17 +1315,39 @@ export function ReviewSection({
         {activeStep(c) && cur && !step && (
           <div className="note">Awaiting {esc(activeStep(c)?.who || '')}. Only the assigned active reviewer can decide.</div>
         )}
+        {viewingHistorical ? (
+          <div className="note">Historical version V{v.n} — read-only snapshot. Current version is V{latest(c).n}.</div>
+        ) : null}
         <div className="tl" style={{ marginTop: 8 }}>
-          {[...c.ev]
+          {mergeChronologicalHistory(
+            rowsFromCaseEvents(caseEvents ?? [], {
+              omitDecisionEvents: Boolean(
+                approvalDetailsByVersion &&
+                  Object.values(approvalDetailsByVersion).some((d) => (d?.decisions?.length ?? 0) > 0),
+              ),
+            }),
+            [
+              ...rowsFromApprovalDetails(approvalDetailsByVersion ?? {}),
+              ...rowsFromApprovedVersions(c.vs, approvedQuotes ?? null, {
+                skipWhenEventPersisted: Boolean(
+                  (caseEvents ?? []).some((e) => e.event_type === 'ApprovedQuoteRecorded'),
+                ),
+              }),
+            ],
+          )
             .filter((e) =>
               user.cls !== 'hr'
                 ? true
                 : ['Created', 'HR request', 'HR response', 'HR price request', 'HR price response', 'HR validation'].includes(e.type),
             )
-            .sort((a, b) => b.ts.localeCompare(a.ts))
             .map((e, i) => (
             <div key={i} className="e">
-              <b>{esc(e.type)}</b> <span className="mut">{esc(e.who)} · {fT(e.ts)}</span>
+              <b>{esc(e.type)}</b>{' '}
+              <span className="mut">
+                {esc(e.who)}
+                {e.role ? ` · ${esc(e.role)}` : ''} · {fT(e.ts)}
+                {e.v ? ` · ${esc(e.v)}` : ''}
+              </span>
               <div>{esc(e.txt)}</div>
             </div>
           ))}

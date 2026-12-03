@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { assemblePricingVersions, mapCapturedVersionState } from './liveVersionLifecycle';
+import { odcDefaults } from '../domain/odc';
+import { latest } from '../domain/permissions';
+import type { ApiPricingVersion } from './apiTypes';
+
+describe('pricing version lifecycle', () => {
+  it('keeps returned V1 current without phantom V2 when draft is locked', () => {
+    const versions: ApiPricingVersion[] = [
+      {
+        version_id: 'v1',
+        version_number: 1,
+        version_status: 'Returned',
+        approved_at: null,
+        source_draft_id: null,
+        captured_draft_revision: null,
+      },
+    ];
+    const vs = assemblePricingVersions({
+      versions,
+      draftStatus: 'Locked',
+      on: [],
+      off: [],
+      costs: [],
+      financial: null,
+    });
+    expect(vs.length).toBe(1);
+    expect(vs[0].n).toBe(1);
+    expect(vs[0].state).toBe('Returned');
+    expect(latest({ vs } as import('../domain/types').PricingCase).n).toBe(1);
+  });
+
+  it('appends editable V2 only after RevisedDraftCreated event', () => {
+    const versions = [
+      {
+        version_id: 'v1',
+        version_number: 1,
+        version_status: 'Returned',
+        approved_at: null,
+        source_draft_id: null,
+        captured_draft_revision: null,
+      },
+    ] as ApiPricingVersion[];
+    const noEvent = assemblePricingVersions({
+      versions,
+      draftStatus: 'Editable',
+      on: [],
+      off: [],
+      costs: [],
+      financial: null,
+    });
+    expect(noEvent.map((v) => v.n)).toEqual([1]);
+    const vs = assemblePricingVersions({
+      versions,
+      draftStatus: 'Editable',
+      on: [],
+      off: [],
+      costs: [],
+      financial: null,
+      caseEvents: [
+        {
+          event_type: 'RevisedDraftCreated',
+          details_json: JSON.stringify({ source_version_number: 1, logical_version_number: 2 }),
+        },
+      ],
+    });
+    expect(vs.map((v) => `${v.n}:${v.state}`)).toEqual(['1:Returned', '2:Draft']);
+  });
+
+  it('maps captured statuses for display', () => {
+    expect(mapCapturedVersionState('Submitted')).toBe('Submitted');
+    expect(mapCapturedVersionState('Provisional')).toBe('Draft');
+  });
+});

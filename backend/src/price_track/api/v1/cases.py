@@ -15,7 +15,16 @@ from price_track.security.dependencies import authenticated_principal, require_p
 require_pricing_case_create = require_permission(PRICING_CASE_CREATE)
 from price_track.services.cases import CaseService
 from price_track.services.drafts import DraftSaveService
-from price_track.schemas.drafts import SaveDraftRequest, SaveDraftResult, DraftRevisionResult, WorkingDraftReopenResult
+from price_track.schemas.drafts import (
+    CreateRevisionRequest,
+    CreateRevisionResult,
+    DraftRevisionResult,
+    SaveDraftRequest,
+    SaveDraftResult,
+    WorkingDraftReopenResult,
+)
+from price_track.services.case_events import CaseEventReadService
+from price_track.services.working_draft_create_revision import WorkingDraftCreateRevisionService
 from price_track.services.working_draft_revise import WorkingDraftReviseService
 from price_track.db.transactions import price_transaction
 from price_track.services.approved_quote import ApprovedQuoteReadService
@@ -59,6 +68,31 @@ def reopen_working_draft(
     svc = WorkingDraftReviseService(session, principal)
     svc.opportunity_reader = OpportunityReader(request.app.state.databases.project_sessions)
     return svc.reopen(case_id)
+
+
+@router.post('/pricing-cases/{case_id}/draft/create-revision', response_model=CreateRevisionResult)
+def create_pricing_revision(
+    case_id: UUID,
+    payload: CreateRevisionRequest,
+    request: Request,
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    """Copy a captured Returned/Approved version into the Working Draft as the next logical revision."""
+    svc = WorkingDraftCreateRevisionService(session, principal)
+    svc.opportunity_reader = OpportunityReader(request.app.state.databases.project_sessions)
+    return svc.create(case_id, payload.source_version_number)
+
+
+@router.get('/pricing-cases/{case_id}/case-events')
+def case_events(
+    case_id: UUID,
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    svc = CaseEventReadService(session)
+    return {'case_id': str(case_id), 'events': svc.list_for_case(case_id)}
+
 
 def source(request: Request):return OpportunityReader(request.app.state.databases.project_sessions)
 

@@ -40,3 +40,20 @@ class DraftRevisionResult(BaseModel):
 
 class WorkingDraftReopenResult(DraftRevisionResult):
     revised: bool = False
+
+
+class CreateRevisionRequest(BaseModel):
+    source_version_number: int = Field(ge=1)
+
+
+class CreateRevisionResult(BaseModel):
+    case_id: UUID
+    draft_id: UUID
+    draft_status: str
+    current_revision: str
+    logical_version_number: int
+    source_version_number: int
+    resources_writable: bool
+    effective_rates_writable: bool
+    revised: bool = True
+    case_status: str

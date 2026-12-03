@@ -60,12 +60,17 @@ class WorkingDraftReviseService:
             return False, None
         if draft_row['draft_status'] != 'Locked':
             return False, f'Working Draft is {draft_row["draft_status"]} — save is not permitted'
-        if not self.case_access.can_reopen_locked_draft(ctx):
-            return False, 'Case write requires the case creator or an explicit Tech COE case assignment'
         case_row = self.cases.get(case_id)
         if case_row is None:
             return False, 'Pricing Case not found'
         case_status = str(case_row.get('case_status') or '')
+        if case_status in {'Rework Required', 'Revision Requested'}:
+            return (
+                False,
+                'Returned pricing requires explicit revised draft creation — confirm Create editable draft',
+            )
+        if not self.case_access.can_reopen_locked_draft(ctx):
+            return False, 'Case write requires the case creator or an explicit Tech COE case assignment'
         if case_status in REOPEN_DENIED_CASE_STATUSES:
             return False, 'Approved pricing is read-only — a revised draft cannot be opened without rework authorization'
         if case_status not in REOPEN_ALLOWED_CASE_STATUSES:

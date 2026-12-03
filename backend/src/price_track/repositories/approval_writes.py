@@ -27,7 +27,7 @@ class ApprovalWriteRepository:
             return False
         for table in ('approval_request', 'approval_step'):
             if self.session.scalar(
-                text('SELECT OBJECT_ID(N:full, N\'U\')'),
+                text("SELECT OBJECT_ID(:full, N'U')"),
                 {'full': f'pt.{table}'},
             ) is None:
                 return False

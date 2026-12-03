@@ -30,9 +30,21 @@ class ApprovalService:
         self.read = ApprovalReadRepository(session)
         self._opportunity_reader = opportunity_reader
         self._sql_writes = ApprovalWriteRepository(session)
-        self.write = write_repo or (
-            self._sql_writes if self._sql_writes.contract_available() else UnverifiedApprovalWriteRepository()
-        )
+        self._write_override = write_repo
+        self._write_resolved: UnverifiedApprovalWriteRepository | ApprovalWriteRepository | None = None
+
+    @property
+    def write(self):
+        """Resolve write repository on first use (not during FastAPI dependency construction)."""
+        if self._write_override is not None:
+            return self._write_override
+        if self._write_resolved is None:
+            self._write_resolved = (
+                self._sql_writes
+                if self._sql_writes.contract_available()
+                else UnverifiedApprovalWriteRepository()
+            )
+        return self._write_resolved
 
     def _scope(self, case_id):
         return self.scope.scope(case_id)
@@ -86,6 +98,29 @@ class ApprovalService:
             data = self.read.request_detail(case_id, request_id)
             if data is None:
                 raise HTTPException(404, 'Approval request not found in Pricing Case')
+            return data
+
+    def detail_for_version(self, case_id: UUID, version_number: int):
+        with price_transaction(self.session):
+            self._scope(case_id)
+            request_id = self.read.request_id_for_version_number(case_id, version_number)
+            if request_id is None:
+                return {
+                    'version_number': version_number,
+                    'approval_request_id': None,
+                    'request': None,
+                    'steps': [],
+                    'decisions': [],
+                    'actionable': False,
+                }
+            data = self.read.request_detail(case_id, request_id)
+            if data is None:
+                raise HTTPException(404, 'Approval request not found for this pricing version')
+            illustrative = str(data['request'].get('status', '')) not in ('Pending', 'Approved', 'ChangesRequested')
+            if illustrative:
+                data = {**data, 'actionable': False}
+            data['version_number'] = version_number
+            data['approval_request_id'] = str(request_id)
             return data
 
     def pending(self, case_id):

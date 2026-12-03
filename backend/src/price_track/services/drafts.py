@@ -90,6 +90,16 @@ class DraftSaveService:
                 )
                 state['draft']['saved_at'] = saved['saved_at']
                 state['draft']['saved_revision'] = revision
+                from price_track.services.case_event_write import record_case_event
+
+                record_case_event(
+                    self.session,
+                    case_id=case_id,
+                    actor_user_id=UUID(str(self.principal.user_id)),
+                    event_type='DraftSaved',
+                    details={'draft_id': str(draft_id), 'saved_revision': revision},
+                    occurred_at=saved['saved_at'],
+                )
                 try:
                     DraftSavedCalculationService(self.session, self.opportunity_reader).capture_on_save(
                         case_id,

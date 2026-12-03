@@ -68,5 +68,14 @@ def save_additional_costs(case_id:UUID,payload:CostSave,principal=Depends(authen
         rows=[dict(cost.model_dump(),total=cost_total(cost.model_dump())) for cost in payload.costs]
         repo.apply_costs(draft_id,state['costs'],rows,eligible,principal.user_id)
         after=repo.current_state(draft_id)
+        from price_track.services.case_event_write import record_case_event
+
+        record_case_event(
+            session,
+            case_id=case_id,
+            actor_user_id=principal.user_id,
+            event_type='AdditionalCostsSaved',
+            details={'draft_id': str(draft_id), 'cost_type_ids': [str(k) for k in keys]},
+        )
         return {'draft_id':str(draft_id),'current_revision':current_revision(after),
                 'saved_cost_types':[str(key) for key in keys]}

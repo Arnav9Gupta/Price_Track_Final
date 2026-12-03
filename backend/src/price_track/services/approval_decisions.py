@@ -133,6 +133,20 @@ class ApprovalDecisionService:
                 include_all_route_participants=True,
             )
 
+            version_number = self.session.execute(
+                text('SELECT version_number FROM pt.pricing_version WHERE version_id=:v'),
+                {'v': str(version_id)},
+            ).scalar()
+            decision_details = {
+                'approval_request_id': str(request_id),
+                'step_id': str(active['step_id']),
+                'decision_id': str(decision_id),
+                'decision': DECISION_ACTIONS[action],
+                'workflow_status': workflow_status,
+                'reviewer_role_key': active.get('reviewer_role_key'),
+                'comments': comments,
+                'version_number': int(version_number) if version_number is not None else None,
+            }
             if self.session.scalar(text("SELECT OBJECT_ID(N'pt.case_event', N'U')")):
                 self.session.execute(
                     text(
@@ -144,34 +158,45 @@ class ApprovalDecisionService:
                         'e': str(uuid4()),
                         'c': str(case_id),
                         'a': str(self.principal.user_id),
-                        'd': json.dumps(
-                            {
-                                'approval_request_id': str(request_id),
-                                'step_id': str(active['step_id']),
-                                'decision_id': str(decision_id),
-                                'decision': DECISION_ACTIONS[action],
-                                'workflow_status': workflow_status,
-                            },
-                            default=str,
-                        ),
+                        'd': json.dumps(decision_details, default=str),
                     },
                 )
 
-        approved_quote_total_revenue = None
-        approved_quote_version_number = None
-        if workflow_status == 'Approved':
-            fin = self.session.execute(
-                text(
-                    '''SELECT vfr.total_revenue, pv.version_number
-                       FROM pt.version_financial_result AS vfr
-                       JOIN pt.pricing_version AS pv ON pv.version_id = vfr.version_id
-                       WHERE vfr.version_id = :vid''',
-                ),
-                {'vid': str(version_id)},
-            ).mappings().first()
-            if fin and fin.get('total_revenue') is not None:
-                approved_quote_total_revenue = str(fin['total_revenue'])
-                approved_quote_version_number = int(fin['version_number'])
+            approved_quote_total_revenue = None
+            approved_quote_version_number = None
+            if workflow_status == 'Approved':
+                fin = self.session.execute(
+                    text(
+                        '''SELECT vfr.total_revenue, pv.version_number
+                           FROM pt.version_financial_result AS vfr
+                           JOIN pt.pricing_version AS pv ON pv.version_id = vfr.version_id
+                           WHERE vfr.version_id = :vid''',
+                    ),
+                    {'vid': str(version_id)},
+                ).mappings().first()
+                if fin and fin.get('total_revenue') is not None:
+                    approved_quote_total_revenue = str(fin['total_revenue'])
+                    approved_quote_version_number = int(fin['version_number'])
+                    if self.session.scalar(text("SELECT OBJECT_ID(N'pt.case_event', N'U')")):
+                        self.session.execute(
+                            text(
+                                '''INSERT INTO pt.case_event
+                                   (event_id, case_id, actor_user_id, event_type, details_json, occurred_at)
+                                   VALUES (:e, :c, :a, N'ApprovedQuoteRecorded', :d, SYSUTCDATETIME())''',
+                            ),
+                            {
+                                'e': str(uuid4()),
+                                'c': str(case_id),
+                                'a': str(self.principal.user_id),
+                                'd': json.dumps(
+                                    {
+                                        'version_number': approved_quote_version_number,
+                                        'total_revenue': approved_quote_total_revenue,
+                                    },
+                                    default=str,
+                                ),
+                            },
+                        )
 
         return {
             'ready': True,

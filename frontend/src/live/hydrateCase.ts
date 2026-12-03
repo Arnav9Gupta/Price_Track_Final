@@ -13,6 +13,9 @@ import {
   fetchResources,
   fetchVersions,
   fetchVersionColaSnapshots,
+  fetchRenewalReview,
+  postRenewalEvaluateAlerts,
+  postRenewalEnsureCola,
   LiveApiError,
 } from '../services/liveApiAdapter';
 import type {
@@ -24,6 +27,9 @@ import type {
 } from './apiTypes';
 import type { ApiVersionColaSnapshot } from './apiTypes';
 import { applyVersionColaHydration } from './liveColaHydration';
+import { applyRenewalReviewHydration } from './liveRenewalHydration';
+import type { RenewalReviewApi } from './liveRenewalReviewState';
+import { numOrNull } from './liveRenewalReviewState';
 import { enrichCaseFromWorkspace, mapDashboardCase, normalizeOpportunityKey, parseResourceList } from './liveMappers';
 
 async function safeOptional<T>(label: string, run: () => Promise<T>): Promise<T | null> {
@@ -103,6 +109,35 @@ export async function hydratePricingCase(
     pricingCase = applyVersionColaHydration(pricingCase, snapshots);
   }
 
+  let renewalReview: RenewalReviewApi | null = null;
+  let snapMissing = false;
+  try {
+    renewalReview = (await fetchRenewalReview(caseId)) as RenewalReviewApi;
+    snapMissing =
+      renewalReview?.mandatory_cola === true &&
+      numOrNull(renewalReview.version_cola_pct) == null &&
+      renewalReview.client_partner_review !== 'Reviewed';
+  } catch {
+    renewalReview = null;
+  }
+  if (snapMissing) {
+    try {
+      await postRenewalEnsureCola(caseId);
+      renewalReview = (await fetchRenewalReview(caseId)) as RenewalReviewApi;
+    } catch {
+      /* explicit ensure failed — workspace remains read-only */
+    }
+  }
+  try {
+    if (renewalReview) {
+      const lv = pricingCase.vs[pricingCase.vs.length - 1];
+      if (lv) pricingCase = applyRenewalReviewHydration(pricingCase, lv, renewalReview);
+    }
+    void postRenewalEvaluateAlerts(caseId).catch(() => undefined);
+  } catch {
+    renewalReview = null;
+  }
+
   let agreementStatus: Record<string, unknown> | null = null;
   const topVersion = versions[0];
   if (topVersion?.version_id) {
@@ -141,6 +176,7 @@ export async function hydratePricingCase(
       agreementStatus: agreementStatus as Record<string, unknown> | null,
       versions,
       scenarios: null,
+      renewalReview,
     },
   };
 }

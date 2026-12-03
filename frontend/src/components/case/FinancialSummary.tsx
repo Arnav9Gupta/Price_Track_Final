@@ -10,10 +10,10 @@ import { workSig } from '../../domain/scenario';
 import type { AppDataMode } from '../../context/AppDataContext';
 import { formatLiveCm, formatLiveMoney, parseLiveFinancial } from '../../live/liveFinancial';
 import { formatLiveSavedCalculation } from '../../live/liveSavedCalculation';
+import { financialSummaryLiveCmState } from '../../live/liveFinancialSummaryCmDisplay';
 import {
   LOW_OVERALL_CM_WARNING,
-  overallCmLowWarning,
-  resolveWorkspaceOverallCm,
+  resolveLiveOverallCmForWarning,
 } from '../../live/liveLowContributionMargin';
 import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../../domain/types';
 
@@ -112,17 +112,23 @@ export function FinancialSummary({
       : 'Restricted';
   const overallCmForWarning =
     mode === 'live'
-      ? resolveWorkspaceOverallCm(c, v, work, db)
+      ? resolveLiveOverallCmForWarning(c, v, work, db, apiFinancial)
       : t.cm != null && Number.isFinite(t.cm)
         ? t.cm
         : null;
-  const lowCmWarning = mode === 'live' && overallCmLowWarning(overallCmForWarning);
+  const { lowCmWarning, showBanner } = financialSummaryLiveCmState(mode, overallCmForWarning);
+  const heroCmFraction =
+    mode === 'live'
+      ? overallCmForWarning
+      : t.cm != null && Number.isFinite(t.cm)
+        ? t.cm
+        : null;
   const heroCm =
     useClientTotals
-      ? formatLiveCm(t.cm)
+      ? formatLiveCm(heroCmFraction)
       : cost
         ? mode === 'live'
-          ? formatLiveCm(t.cm)
+          ? formatLiveCm(heroCmFraction)
           : pc(t.cm)
         : 'Restricted';
   const heroCmNode = lowCmWarning ? (
@@ -186,29 +192,31 @@ export function FinancialSummary({
       </div>
     );
   };
+  const tableCmFraction =
+    mode === 'live' ? heroCmFraction : t.cm != null && Number.isFinite(t.cm) ? t.cm : null;
   const liveTableCm = useClientTotals
-    ? t.cm == null
+    ? tableCmFraction == null
       ? unavail(why)
       : lowCmWarning
         ? (
             <span style={{ color: '#9b2323', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               {CM_WARN_ICON}
-              {formatLiveCm(t.cm)}
+              {formatLiveCm(tableCmFraction)}
             </span>
           )
-        : formatLiveCm(t.cm)
+        : formatLiveCm(tableCmFraction)
     : cost
-      ? t.cm == null
+      ? tableCmFraction == null
         ? unavail(why)
         : mode === 'live'
           ? lowCmWarning
             ? (
                 <span style={{ color: '#9b2323', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   {CM_WARN_ICON}
-                  {formatLiveCm(t.cm)}
+                  {formatLiveCm(tableCmFraction)}
                 </span>
               )
-            : formatLiveCm(t.cm)
+            : formatLiveCm(tableCmFraction)
           : pc(t.cm)
       : 'Restricted';
   const row = (a: [string, ReactNode], b: [string, ReactNode], c2: [string, ReactNode]) => (
@@ -245,7 +253,7 @@ export function FinancialSummary({
           Cost visibility: {permissionBlockers.join(' · ')} — run financial_view grant or sign in with financial permission.
         </div>
       ) : null}
-      {mode === 'live' && lowCmWarning ? (
+      {mode === 'live' && showBanner ? (
         <div className="note e" role="status" style={{ marginBottom: 6 }}>
           {CM_WARN_ICON} {LOW_OVERALL_CM_WARNING}
         </div>

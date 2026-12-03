@@ -28,6 +28,7 @@ export type LiveCaseBundle = {
   agreementStatus: Record<string, unknown> | null;
   versions: unknown[];
   scenarios: LiveScenarioState | null;
+  renewalReview?: import('../live/liveRenewalReviewState').RenewalReviewApi | null;
 };
 
 export type LiveCaseActions = {

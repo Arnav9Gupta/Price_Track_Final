@@ -21,6 +21,7 @@ from price_track.api.v1.health import router as health_router
 from price_track.api.v1.cases import router as cases_router
 from price_track.api.v1.administration import router as administration_router
 from price_track.api.v1.notifications import router as notifications_router
+from price_track.api.v1.renewal_review import router as renewal_review_router
 
 from price_track.config import Settings, get_settings
 from price_track.db.connections import create_connections
@@ -92,6 +93,7 @@ def create_app(
     app.include_router(version_cola_router)
     app.include_router(auth_router)
     app.include_router(administration_router)
+    app.include_router(renewal_review_router)
     app.mount('/ui', StaticFiles(directory=Path(__file__).resolve().parents[3] / 'frontend',
                                  html=True), name='wireframe_ui')
 

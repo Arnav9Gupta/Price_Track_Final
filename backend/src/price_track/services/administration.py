@@ -8,6 +8,7 @@ from fastapi import HTTPException  # noqa: TCH002 — used by regional_cola_mast
 
 from price_track.config import get_settings
 from price_track.repositories.access_control import AccessControlRepository
+from price_track.policies.governance_band import inclusive_bit, normalize_governance_band
 from price_track.repositories.administration import AdministrationRepository
 from price_track.repositories.financial_access import FinancialAccessRepository
 from price_track.security.case_permissions import PRICING_ADMIN_READ, PRICING_ADMIN_WRITE, PRICING_FINANCIAL_VIEW
@@ -222,10 +223,10 @@ class AdministrationService:
         gov = self.repo.governance_snapshot()
         verified_rows: list[dict] = []
         if gov.get('active') and gov.get('bands'):
-            for band in gov['bands']:
+            for band in sorted(gov['bands'], key=lambda b: (b.get('priority') or 0, str(b.get('band_id')))):
                 revenue = self._format_revenue_band(band)
-                gm = self._format_gm_band(band)
-                sequence = ' → '.join(band.get('approver_sequence') or []) or '—'
+                gm = self._format_gm_band(normalize_governance_band(band))
+                sequence = self._format_approver_sequence(band.get('approver_sequence') or [])
                 verified_rows.append(
                     {
                         'opportunity_value': revenue,
@@ -376,15 +377,27 @@ class AdministrationService:
         return {'events': events, 'read_only': True, 'export_supported': False}
 
     @staticmethod
+    def _inclusive_flag(band: dict, key: str, default: bool) -> bool:
+        return inclusive_bit(band.get(key) if key in band else None, default)
+
+    @staticmethod
+    def _format_approver_sequence(role_keys: list[str]) -> str:
+        labels = [ROLE_LABELS.get(key, key.replace('_', ' ').title()) for key in role_keys]
+        return ' → '.join(labels) if labels else '—'
+
+    @staticmethod
     def _format_revenue_band(band: dict) -> str:
         rmin = band.get('revenue_min')
         rmax = band.get('revenue_max')
         if rmin is None and rmax is None:
             return 'Unbounded'
         if rmin is not None and rmax is None:
-            return f'Above ${int(rmin):,}'
+            min_inc = AdministrationService._inclusive_flag(band, 'min_inclusive', True)
+            prefix = 'Above' if not min_inc else 'From'
+            return f'{prefix} ${int(rmin):,}'
         if rmin is None and rmax is not None:
-            return f'Below ${int(rmax):,}'
+            max_inc = AdministrationService._inclusive_flag(band, 'max_inclusive', True)
+            return f'Below ${int(rmax):,}' if not max_inc else f'At or below ${int(rmax):,}'
         return f'${int(rmin):,}–${int(rmax):,}'
 
     @staticmethod
@@ -394,11 +407,11 @@ class AdministrationService:
         if gmin is None and gmax is None:
             return 'Any GM'
         if gmin is not None and gmax is None:
-            inclusive = band.get('gm_min_inclusive', True)
+            inclusive = AdministrationService._inclusive_flag(band, 'gm_min_inclusive', True)
             op = '≥' if inclusive else '>'
             return f'GM {op} {float(gmin) * 100:.0f}%'
         if gmin is None and gmax is not None:
-            inclusive = band.get('gm_max_inclusive', True)
+            inclusive = AdministrationService._inclusive_flag(band, 'gm_max_inclusive', True)
             op = '≤' if inclusive else '<'
             return f'GM {op} {float(gmax) * 100:.0f}%'
         return f'GM {float(gmin) * 100:.0f}%–{float(gmax) * 100:.0f}%'

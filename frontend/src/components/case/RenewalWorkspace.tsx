@@ -1,11 +1,21 @@
+import { useCallback, useState } from 'react';
 import { TBC, TYPES } from '../../domain/constants';
-import { esc, money, pc } from '../../domain/format';
+import { esc } from '../../domain/format';
 import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
 import { isRenewal } from '../../domain/deckHelpers';
-import { adminAreas } from '../../domain/permissions';
+import { adminAreas, latest } from '../../domain/permissions';
 import { resolveColaMaster, totalsWithRenewalCola, validRegionalPct } from '../../domain/renewalCola';
+import { computeUtilization } from '../../domain/renewalUtilization';
 import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../../domain/types';
-import { markRenewalColaReviewed, persistRegionalCola, requestRenewalColaException } from '../../preview/previewActions';
+import { markRenewalColaReviewed, persistRegionalCola } from '../../preview/previewActions';
+import {
+  colaCalculationLabel,
+  resolveMasterColaPct,
+  type RenewalReviewApi,
+} from '../../live/liveRenewalReviewState';
+import { canManageRegionalColaLive, hideRenewalReviewForUser } from '../../live/liveRenewalPermissions';
+import { saveColaRules } from '../../live/liveAdminApi';
+import { postRenewalMarkReviewed } from '../../services/liveApiAdapter';
 
 export function RenewalWorkspace({
   c,
@@ -20,6 +30,8 @@ export function RenewalWorkspace({
   onToast,
   onColaDraftVersion,
   mode = 'preview',
+  renewalApi,
+  onRenewalRefresh,
 }: {
   c: PricingCase;
   v: Version;
@@ -33,30 +45,81 @@ export function RenewalWorkspace({
   onToast: (msg: string) => void;
   onColaDraftVersion?: (caseId: string, versionN: number) => void;
   mode?: 'preview' | 'live';
+  renewalApi?: RenewalReviewApi | null;
+  onRenewalRefresh?: () => void;
 }) {
   const live = mode === 'live';
+  if (live && hideRenewalReviewForUser(user)) return null;
   const renewalCase = live ? c.oppType === TYPES[0] || isRenewal(c) : isRenewal(c);
   if (!renewalCase) return null;
 
-  const sowKnown = c.sow != null && Number.isFinite(Number(c.sow));
-  const actualKnown = c.actual != null && Number.isFinite(Number(c.actual));
-  const gap = sowKnown && actualKnown ? Math.max(0, Number(c.actual) - Number(c.sow)) : null;
-  const extra = gap != null ? gap / 40 : null;
   const master = resolveColaMaster(db, c);
+  const masterPct = resolveMasterColaPct(master?.pct, renewalApi);
   const colaIdx = db.cola?.findIndex((r) => r.region === c.region) ?? -1;
-  const canManageCola = adminAreas(uiUid).length > 0;
+  const canManageCola = live ? canManageRegionalColaLive(user) : adminAreas(uiUid).length > 0;
   const pct = v.colaSnapshot?.pct;
   const defined = validRegionalPct(pct);
   const historical = !v.mandatoryCola;
-  const review = v.renewal?.review;
+  const review = renewalApi?.client_partner_review?.trim() || v.renewal?.review;
   const t = totalsWithRenewalCola(c, v, work, db);
   const colaAmount = 'colaAmount' in t ? t.colaAmount : null;
+  const util = computeUtilization({
+    contractedWeeklyHours: c.sow != null && Number.isFinite(Number(c.sow)) ? Number(c.sow) : null,
+    actualWeeklyHours: c.actual != null && Number.isFinite(Number(c.actual)) ? Number(c.actual) : null,
+  });
+  const isCurrentVersion = v.n === latest(c).n;
+  const [savingCola, setSavingCola] = useState(false);
+
+  const saveLiveCola = useCallback(
+    async (val: number | null) => {
+      if (!live || !canManageCola || val == null || !Number.isFinite(val)) return;
+      const row = db.cola?.[colaIdx];
+      if (!row?.region) {
+        onToast('Unknown region for COLA master update');
+        return;
+      }
+      setSavingCola(true);
+      try {
+        await saveColaRules([
+          {
+            region: row.region,
+            cola_pct: val,
+            expected_cola_rule_id: null,
+          },
+        ]);
+        onToast('Regional COLA updated. Saved version values are preserved.');
+        onRenewalRefresh?.();
+      } catch (e) {
+        onToast(e instanceof Error ? e.message : 'COLA update failed');
+      } finally {
+        setSavingCola(false);
+      }
+    },
+    [live, canManageCola, colaIdx, db.cola, onRenewalRefresh, onToast],
+  );
+
+  const markReviewedLive = useCallback(async () => {
+    try {
+      await postRenewalMarkReviewed(c.id);
+      if (v.renewal) v.renewal.review = 'Reviewed';
+      onToast('Client Partner review recorded.');
+      onRenewalRefresh?.();
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : 'Mark reviewed failed');
+    }
+  }, [c.id, onRenewalRefresh, onToast, v.renewal]);
+
+  const statusBadge =
+    util.status === 'unavailable' ? 'Data pending' : util.status === 'within' ? 'Within SOW' : 'Resource review';
+  const statusClass = util.status === 'unavailable' ? 'mu' : util.status === 'within' ? 'ok' : 'wa';
 
   return (
     <div className="renewal-workspace">
       <div className="renewal-caption">
         <b>Renewal review</b>
-        <span>Contract ends {esc(c.contractEndDate || c.expectedCloseDate || 'TBC')}</span>
+        <span>
+          Contract ends {esc(c.contractEndDate || renewalApi?.contract_end_date?.toString().slice(0, 10) || c.expectedCloseDate || 'TBC')}
+        </span>
       </div>
       <div className="renewal-tables">
         <section className="renewal-table-card automatic-cola">
@@ -72,16 +135,22 @@ export function RenewalWorkspace({
               <tr>
                 <th>Regional COLA %</th>
                 <td>
-                  {!live && canManageCola && colaIdx >= 0 ? (
+                  {canManageCola && colaIdx >= 0 ? (
                     <input
                       type="number"
                       min={0}
                       max={100}
                       step={0.1}
+                      disabled={live && savingCola}
                       aria-label="Regional COLA percentage"
-                      value={master?.pct ?? ''}
-                      onChange={(e) => {
+                      defaultValue={masterPct ?? ''}
+                      key={live ? `${c.id}-cola-${masterPct}` : `preview-cola-${colaIdx}`}
+                      onBlur={(e) => {
                         const val = e.target.value === '' ? null : Number(e.target.value);
+                        if (live) {
+                          if (val != null) void saveLiveCola(val);
+                          return;
+                        }
                         const err = persistRegionalCola(
                           db,
                           colaIdx,
@@ -96,16 +165,18 @@ export function RenewalWorkspace({
                     />
                   ) : (
                     <b>
-                      {validRegionalPct(master?.pct)
-                        ? `${master!.pct}%`
-                        : 'Not configured'}
+                      {validRegionalPct(masterPct)
+                        ? `${masterPct}%`
+                        : masterPct === 0
+                          ? '0%'
+                          : 'Not configured'}
                     </b>
                   )}
                 </td>
               </tr>
               <tr>
                 <th>Percentage owner</th>
-                <td>{esc(master?.by || (live ? 'Finance / Admin' : 'Admin / EVP'))}</td>
+                <td>{esc((renewalApi?.master_owner as string) || master?.by || 'Admin / EVP')}</td>
               </tr>
               <tr>
                 <th>Value saved with V{v.n}</th>
@@ -115,26 +186,35 @@ export function RenewalWorkspace({
               </tr>
               <tr>
                 <th>Calculation</th>
-                <td>
-                  {historical
-                    ? 'Historical calculation preserved.'
-                    : defined
-                      ? `Base revenue × ${(1 + (pct as number) / 100).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} before version discount`
-                      : 'Revenue and margin unavailable until the regional percentage is configured.'}
-                </td>
+                <td>{colaCalculationLabel(!!v.mandatoryCola, defined ? pct : null)}</td>
               </tr>
               <tr>
                 <th>Client Partner review</th>
                 <td>
                   {esc(review || 'Not requested')}
-                  {user.cls === 'cp' && user.name === c.cp && review === 'Pending' && v.n === c.vs[c.vs.length - 1]?.n && (
-                    <>
-                      {' '}
-                      <button type="button" className="btn sm" onClick={() => markRenewalColaReviewed(db, c.id, user.name, persist)}>
-                        Mark reviewed
-                      </button>
-                    </>
-                  )}
+                  {live &&
+                    renewalApi?.can_mark_reviewed &&
+                    review === 'Pending' &&
+                    isCurrentVersion && (
+                      <>
+                        {' '}
+                        <button type="button" className="btn sm" onClick={() => void markReviewedLive()}>
+                          Mark reviewed
+                        </button>
+                      </>
+                    )}
+                  {!live &&
+                    user.cls === 'cp' &&
+                    user.name === c.cp &&
+                    review === 'Pending' &&
+                    isCurrentVersion && (
+                      <>
+                        {' '}
+                        <button type="button" className="btn sm" onClick={() => markRenewalColaReviewed(db, c.id, user.name, persist)}>
+                          Mark reviewed
+                        </button>
+                      </>
+                    )}
                 </td>
               </tr>
             </tbody>
@@ -143,20 +223,19 @@ export function RenewalWorkspace({
         <section className="renewal-table-card">
           <div className="cardh">
             <b>Utilization vs prior SOW</b>
-            <span className={`bd ${gap == null ? 'mu' : gap ? 'wa' : 'ok'}`}>
-              {gap == null ? 'Data pending' : gap ? 'Resource review' : 'Within SOW'}
-            </span>
+            <span className={`bd ${statusClass}`}>{statusBadge}</span>
           </div>
           <table className="renewal-data">
             <tbody>
               <tr>
                 <th>Contracted hours · prior SOW</th>
                 <td>
-                  {sowKnown ? (
-                    `${c.sow} h/week`
+                  {util.contractedWeeklyHours != null ? (
+                    `${util.contractedWeeklyHours} h/week`
                   ) : (
                     <span className="mut">
-                      Not in PriceTrack_Dev — requires prior SOW utilization feed
+                      {renewalApi?.utilization_unavailable_reason ||
+                        'Not in PriceTrack_Dev — requires prior SOW utilization feed'}
                     </span>
                   )}
                 </td>
@@ -164,11 +243,12 @@ export function RenewalWorkspace({
               <tr>
                 <th>Actual hours · resource system</th>
                 <td>
-                  {actualKnown ? (
-                    `${c.actual} h/week`
+                  {util.actualWeeklyHours != null ? (
+                    `${util.actualWeeklyHours} h/week`
                   ) : (
                     <span className="mut">
-                      Not in PriceTrack_Dev — requires resource-system utilization feed
+                      {renewalApi?.utilization_unavailable_reason ||
+                        'Not in PriceTrack_Dev — requires resource-system utilization feed'}
                     </span>
                   )}
                 </td>
@@ -176,83 +256,61 @@ export function RenewalWorkspace({
               <tr>
                 <th>Extra resources</th>
                 <td>
-                  {extra == null ? (
+                  {util.extraResources == null ? (
                     <span className="mut">—</span>
                   ) : (
                     <>
-                      <b>{extra}</b>
-                      {!Number.isInteger(extra) ? <span className="bd mu"> Rounding TBC</span> : null}
+                      <b>{util.extraResources}</b>
+                      {util.roundingTbc ? <span className="bd mu"> Rounding TBC</span> : null}
                     </>
                   )}
                 </td>
               </tr>
               <tr>
                 <th>Decision</th>
-                <td>
-                  {gap == null
-                    ? 'Utilization review pending verified SOW and actual hours.'
-                    : gap
-                      ? `Tech COE alerted: review adding ${extra} additional resource equivalent${extra === 1 ? '' : 's'}.`
-                      : 'No change to the existing resource plan.'}
-                </td>
+                <td>{util.decision}</td>
               </tr>
               <tr>
                 <th>Cost treatment</th>
-                <td>
-                  {gap == null ? (
-                    <span className="mut">Pending utilization comparison</span>
-                  ) : gap ? (
-                    'Review cost impact before applying COLA or staffing changes.'
-                  ) : (
-                    'No extra cost allocation required for utilization gap.'
-                  )}
-                </td>
+                <td>{util.costTreatment}</td>
               </tr>
             </tbody>
           </table>
         </section>
       </div>
       {!live ? (
-      <div className="renewal-financial-snapshot" style={{ display: 'flex', gap: 16, flexWrap: 'wrap', padding: '8px 2px' }}>
-        <span>
-          <small>Renewal revenue (synthetic)</small>
-          <br />
-          <b>{t.rev == null ? 'Unavailable' : displayMoney(t.rev, mode)}</b>
-        </span>
-        <span>
-          <small>Contribution margin</small>
-          <br />
-          <b>{t.cm == null ? 'Unavailable' : displayPcFraction(t.cm, mode)}</b>
-        </span>
-        <span>
-          <small>COLA amount</small>
-          <br />
-          <b>{colaAmount == null ? '—' : displayMoney(colaAmount, mode)}</b>
-        </span>
-      </div>
+        <div className="renewal-financial-snapshot" style={{ display: 'flex', gap: 16, flexWrap: 'wrap', padding: '8px 2px' }}>
+          <span>
+            <small>Renewal revenue (synthetic)</small>
+            <br />
+            <b>{t.rev == null ? 'Unavailable' : displayMoney(t.rev, mode)}</b>
+          </span>
+          <span>
+            <small>Contribution margin</small>
+            <br />
+            <b>{t.cm == null ? 'Unavailable' : displayPcFraction(t.cm, mode)}</b>
+          </span>
+          <span>
+            <small>COLA amount</small>
+            <br />
+            <b>{colaAmount == null ? '—' : displayMoney(colaAmount, mode)}</b>
+          </span>
+        </div>
       ) : null}
-      <div className="renewal-actions">
-        {!live && ['cp', 'est'].includes(user.cls) && editable && (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => onToast(requestRenewalColaException(db, c.id, user, persist))}
-          >
-            Request COLA exception
-          </button>
-        )}
-        {!live && editable && (
-          <button type="button" className="btn sm" onClick={onColaNote}>
-            Record COLA review note
-          </button>
-        )}
-        {v.renewal?.exception?.status === 'Pending' && (
-          <span className="bd wa">No-COLA exception pending · BU Head decision required</span>
-        )}
-      </div>
-      <p className="mut" style={{ marginTop: 8, fontSize: 11 }}>
-        Salesforce renewal tag → alert to Sales 3–4 months ahead {TBC}
-      </p>
+      {!live ? (
+        <div className="renewal-actions">
+          {editable && (
+            <button type="button" className="btn sm" onClick={onColaNote}>
+              Record COLA review note
+            </button>
+          )}
+        </div>
+      ) : null}
+      {!live ? (
+        <p className="mut" style={{ marginTop: 8, fontSize: 11 }}>
+          Salesforce renewal tag → alert to Sales 3–4 months ahead {TBC}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -25,27 +25,12 @@ from price_track.repositories.notifications import NotificationRepository
 from price_track.repositories.scenarios import ScenarioRepository
 from price_track.services.approval_commands import SubmissionContext, assess_business_submission_blockers
 from price_track.services.case_access import CaseAccessContext, CaseAccessService
+from price_track.policies.governance_band import normalize_governance_bands
 from price_track.services.governance import select_band
 from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
+from price_track.services.draft_financial_context import resolve_draft_financial_context
 from price_track.services.snapshots import SnapshotPreparationService
-
-
-def _normalize_governance_bands(bands: list[dict]) -> list[dict]:
-    """Map legacy rows without gm_*_inclusive columns using SQL band semantics."""
-    out = []
-    for row in bands:
-        band = dict(row)
-        if band.get('gm_min_inclusive') is None and band.get('gm_min') is not None and band.get('gm_max') is None:
-            band['gm_min_inclusive'] = False
-        elif band.get('gm_min_inclusive') is None:
-            band['gm_min_inclusive'] = True
-        if band.get('gm_max_inclusive') is None and band.get('gm_max') is not None and band.get('gm_min') is None:
-            band['gm_max_inclusive'] = True
-        elif band.get('gm_max_inclusive') is None:
-            band['gm_max_inclusive'] = True
-        out.append(band)
-    return out
 
 
 def _preview_financial(snapshot_preview: dict | None) -> dict:
@@ -210,6 +195,19 @@ class ApprovalSubmissionService:
             version_row = self._ensure_provisional_version(case_id, UUID(str(draft_id)), revision)
             sub_ctx = self._submission_context(case_id, draft_id, state, version_row)
             blockers = assess_business_submission_blockers(sub_ctx)
+            fin_ctx = resolve_draft_financial_context(
+                self.session,
+                case_id,
+                UUID(str(draft_id)),
+                opportunity_reader=self.opportunity_reader,
+            )
+            if fin_ctx.get('is_renewal'):
+                for msg in fin_ctx.get('context_blockers') or []:
+                    if str(msg).startswith('FIN-COLA'):
+                        blockers.append(
+                            msg.replace('FIN-COLA:', '').strip()
+                            or 'Regional COLA must be configured for this renewal region',
+                        )
             if blockers:
                 raise HTTPException(409, {'ready': False, 'blockers': blockers})
 

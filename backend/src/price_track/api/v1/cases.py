@@ -31,10 +31,16 @@ def save_draft(case_id: UUID,payload: SaveDraftRequest,
     return DraftSaveService(session,principal).save(case_id,payload.expected_revision)
 
 @router.post('/pricing-cases/{case_id}/draft/reopen', response_model=WorkingDraftReopenResult)
-def reopen_working_draft(case_id: UUID, principal: Principal = Depends(authenticated_principal),
-                         session=Depends(price_session)):
+def reopen_working_draft(
+    case_id: UUID,
+    request: Request,
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
     """Reopen a Locked Working Draft for revision; does not modify historical pricing versions."""
-    return WorkingDraftReviseService(session, principal).reopen(case_id)
+    svc = WorkingDraftReviseService(session, principal)
+    svc.opportunity_reader = OpportunityReader(request.app.state.databases.project_sessions)
+    return svc.reopen(case_id)
 
 def source(request: Request):return OpportunityReader(request.app.state.databases.project_sessions)
 
@@ -70,7 +76,23 @@ def pricing_cases_live_summary(
 
 @router.post('/pricing-cases',response_model=PricingCase,status_code=201)
 def create_case(payload: CreateCase,request: Request,principal: Principal=Depends(require_pricing_case_create),session=Depends(price_session),reader=Depends(source)):
+    from uuid import UUID
+
+    from price_track.db.transactions import price_transaction
+    from price_track.services.renewal_cola_snapshot import RenewalColaSnapshotService
+
     result=CaseService(session,reader).create(payload,principal)
+    try:
+        with price_transaction(session):
+            RenewalColaSnapshotService(
+                session,
+                opportunity_reader=reader,
+                actor_id=principal.user_id,
+            ).capture_if_missing(UUID(str(result['case_id'])), notify_cp=True)
+    except Exception:
+        logging.getLogger('price_track.cases').warning(
+            'renewal_cola_capture_skipped case_id=%s', result.get('case_id'),
+        )
     logging.getLogger('price_track.cases').info('case_created request_id=%s',getattr(request.state,'request_id',''))
     return result
 

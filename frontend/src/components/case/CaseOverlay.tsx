@@ -532,6 +532,8 @@ export function CaseOverlay() {
                   persist={persist}
                   onColaNote={() => toast('COLA review notes require the approved renewal workflow API.')}
                   onColaToast={toast}
+                  renewalApi={liveCaseBundle?.renewalReview ?? null}
+                  onRenewalRefresh={liveActions?.reloadOpenCase}
                 />
               ) : (
                 <RatePathPanel

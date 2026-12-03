@@ -34,7 +34,10 @@ import { AdditionalCosts } from './AdditionalCosts';
 import { clone } from '../../domain/format';
 import { caseUserLabel } from '../../domain/caseDisplay';
 import {
+  LOW_OVERALL_CM_WARNING,
   liveFinancialWarningsForDisplay,
+  overallCmLowWarning,
+  resolveLiveOverallCmForWarning,
   resolveWorkspaceOverallCm,
 } from '../../live/liveLowContributionMargin';
 
@@ -128,9 +131,24 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       ? ((liveCaseBundle.financial as { warnings: string[] }).warnings ?? [])
       : [];
     const cmSource = editingCurrentDraft ? stagingWork : work;
-    const cm = resolveWorkspaceOverallCm(c, v, cmSource, db);
+    const cm = resolveLiveOverallCmForWarning(c, v, cmSource, db, liveCaseBundle?.financial ?? null);
     return liveFinancialWarningsForDisplay(raw, cm);
   }, [mode, liveCaseBundle?.financial, c, v, editingCurrentDraft, stagingWork, work, db]);
+
+  const scenarioLowCmWarning =
+    mode === 'live' &&
+    c &&
+    v &&
+    work &&
+    overallCmLowWarning(
+      resolveLiveOverallCmForWarning(
+        c,
+        v,
+        editingCurrentDraft ? stagingWork ?? work : work,
+        db,
+        liveCaseBundle?.financial ?? null,
+      ),
+    );
 
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
     if (mode === 'live' && !editingCurrentDraft) return;
@@ -356,6 +374,11 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
               ))}
             </div>
           </div>
+          {mode === 'live' && scenarioLowCmWarning ? (
+            <div className="note e" role="status" style={{ margin: '8px 16px' }}>
+              {LOW_OVERALL_CM_WARNING}
+            </div>
+          ) : null}
           {mode === 'live' && (
             <>
               <ScenarioFinancialNotice blockers={draftFinancialBlockers} warnings={draftFinancialWarnings} />

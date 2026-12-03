@@ -9,10 +9,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from price_track.calculations.low_contribution_margin import (
-    LOW_OVERALL_CM_NOTIFICATION_TITLE,
-    overall_cm_below_warning_threshold,
-)
+from price_track.calculations.low_contribution_margin import overall_cm_below_warning_threshold
 from price_track.config import get_settings
 from price_track.db.transactions import price_transaction
 from price_track.policies.local_dev_nine_personas import (
@@ -31,6 +28,8 @@ from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
 from price_track.services.draft_financial_context import resolve_draft_financial_context
 from price_track.services.snapshots import SnapshotPreparationService
+from price_track.services.approval_workflow_labels import workflow_status_for_active_step
+from price_track.services.approval_workflow_notify import ApprovalWorkflowNotifier
 
 
 def _preview_financial(snapshot_preview: dict | None) -> dict:
@@ -231,7 +230,7 @@ class ApprovalSubmissionService:
                     'Verified Salesforce opportunity amount is required for governance approval routing',
                 )
             gm = preview['total_projected_gm_pct']
-            band = select_band(_normalize_governance_bands(self.governance.bands(governance_version_id)), revenue, gm)
+            band = select_band(normalize_governance_bands(self.governance.bands(governance_version_id)), revenue, gm)
             approver_rows = self.governance.approvers(band['band_id'])
             if not approver_rows:
                 raise HTTPException(409, 'Governance approver sequence is not configured for the selected band')
@@ -302,53 +301,25 @@ class ApprovalSubmissionService:
             low_cm_notification_id = None
             cm = preview['overall_cm_pct']
             if cm is not None and overall_cm_below_warning_threshold(cm):
-                if not self.notifications.low_cm_exists_for_request(request_id):
-                    evp_id = _resolve_local_dev_reviewer_user_id(self.session, 'evp')
-                    if evp_id and local_dev_persona_policy_active(settings):
-                        opportunity_label = None
-                        if case_row and case_row.get('opportunity_id') and self.opportunity_reader:
-                            try:
-                                opp = self.opportunity_reader.get(str(case_row['opportunity_id']))
-                                opportunity_label = (opp or {}).get('name') or (opp or {}).get('opportunity_name')
-                            except Exception:
-                                opportunity_label = None
-                        submitter = (
-                            getattr(self.principal, 'display_name', None)
-                            or getattr(self.principal, 'email', None)
-                            or 'Tech COE'
-                        )
-                        submitted_at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
-                        cm_display = (cm * 100).quantize(Decimal('0.01'))
-                        body = (
-                            f'{submitter} submitted pricing for approval with Overall CM {cm_display}% '
-                            f'(threshold 10%). Opportunity amount {revenue}; achieved GM {gm}.'
-                        )
+                evp_id = _resolve_local_dev_reviewer_user_id(self.session, 'evp')
+                if evp_id and local_dev_persona_policy_active(settings):
+                    if not self.notifications.low_cm_exists_for_request(request_id, evp_id):
                         low_cm_notification_id = self.notifications.insert_low_cm_submission(
                             case_id=case_id,
                             recipient_user_id=evp_id,
                             approval_request_id=request_id,
                             version_id=version_id,
-                            title=LOW_OVERALL_CM_NOTIFICATION_TITLE,
-                            body=body,
-                            payload={
-                                'opportunity_name': opportunity_label,
-                                'opportunity_amount': str(revenue),
-                                'proposal_number': case_row.get('proposal_number') if case_row else None,
-                                'case_display_id': case_row.get('case_display_id') if case_row else None,
-                                'case_id': str(case_id),
-                                'captured_draft_revision': version_row.get('captured_draft_revision'),
-                                'version_number': version_row.get('version_number'),
-                                'submitter_name': submitter,
-                                'submitter_email': getattr(self.principal, 'email', None),
-                                'overall_cm_pct': str(cm),
-                                'warning_threshold': '0.10',
-                                'total_revenue': str(preview['total_revenue']),
-                                'total_project_cost': str(preview['total_cost']),
-                                'achieved_gm_pct': str(gm),
-                                'submitted_at': submitted_at,
-                                'navigation_anchor': 'sec-fin',
-                            },
                         )
+
+            first_role = sorted(approver_rows, key=lambda x: x['sequence_number'])[0]['approver_role_key']
+            workflow_status = workflow_status_for_active_step(str(first_role), initial_submission=True)
+            ApprovalWorkflowNotifier(self.session).notify_workflow_progress(
+                case_id=case_id,
+                approval_request_id=request_id,
+                version_id=version_id,
+                workflow_status=workflow_status,
+                include_all_route_participants=True,
+            )
 
             if self.session.scalar(text("SELECT OBJECT_ID(N'pt.case_event', N'U')")):
                 self.session.execute(
@@ -381,5 +352,92 @@ class ApprovalSubmissionService:
             'request_id': str(request_id),
             'low_cm_notification_recorded': low_cm_notification_id is not None,
             'email_delivery': 'in_app_only',
+            'route': route,
+            'workflow_status': workflow_status,
+        }
+
+    def preview(self, case_id: UUID) -> dict:
+        """Authoritative submit confirmation payload without persisting."""
+        draft_row = self.scope.repo.draft(case_id)
+        if not draft_row:
+            raise HTTPException(404, 'Working Draft not found')
+        draft_id = self.scope.scope(case_id, write=False)
+        state = self.scenarios.current_state(draft_id)
+        revision = current_revision(state)
+        version_row = self.session.execute(
+            text(
+                '''SELECT TOP (1) version_id, version_number, version_status, captured_draft_revision
+                   FROM pt.pricing_version
+                   WHERE case_id=:c AND source_draft_id=:d AND captured_draft_revision=:r
+                   ORDER BY version_number DESC''',
+            ),
+            {'c': str(case_id), 'd': str(draft_id), 'r': revision},
+        ).mappings().first()
+        sub_ctx = self._submission_context(
+            case_id,
+            draft_id,
+            state,
+            dict(version_row) if version_row else None,
+        )
+        blockers = assess_business_submission_blockers(sub_ctx)
+        if not version_row:
+            blockers.append('Save draft revision is required before submission')
+            return {
+                'case_id': str(case_id),
+                'blockers': blockers,
+                'ready': False,
+                'route': None,
+            }
+        preview = _preview_financial(self._load_snapshot_preview(str(version_row['version_id'])))
+        case_row = self.session.execute(
+            text(
+                'SELECT opportunity_id, proposal_number, case_display_id FROM pt.pricing_case WHERE case_id=:c',
+            ),
+            {'c': str(case_id)},
+        ).mappings().first()
+        revenue = self._opportunity_amount(case_row['opportunity_id'] if case_row else None)
+        route = None
+        if not blockers and revenue is not None:
+            gov_versions = self.governance.effective_versions()
+            if len(gov_versions) == 1:
+                governance_version_id = UUID(str(dict(gov_versions[0])['governance_version_id']))
+                gm = preview['total_projected_gm_pct']
+                if gm is not None:
+                    try:
+                        band = select_band(
+                            normalize_governance_bands(self.governance.bands(governance_version_id)),
+                            revenue,
+                            gm,
+                        )
+                        approver_rows = self.governance.approvers(band['band_id'])
+                        route = {
+                            'band_id': band['band_id'],
+                            'revenue': str(revenue),
+                            'gm': str(gm),
+                            'sequence': [
+                                {
+                                    'role': r['approver_role_key'],
+                                    'sequence_number': r['sequence_number'],
+                                }
+                                for r in sorted(approver_rows, key=lambda x: x['sequence_number'])
+                            ],
+                        }
+                    except HTTPException:
+                        blockers.append('Governance route could not be resolved for this opportunity')
+        low_cm = (
+            preview['overall_cm_pct'] is not None
+            and overall_cm_below_warning_threshold(preview['overall_cm_pct'])
+        )
+        return {
+            'case_id': str(case_id),
+            'case_display_id': case_row.get('case_display_id') if case_row else None,
+            'proposal_number': case_row.get('proposal_number') if case_row else None,
+            'version_id': str(version_row['version_id']),
+            'opportunity_amount': str(revenue) if revenue is not None else None,
+            'actual_overall_gm_pct': str(preview['total_projected_gm_pct']),
+            'overall_cm_pct': str(preview['overall_cm_pct']) if preview['overall_cm_pct'] is not None else None,
+            'low_cm_warning': low_cm,
+            'blockers': blockers,
+            'ready': not blockers and route is not None,
             'route': route,
         }

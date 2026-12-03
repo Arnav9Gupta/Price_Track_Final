@@ -197,6 +197,8 @@ export type Notification = {
   anchor: string;
   ts: string;
   read: boolean;
+  versionId?: string;
+  eventType?: string;
 };
 
 export type ScenarioEntry = {

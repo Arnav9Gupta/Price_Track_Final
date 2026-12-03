@@ -8,7 +8,9 @@
     "dev:live": "vite --mode live",
     "build": "vite build --mode live",
     "build:preview": "vite build --mode preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:live-approval": "tsx src/live/liveApprovalInteraction.test.ts",
+    "test:components": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
     "react": "^19.0.0",
@@ -19,6 +21,12 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "typescript": "^5.7.2",
-    "vite": "^6.0.3"
+    "vite": "^6.0.3",
+    "vitest": "^3.0.5",
+    "@testing-library/react": "^16.2.0",
+    "@testing-library/user-event": "^14.6.1",
+    "@testing-library/jest-dom": "^6.6.3",
+    "jsdom": "^26.0.0",
+    "tsx": "^4.19.2"
   }
 }

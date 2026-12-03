@@ -21,6 +21,7 @@ class CaseDashboardService:
         assignments = self.repo.list_assignment_names(case_ids)
         drafts = self.repo.list_draft_meta(case_ids)
         versions = self.repo.list_latest_versions(case_ids)
+        approved_quotes = self.repo.list_approved_quote_revenue(case_ids)
         financial = FinancialService(self.session, self.principal)
 
         contexts: list[CaseDashboardContext] = []
@@ -30,6 +31,7 @@ class CaseDashboardService:
             assign = assignments.get(key, {})
             draft = drafts.get(key, {})
             version = versions.get(key, {})
+            approved = approved_quotes.get(key, {})
             revenue = None
             try:
                 preview = financial.preview(cid)
@@ -50,6 +52,8 @@ class CaseDashboardService:
                     latest_version_number=version.get('version_number'),
                     latest_version_status=version.get('version_status'),
                     provisional_total_revenue=revenue,
+                    approved_quote_total_revenue=approved.get('total_revenue'),
+                    approved_quote_version_number=approved.get('version_number'),
                 )
             )
         return contexts

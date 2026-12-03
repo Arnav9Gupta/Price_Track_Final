@@ -17,6 +17,9 @@ from price_track.services.cases import CaseService
 from price_track.services.drafts import DraftSaveService
 from price_track.schemas.drafts import SaveDraftRequest, SaveDraftResult, DraftRevisionResult, WorkingDraftReopenResult
 from price_track.services.working_draft_revise import WorkingDraftReviseService
+from price_track.db.transactions import price_transaction
+from price_track.services.approved_quote import ApprovedQuoteReadService
+from price_track.services.resources import ResourceService
 
 router=APIRouter(dependencies=[Depends(authenticated_principal)])
 
@@ -135,3 +138,16 @@ def case(case_id: UUID,session=Depends(price_session)):
     row=CaseRepository(session).get(case_id)
     if not row:raise HTTPException(404,'Pricing Case not found')
     return row
+
+@router.get('/pricing-cases/{case_id}/approved-quotes')
+def approved_quotes(
+    case_id: UUID,
+    principal: Principal = Depends(authenticated_principal),
+    session=Depends(price_session),
+):
+    try:
+        with price_transaction(session):
+            ResourceService(session, principal).scope(case_id)
+            return ApprovedQuoteReadService(session).quotes_for_case(case_id)
+    except SQLAlchemyError:
+        raise HTTPException(503, 'Approved quote read unavailable') from None

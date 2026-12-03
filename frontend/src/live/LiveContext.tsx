@@ -21,7 +21,10 @@ import {
   logout,
   switchDevPersona,
   postApprovalSubmit,
+  fetchApprovalSubmitPreview,
+  postApprovalDecision,
   fetchNotificationInbox,
+  postNotificationRead,
   postFinancialCalculate,
   fetchAdditionalCosts,
   putAdditionalCosts,
@@ -73,6 +76,8 @@ import { duplicateScenarioUserMessage, parseDuplicateScenarioConflict } from './
 import { normalizePersonaEmail } from './livePersonaAuth';
 import { demoUserForSessionEmail, LOCAL_DEV_PERSONAS, personaUidForEmail } from './localDevPersonas';
 import { mapInboxNotifications } from './liveNotifications';
+import { submitPreviewDialogHtml } from './liveApprovalSubmitDialog';
+import { patchCaseApprovedQuote } from './liveApprovedQuote';
 import { defaultFilters } from '../state/defaultUi';
 import type { ApiScenarioComparison } from './apiTypes';
 import { fetchAdministrationAccess, fetchAdministrationMeta, fetchRegionalColaMaster } from './liveAdminApi';
@@ -123,6 +128,7 @@ export function LiveProvider({
   const stagedFinancialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const personaEpochRef = useRef(0);
   const sessionBootstrapRef = useRef(0);
+  const submitInFlight = useRef(false);
 
   const [sessionUserId, setSessionUserId] = useState('');
   const [actorUserId, setActorUserId] = useState<string | null>(null);
@@ -131,6 +137,31 @@ export function LiveProvider({
   const [liveAdminAreas, setLiveAdminAreas] = useState<string[]>([]);
 
   const stalePersona = useCallback((epoch: number) => epoch !== personaEpochRef.current, []);
+
+  const markNotificationRead = useCallback(async (id: string) => {
+    try {
+      await postNotificationRead(id);
+    } catch {
+      /* keep local read state */
+    }
+  }, []);
+
+  const refreshInbox = useCallback(
+    async (epoch = personaEpochRef.current, userId?: string) => {
+      const recipientKey = userId || sessionUserId || activeSessionEmail || '';
+      if (!recipientKey) return;
+      try {
+        const inbox = (await fetchNotificationInbox()) as { notifications?: unknown[] };
+        if (stalePersona(epoch)) return;
+        setDbState((d) => ({ ...d, notifs: mapInboxNotifications(inbox?.notifications, recipientKey) }));
+      } catch {
+        if (!stalePersona(epoch)) {
+          setDbState((d) => ({ ...d, notifs: [] }));
+        }
+      }
+    },
+    [activeSessionEmail, sessionUserId, stalePersona],
+  );
 
   const syncSessionFinancial = useCallback(async (email: string) => {
     const session = await fetchSession();
@@ -196,18 +227,14 @@ export function LiveProvider({
         if (!active) return;
         applyActivePersona(active.email, active.user_id, s.actor_user_id ?? null);
         try {
-          const inbox = (await fetchNotificationInbox()) as { notifications?: unknown[] };
-          const mapped = mapInboxNotifications(inbox?.notifications);
-          if (mapped.length) {
-            setDbState((d) => ({ ...d, notifs: mapped }));
-          }
+          await refreshInbox(personaEpochRef.current, active.user_id);
         } catch {
           /* inbox unavailable without notification_event */
         }
       })
       .catch(() => undefined);
     // Initial session only — do not resync from LiveApp prop (stays at login email after persona switch).
-  }, [applyActivePersona]);
+  }, [applyActivePersona, refreshInbox]);
 
   const user = useMemo(() => {
     const mapped = demoUserForSessionEmail(activeSessionEmail, sessionUserId);
@@ -824,6 +851,7 @@ export function LiveProvider({
       submitForApproval: async () => {
         const caseId = ui.open?.id;
         if (!caseId) return;
+        if (submitInFlight.current) return;
         const pending = liveWorkspacePending(
           uiRef.current.work,
           uiRef.current.persistedResourceSig,
@@ -833,29 +861,73 @@ export function LiveProvider({
           toast('Save draft first — workspace inputs are not fully persisted');
           return;
         }
+        const pricingCase = findCase(dbRef.current, caseId);
+        if (!pricingCase) return;
         try {
-          const result = (await postApprovalSubmit(caseId)) as { ready?: boolean; low_cm_notification_recorded?: boolean };
-          try {
-            const inbox = (await fetchNotificationInbox()) as { notifications?: unknown[] };
-            const mapped = mapInboxNotifications(inbox?.notifications);
-            if (mapped.length) {
-              setDbState((d) => ({ ...d, notifs: mapped }));
-            }
-          } catch {
-            /* inbox optional when notification_event not deployed */
+          const preview = (await fetchApprovalSubmitPreview(caseId)) as Record<string, unknown>;
+          if (!preview?.ready) {
+            const blockers = Array.isArray(preview?.blockers) ? (preview.blockers as string[]) : ['Not ready'];
+            toast(`Submit blocked: ${blockers[0]}`);
+            return;
           }
+          const html = submitPreviewDialogHtml(pricingCase, preview);
+          const confirmed = await ask('Submit pricing version', html, [
+            { label: 'Cancel', value: 'n' },
+            { label: 'Confirm submission', value: 'y', className: 'p' },
+          ]);
+          if (confirmed !== 'y') return;
+          submitInFlight.current = true;
+          const result = (await postApprovalSubmit(caseId)) as {
+            ready?: boolean;
+            low_cm_notification_recorded?: boolean;
+            workflow_status?: string;
+          };
+          await refreshInbox();
           if (result?.low_cm_notification_recorded) {
             toast('Submitted for approval · EVP low-margin notification recorded');
           } else {
-            toast('Submitted for approval');
+            toast(result?.workflow_status ? `Submitted — ${result.workflow_status}` : 'Submitted for approval');
           }
-          await openCaseHydrated(caseId);
+          await openCaseHydrated(caseId, 'sec-rev');
         } catch (e) {
           toast(`Approval submit blocked: ${liveApiErrorMessage(e)}`);
+        } finally {
+          submitInFlight.current = false;
         }
       },
-      recordApprovalDecision: async () => {
-        toast('Approval decisions remain blocked until write contracts are verified on the server.');
+      recordApprovalDecision: async (decision: 'Approved' | 'Returned', reason?: string) => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        const requestId = liveCaseBundleRef.current?.pendingApprovalRequestId;
+        if (!requestId) {
+          toast('No pending approval request is loaded for this case');
+          return;
+        }
+        if (decision === 'Returned' && !(reason ?? '').trim()) {
+          toast('A reason is required to return for rework');
+          return;
+        }
+        try {
+          const kind = decision === 'Approved' ? 'approve' : 'request-changes';
+          const result = (await postApprovalDecision(caseId, requestId, kind, reason)) as {
+            workflow_status?: string;
+            approved_quote_total_revenue?: string;
+          };
+          if (result.approved_quote_total_revenue) {
+            const rev = Number(result.approved_quote_total_revenue);
+            if (Number.isFinite(rev)) {
+              setDbState((d) => ({
+                ...d,
+                cases: patchCaseApprovedQuote(d.cases, caseId, rev, 'Approved'),
+              }));
+            }
+          }
+          await refreshInbox();
+          toast(result?.workflow_status ? `Decision recorded — ${result.workflow_status}` : 'Decision recorded');
+          await openCaseHydrated(caseId, 'sec-rev');
+        } catch (e) {
+          toast(`Decision blocked: ${liveApiErrorMessage(e)}`);
+        }
       },
       recordClientResponse: async () => {
         toast('Client agreement responses remain blocked until persistence contracts are verified.');
@@ -968,6 +1040,8 @@ export function LiveProvider({
       ui.work,
       activeSessionEmail,
       sessionUserId,
+      ask,
+      refreshInbox,
     ],
   );
 
@@ -1064,6 +1138,7 @@ export function LiveProvider({
         await reloadDashboard();
         await syncSessionFinancial(nextEmail);
         await refreshLiveCola();
+        await refreshInbox(nextEpoch, nextUserId);
 
         toast(`Switched to ${persona.name} · ${persona.role}`);
       } catch (e) {
@@ -1111,6 +1186,8 @@ export function LiveProvider({
       ask,
       resolveDialog,
       liveSessionEmail: activeSessionEmail,
+      liveSessionUserId: sessionUserId,
+      markNotificationRead,
       liveCaseBundle,
       liveCaseLoading,
       liveCaseHydrateError,
@@ -1137,6 +1214,8 @@ export function LiveProvider({
       ask,
       resolveDialog,
       activeSessionEmail,
+      sessionUserId,
+      markNotificationRead,
       liveCaseBundle,
       liveCaseLoading,
       liveCaseHydrateError,

@@ -34,6 +34,19 @@ def test_decision_requires_assigned_reviewer():
     assert any('unverified' in b.casefold() for b in blockers)
 
 
+def test_decision_skips_contract_blockers_when_verified():
+    actor = uuid4()
+    steps = [{'sequence_number': 1, 'status': 'Pending', 'reviewer_user_id': actor}]
+    blockers = assess_decision_blockers(
+        action='approve',
+        request={'status': 'Pending'},
+        steps=steps,
+        actor_id=actor,
+        contract_verified=True,
+    )
+    assert not any('unverified' in b.casefold() for b in blockers)
+
+
 def test_request_changes_requires_comments():
     actor = uuid4()
     steps = [{'sequence_number': 1, 'status': 'Pending', 'reviewer_user_id': actor}]

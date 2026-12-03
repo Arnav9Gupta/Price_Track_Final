@@ -26,6 +26,9 @@ export type LiveCaseBundle = {
   savedRevision: string | null;
   approvalReadiness: Record<string, unknown> | null;
   approvalHistory: unknown[] | null;
+  approvalDetail?: Record<string, unknown> | null;
+  approvedQuotes?: Record<string, unknown> | null;
+  pendingApprovalRequestId?: string | null;
   agreementStatus: Record<string, unknown> | null;
   versions: unknown[];
   scenarios: LiveScenarioState | null;
@@ -46,7 +49,7 @@ export type LiveCaseActions = {
   deleteResourceRow: (resourceId: string) => Promise<void>;
   reloadOpenCase: () => Promise<void>;
   submitForApproval: () => Promise<void>;
-  recordApprovalDecision: () => Promise<void>;
+  recordApprovalDecision: (decision: 'Approved' | 'Returned', reason?: string) => Promise<void>;
   recordClientResponse: () => Promise<void>;
   finalizeAgreement: () => Promise<void>;
   refreshScenarios: () => Promise<void>;
@@ -78,6 +81,8 @@ export type AppDataContextValue = {
   ) => Promise<string>;
   resolveDialog: (value: string) => void;
   liveSessionEmail?: string | null;
+  liveSessionUserId?: string | null;
+  markNotificationRead?: (id: string) => Promise<void>;
   liveCaseBundle?: LiveCaseBundle | null;
   liveCaseLoading?: boolean;
   /** Set when GET hydration fails so the overlay does not keep empty stub rows. */

@@ -67,6 +67,7 @@ def assess_decision_blockers(
     steps: list[dict[str, Any]],
     actor_id: UUID,
     decision_payload_comments: str | None = None,
+    contract_verified: bool = False,
 ) -> list[str]:
     blockers: list[str] = []
     if action not in DECISION_ACTIONS:
@@ -89,7 +90,8 @@ def assess_decision_blockers(
         blockers.append('Return reason is required when requesting changes')
     if any(s.get('status') == 'Approved' and s.get('decision_id') for s in steps):
         blockers.append('Historical approval stages must not be overwritten')
-    blockers.extend(WRITE_CONTRACT_BLOCKERS)
+    if not contract_verified:
+        blockers.extend(WRITE_CONTRACT_BLOCKERS)
     return blockers
 
 

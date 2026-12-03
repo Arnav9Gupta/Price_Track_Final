@@ -154,6 +154,10 @@ export async function loadOpportunitiesForPricingCases(): Promise<unknown[]> {
   return (await api('/opportunities/for-pricing-cases?limit=100')) as unknown[];
 }
 
+export async function fetchApprovedQuotes(caseId: string) {
+  return api(`/pricing-cases/${caseId}/approved-quotes`);
+}
+
 export async function fetchPricingCase(caseId: string) {
   return api(`/pricing-cases/${encodeURIComponent(caseId)}`);
 }
@@ -284,12 +288,44 @@ export async function fetchApprovalHistory(caseId: string) {
   return api(`/pricing-cases/${caseId}/approvals/history`);
 }
 
+export async function fetchApprovalSubmitPreview(caseId: string) {
+  return api(`/pricing-cases/${caseId}/approvals/submit-preview`);
+}
+
+export async function fetchApprovalDetail(caseId: string, requestId: string) {
+  return api(`/pricing-cases/${caseId}/approvals/${encodeURIComponent(requestId)}`);
+}
+
+export async function fetchApprovalPending(caseId: string) {
+  return api(`/pricing-cases/${caseId}/approvals/pending`);
+}
+
 export async function postApprovalSubmit(caseId: string) {
   return api(`/pricing-cases/${caseId}/approvals/submit`, { method: 'POST' });
 }
 
+export async function postApprovalDecision(
+  caseId: string,
+  requestId: string,
+  kind: 'approve' | 'request-changes',
+  comments?: string,
+) {
+  const path =
+    kind === 'approve'
+      ? `/pricing-cases/${caseId}/approvals/${encodeURIComponent(requestId)}/approve`
+      : `/pricing-cases/${caseId}/approvals/${encodeURIComponent(requestId)}/request-changes`;
+  return api(path, {
+    method: 'POST',
+    body: JSON.stringify(comments ? { comments } : {}),
+  });
+}
+
 export async function fetchNotificationInbox() {
   return api('/notifications/inbox');
+}
+
+export async function postNotificationRead(notificationId: string) {
+  return api(`/notifications/${encodeURIComponent(notificationId)}/read`, { method: 'POST' });
 }
 
 export async function fetchAgreementStatus(caseId: string, versionId: string) {

@@ -35,6 +35,8 @@ export type ApiCaseDashboardContext = {
   latest_version_number?: number | null;
   latest_version_status?: string | null;
   provisional_total_revenue?: string | number | null;
+  approved_quote_total_revenue?: string | number | null;
+  approved_quote_version_number?: number | null;
 };
 
 export type ApiPricingCase = {

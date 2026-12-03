@@ -33,6 +33,8 @@ class CaseDashboardContext(BaseModel):
     latest_version_number: int | None = None
     latest_version_status: str | None = None
     provisional_total_revenue: Decimal | None = None
+    approved_quote_total_revenue: Decimal | None = None
+    approved_quote_version_number: int | None = None
 
 class CreateCase(BaseModel):
     model_config = ConfigDict(extra='forbid')

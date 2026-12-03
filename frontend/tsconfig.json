@@ -18,5 +18,5 @@
     "types": ["vite/client"]
   },
   "include": ["src"],
-  "exclude": ["src/**/*.selfcheck.ts"]
+  "exclude": ["src/**/*.selfcheck.ts", "src/**/*.test.ts", "src/**/*.component.test.tsx"]
 }

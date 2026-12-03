@@ -21,6 +21,7 @@ import {
   logout,
   switchDevPersona,
   postApprovalSubmit,
+  fetchNotificationInbox,
   postFinancialCalculate,
   fetchAdditionalCosts,
   putAdditionalCosts,
@@ -28,6 +29,10 @@ import {
 } from '../services/liveApiAdapter';
 import { buildFinancialCalculateBody } from './liveFinancialCalculate';
 import { saveAdditionalCostsOnly } from './liveAdditionalCostsSave';
+import { refreshWorkspaceFinancialPreview } from './liveAdditionalCostsAfterSave';
+import { captureResourceBaseline } from './liveResourceBaseline';
+import { liveWorkspacePending, liveResourcesDirty } from './liveWorkspaceDomains';
+import { additionalCostsPending } from '../domain/odc';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
 import { removePersistedResource } from './liveResourceSync';
@@ -64,6 +69,7 @@ import { nextScenarioName } from './liveScenarioNaming';
 import { duplicateScenarioUserMessage, parseDuplicateScenarioConflict } from './liveScenarioDuplicate';
 import { normalizePersonaEmail } from './livePersonaAuth';
 import { demoUserForSessionEmail, LOCAL_DEV_PERSONAS, personaUidForEmail } from './localDevPersonas';
+import { mapInboxNotifications } from './liveNotifications';
 import { defaultFilters } from '../state/defaultUi';
 import type { ApiScenarioComparison } from './apiTypes';
 import { fetchAdministrationAccess, fetchAdministrationMeta, fetchRegionalColaMaster } from './liveAdminApi';
@@ -181,11 +187,20 @@ export function LiveProvider({
   useEffect(() => {
     const bootstrapId = ++sessionBootstrapRef.current;
     void fetchSession()
-      .then((s) => {
+      .then(async (s) => {
         if (bootstrapId !== sessionBootstrapRef.current) return;
         const active = activePersonaFromSession(s);
         if (!active) return;
         applyActivePersona(active.email, active.user_id, s.actor_user_id ?? null);
+        try {
+          const inbox = (await fetchNotificationInbox()) as { notifications?: unknown[] };
+          const mapped = mapInboxNotifications(inbox?.notifications);
+          if (mapped.length) {
+            setDbState((d) => ({ ...d, notifs: mapped }));
+          }
+        } catch {
+          /* inbox unavailable without notification_event */
+        }
       })
       .catch(() => undefined);
     // Initial session only — do not resync from LiveApp prop (stays at login email after persona switch).
@@ -415,11 +430,13 @@ export function LiveProvider({
         const c = pricingCase;
         const v = latest(c);
         const work = openCaseWork(c, v);
+        const baseline = captureResourceBaseline(work);
         setUi((prev) => ({
           navStack: prev.open ? prev.navStack : [...prev.navStack, snapshotNav(prev)],
           open: { id, v: v.n, an: anchor },
           work,
           dirty: false,
+          persistedResourceSig: baseline,
           menu: null,
           additionalDraft: null,
           additionalExpanded: false,
@@ -547,6 +564,15 @@ export function LiveProvider({
           toast('Draft revision unavailable from API');
           return;
         }
+        const pending = liveWorkspacePending(
+          uiRef.current.work,
+          uiRef.current.persistedResourceSig,
+          uiRef.current.additionalDraft,
+        );
+        if (pending) {
+          toast('Save resource changes first — workspace inputs are not fully persisted');
+          return;
+        }
         try {
           await saveDraftRevision(caseId, rev);
           toast('Working draft revision saved');
@@ -627,7 +653,6 @@ export function LiveProvider({
           return;
         }
         if (additionalSaveInFlight.current) return;
-        const resourceDirty = uiRef.current.dirty;
         additionalSaveInFlight.current = true;
         try {
           const { result, costsRaw } = await saveAdditionalCostsOnly(
@@ -638,15 +663,35 @@ export function LiveProvider({
           );
           const rows = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];
           const odc = mapAdditionalCosts(rows);
+          let workAfterOdc: WorkCopy | null = null;
           setUi((prev) => {
             if (!prev.work || prev.open?.id !== caseId) return prev;
+            const nextWork: WorkCopy = {
+              ...prev.work,
+              on: prev.work.on,
+              off: prev.work.off,
+              odc,
+            };
+            workAfterOdc = nextWork;
+            const dirty = liveResourcesDirty(nextWork, prev.persistedResourceSig);
             return {
               ...prev,
-              work: { ...prev.work, odc },
+              work: nextWork,
               additionalDraft: null,
-              dirty: resourceDirty,
+              dirty,
+              persistedResourceSig: prev.persistedResourceSig,
             };
           });
+          if (workAfterOdc) {
+            const fin = await refreshWorkspaceFinancialPreview(
+              { postFinancialCalculate },
+              caseId,
+              workAfterOdc,
+            );
+            if (fin) {
+              setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
+            }
+          }
           setLiveCaseBundle((b) =>
             b
               ? {
@@ -681,8 +726,32 @@ export function LiveProvider({
       submitForApproval: async () => {
         const caseId = ui.open?.id;
         if (!caseId) return;
+        const pending = liveWorkspacePending(
+          uiRef.current.work,
+          uiRef.current.persistedResourceSig,
+          uiRef.current.additionalDraft,
+        );
+        if (pending) {
+          toast('Save resource changes first — workspace inputs are not fully persisted');
+          return;
+        }
         try {
-          await postApprovalSubmit(caseId);
+          const result = (await postApprovalSubmit(caseId)) as { ready?: boolean; low_cm_notification_recorded?: boolean };
+          try {
+            const inbox = (await fetchNotificationInbox()) as { notifications?: unknown[] };
+            const mapped = mapInboxNotifications(inbox?.notifications);
+            if (mapped.length) {
+              setDbState((d) => ({ ...d, notifs: mapped }));
+            }
+          } catch {
+            /* inbox optional when notification_event not deployed */
+          }
+          if (result?.low_cm_notification_recorded) {
+            toast('Submitted for approval · EVP low-margin notification recorded');
+          } else {
+            toast('Submitted for approval');
+          }
+          await openCaseHydrated(caseId);
         } catch (e) {
           toast(`Approval submit blocked: ${liveApiErrorMessage(e)}`);
         }

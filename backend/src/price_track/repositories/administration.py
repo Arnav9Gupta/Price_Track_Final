@@ -298,13 +298,21 @@ class AdministrationRepository:
         bands: list[dict] = []
         if active and self.table_exists('pt', 'governance_band'):
             vid = str(active['governance_version_id'])
+            gm_inclusive = ''
+            if self.session.scalar(
+                text(
+                    "SELECT CASE WHEN COL_LENGTH(N'pt.governance_band', N'gm_min_inclusive') IS NOT NULL"
+                    " THEN 1 ELSE 0 END",
+                ),
+            ):
+                gm_inclusive = ', gm_min_inclusive, gm_max_inclusive'
             band_rows = [
                 dict(b)
                 for b in self.session.execute(
                     text(
-                        '''
+                        f'''
                     SELECT band_id, revenue_min, revenue_max, min_inclusive, max_inclusive,
-                           gm_min, gm_max, priority
+                           gm_min, gm_max, priority{gm_inclusive}
                     FROM pt.governance_band
                     WHERE governance_version_id = :v
                     ORDER BY priority, revenue_min

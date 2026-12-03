@@ -33,7 +33,7 @@ export function valueApprovalPlan(c: PricingCase, v: Version) {
   if (amount < VALUE_POLICY_META.small) return { roles: ['SalesLead'], text: 'Sales Lead approval needed' };
   if (amount > VALUE_POLICY_META.large) return { roles: ['BU', 'SalesLead', 'EVP'], text: 'BU Head, Sales Lead and EVP approvals needed' };
   if (gm == null || !Number.isFinite(gm)) return { roles: [] as string[], text: 'Actual GM required to determine approvals' };
-  return gm >= VALUE_POLICY_META.gmBoundary
+  return gm > VALUE_POLICY_META.gmBoundary
     ? { roles: ['BU', 'SalesLead'], text: 'BU Head and Sales Lead approvals needed' }
     : { roles: ['BU', 'SalesLead', 'EVP'], text: 'BU Head, Sales Lead and EVP reviews needed' };
 }

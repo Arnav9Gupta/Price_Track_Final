@@ -2,6 +2,11 @@ import { calcRow } from './calc';
 import type { AppDatabase, PricingCase, Version, WorkCopy } from './types';
 import { isRenewal } from './deckHelpers';
 import { validRegionalPct } from './renewalCola';
+import {
+  LOW_OVERALL_CM_WARNING,
+  overallCmLowWarning,
+  resolveWorkspaceOverallCm,
+} from '../live/liveLowContributionMargin';
 
 export type CaseCheck = [ok: boolean, message: string, anchor?: string];
 
@@ -44,6 +49,10 @@ export function runCaseChecks(
     }
   }
   if (!c.bur) out.push([false, 'Assign BU Head', 'sec-rev']);
+  if (liveMode) {
+    const cm = resolveWorkspaceOverallCm(c, v, work, db);
+    if (overallCmLowWarning(cm)) out.push([true, LOW_OVERALL_CM_WARNING, 'sec-fin']);
+  }
   if (!out.length) out.push([true, 'All checks passed', 'sec-eff']);
   else if (out.some((x) => !x[0])) return out.filter((x) => x[1] !== 'All checks passed');
   return out;

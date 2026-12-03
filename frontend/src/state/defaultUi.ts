@@ -27,6 +27,7 @@ export const defaultUiState = (): UiState => ({
   noteOpen: null,
   selRow: null,
   dirty: false,
+  persistedResourceSig: null,
   work: null,
   scenarioStagingWork: null,
   additionalDraft: null,

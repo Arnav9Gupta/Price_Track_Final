@@ -25,6 +25,8 @@ import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
 import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
 import { applyDemoRateFieldChange } from '../../live/liveRateInput';
 import { liveWorkspaceSaveBlockedReason } from '../../live/liveWorkspaceSave';
+import { liveResourcesDirty } from '../../live/liveWorkspaceDomains';
+import { resourceWorkSig } from '../../live/liveResourceBaseline';
 import { LiveEffortPricingPanel } from '../../live/LiveEffortPricingPanel';
 import { totalsWithRenewalCola } from '../../domain/renewalCola';
 import { TYPES, TBC } from '../../domain/constants';
@@ -94,7 +96,12 @@ export function CaseOverlay() {
     if (ui.caseScrollAnchor) el.scrollTop = ui.caseScrollAnchor;
   }, [open, ui.work, ui.open?.id, ui.open?.v, ui.open?.an, ui.caseScrollAnchor, setUi, ui.open]);
 
-  const stagedFinancialSig = ui.work ? workSig(ui.work) : '';
+  const stagedFinancialSig =
+    mode === 'live' && ui.work
+      ? `${ui.persistedResourceSig ?? ''}|${resourceWorkSig(ui.work)}|${JSON.stringify(ui.work.odc)}`
+      : ui.work
+        ? workSig(ui.work)
+        : '';
   useEffect(() => {
     if (mode !== 'live' || !ui.work || !ui.open?.id || !liveActions?.reconcileStagedFinancial) return;
     if (additionalSaving) return;
@@ -152,6 +159,20 @@ export function CaseOverlay() {
     : totals(ui.work.on, ui.work.off, ui.work.bench, ui.work.odc, ui.work.legacyODC, ui.work.legacyAdditionalCost, db);
   const staged = ui.additionalDraft ?? ui.work.odc;
   const additionalPending = additionalCostsPending(ui.work.odc, staged);
+  const resourcesDirtyLive =
+    mode === 'live' ? liveResourcesDirty(ui.work, ui.persistedResourceSig) : ui.dirty;
+
+  const markResourceWork = (work: NonNullable<typeof ui.work>) => {
+    if (mode === 'live') {
+      setUi((prev) => ({
+        work,
+        dirty: liveResourcesDirty(work, prev.persistedResourceSig),
+      }));
+      return;
+    }
+    const saved = latest(c);
+    setUi({ work, dirty: workSig(work) !== versionSig({ ...saved, odc: work.odc }) });
+  };
 
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
     const work = { ...ui.work!, on: [...ui.work!.on], off: [...ui.work!.off] };
@@ -170,8 +191,7 @@ export function CaseOverlay() {
     }
     arr[index] =
       mode === 'live' ? applyMasterDefaultsOnEdit(side, row, field, db) : row;
-    const saved = latest(c);
-    setUi({ work, dirty: workSig(work) !== versionSig({ ...saved, odc: work.odc }) });
+    markResourceWork(work);
   };
 
   const persist = () => setDb((d) => ({ ...d }));
@@ -226,7 +246,7 @@ export function CaseOverlay() {
     if (err) toast(err);
     else toast('HR response validated (Preview Only)');
   };
-  const blockers = runCaseChecks(c, v, ui.work, ui.dirty, db, mode === 'live').filter((x) => !x[0]);
+  const blockers = runCaseChecks(c, v, ui.work, resourcesDirtyLive, db, mode === 'live').filter((x) => !x[0]);
   const longestMo = Math.max(0, ...ui.work.on.concat(ui.work.off).map((r) => +r.mo || 0));
 
   const removeRow = async (side: 'Onshore' | 'Offshore', index: number) => {
@@ -256,7 +276,8 @@ export function CaseOverlay() {
       off: side === 'Offshore' ? ui.work!.off.filter((_, j) => j !== index) : [...ui.work!.off],
     };
     const undoPayload = { side, index, row };
-    setUi({ work, dirty: true, undoRow: undoPayload });
+    markResourceWork(work);
+    setUi((prev) => ({ ...prev, undoRow: undoPayload }));
     toast(mode === 'live' ? 'Unsaved row removed' : 'Row removed', {
       label: 'Undo',
       onClick: () => {
@@ -266,7 +287,9 @@ export function CaseOverlay() {
           const restore = { ...base, on: [...base.on], off: [...base.off] };
           const list = undoPayload.side === 'Onshore' ? restore.on : restore.off;
           list.splice(undoPayload.index, 0, undoPayload.row);
-          return { work: restore, undoRow: null, dirty: true };
+          const dirty =
+            mode === 'live' ? liveResourcesDirty(restore, prev.persistedResourceSig) : true;
+          return { work: restore, undoRow: null, dirty };
         });
         toast(mode === 'live' ? 'Row restored' : 'Row restored (Preview Only)');
       },
@@ -279,7 +302,11 @@ export function CaseOverlay() {
   };
 
   const handleSubmit = async () => {
-    if (ui.dirty || blockers.length) return;
+    const workspaceBlocked =
+      mode === 'live'
+        ? resourcesDirtyLive || additionalPending
+        : ui.dirty;
+    if (workspaceBlocked || blockers.length) return;
     const plan = valueApprovalPlan(c, v);
     if (!plan.roles.length) {
       toast(plan.text);
@@ -551,11 +578,11 @@ export function CaseOverlay() {
                   db={db}
                   demoRateEd={canEditLiveRateFields(c, user, ui.open!.v, mode, liveCaseBundle)}
                   onChange={editRow}
-                  onAdd={() => setUi({ work: addResourceRow(ui.work!, 'Onshore'), dirty: true })}
+                  onAdd={() => markResourceWork(addResourceRow(ui.work!, 'Onshore'))}
                   onDup={(i) => {
                     const work = { ...ui.work!, on: [...ui.work!.on] };
                     work.on.splice(i + 1, 0, { ...clone(work.on[i]), id: 'dup' + i });
-                    setUi({ work, dirty: true });
+                    markResourceWork(work);
                   }}
                   onDel={(i) => void removeRow('Onshore', i)}
                 />
@@ -575,11 +602,11 @@ export function CaseOverlay() {
                   db={db}
                   demoRateEd={canEditLiveRateFields(c, user, ui.open!.v, mode, liveCaseBundle)}
                   onChange={editRow}
-                  onAdd={() => setUi({ work: addResourceRow(ui.work!, 'Offshore'), dirty: true })}
+                  onAdd={() => markResourceWork(addResourceRow(ui.work!, 'Offshore'))}
                   onDup={(i) => {
                     const work = { ...ui.work!, off: [...ui.work!.off] };
                     work.off.splice(i + 1, 0, { ...clone(work.off[i]), id: 'dup' + i });
-                    setUi({ work, dirty: true });
+                    markResourceWork(work);
                   }}
                   onDel={(i) => void removeRow('Offshore', i)}
                 />
@@ -641,7 +668,7 @@ export function CaseOverlay() {
                     savedFinancial={liveCaseBundle?.savedFinancial ?? null}
                     draftSavedAt={liveCaseBundle?.draftSavedAt ?? null}
                     editable={editable}
-                    onBench={(bench) => setUi({ work: { ...ui.work!, bench }, dirty: true })}
+                    onBench={(bench) => markResourceWork({ ...ui.work!, bench })}
                     onOpenSimulation={openSimulation}
                   />
                 )}
@@ -701,7 +728,7 @@ export function CaseOverlay() {
               work={ui.work}
               user={user}
               db={db}
-              dirty={ui.dirty}
+              dirty={resourcesDirtyLive}
               liveMode={mode === 'live'}
               collapsed={ui.checksCollapsed}
               onToggle={() => setUi({ checksCollapsed: !ui.checksCollapsed })}
@@ -731,6 +758,7 @@ export function CaseOverlay() {
             openVersion={ui.open.v}
             blockers={blockers}
             additionalPending={additionalPending}
+            resourcesDirty={resourcesDirtyLive}
             onSaveResources={() => {
               if (mode === 'live' && liveActions && ui.work) void liveActions.saveResourceChanges(ui.work);
             }}
@@ -1189,7 +1217,7 @@ function ChecksRail({
           <div id="checks-details" hidden={collapsed}>
             {checks.map(([ok, text], i) => (
               <div key={i} className="check-line">
-                {ok ? '✓' : '•'} {text}
+                {ok ? (text.includes('Overall Contribution Margin is at or below 10%') ? '⚠' : '✓') : '•'} {text}
               </div>
             ))}
           </div>
@@ -1209,6 +1237,7 @@ function ActionBar({
   workspaceSavable,
   rateFieldsEditable,
   additionalPending,
+  resourcesDirty,
   liveCaseBundle,
   openVersion,
   blockers,
@@ -1229,6 +1258,7 @@ function ActionBar({
   workspaceSavable: boolean;
   rateFieldsEditable: boolean;
   additionalPending: boolean;
+  resourcesDirty: boolean;
   liveCaseBundle?: import('../../context/AppDataContext').LiveCaseBundle | null;
   openVersion: number;
   blockers: ReturnType<typeof runCaseChecks>;
@@ -1261,30 +1291,33 @@ function ActionBar({
 
   if (editable || (mode === 'live' && (rateFieldsEditable || workspaceSavable))) {
     if (mode === 'live') {
-      const dirtyTitle = ui.dirty ? 'Save resource changes first' : 'Submit for approval';
+      const dirtyTitle = resourcesDirty ? 'Save resource changes first' : 'Submit for approval';
       const fullDraftEditor = editable;
       const blockedReopen = liveWorkspaceSaveBlockedReason(liveCaseBundle?.draftStatus, {
         permitted: liveCaseBundle?.reopenPermitted,
         blockReason: liveCaseBundle?.reopenBlockReason,
       });
-      const workspaceDirty = ui.dirty || additionalPending;
+      const workspaceDirty = resourcesDirty || additionalPending;
       return (
         <>
           <span className="mut">
             {blockedReopen
               ? blockedReopen
-              : workspaceDirty
-                ? '● Unsaved workspace changes'
-                : liveCaseBundle?.draftStatus === 'Locked' && liveCaseBundle?.reopenPermitted
-                  ? 'Locked working draft — Save reopens it for revision when authorized'
-                  : '✔ Workspace matches server'}
+              : resourcesDirty
+                ? '● Unsaved resource changes'
+                : additionalPending
+                  ? '● Unsaved Additional Costs'
+                  : liveCaseBundle?.draftStatus === 'Locked' && liveCaseBundle?.reopenPermitted
+                    ? 'Locked working draft — Save reopens it for revision when authorized'
+                    : '✔ Workspace matches server'}
           </span>
           <span className="sp" style={{ flex: 1 }} />
           <button
             type="button"
             className="btn"
             disabled={
-              !!blockedReopen || (!workspaceDirty && !fullDraftEditor && !rateFieldsEditable && !workspaceSavable)
+              !!blockedReopen ||
+              (!resourcesDirty && !additionalPending && !fullDraftEditor && !rateFieldsEditable && !workspaceSavable)
             }
             title={
               workspaceDirty

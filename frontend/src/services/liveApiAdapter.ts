@@ -268,6 +268,10 @@ export async function postApprovalSubmit(caseId: string) {
   return api(`/pricing-cases/${caseId}/approvals/submit`, { method: 'POST' });
 }
 
+export async function fetchNotificationInbox() {
+  return api('/notifications/inbox');
+}
+
 export async function fetchAgreementStatus(caseId: string, versionId: string) {
   return api(`/pricing-cases/${caseId}/versions/${versionId}/agreement/status`);
 }

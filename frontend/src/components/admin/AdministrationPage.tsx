@@ -359,8 +359,8 @@ export function AdministrationPage() {
           <tbody>
             {[
               ['Below $250,000', 'Any GM', 'Sales Lead'],
-              ['$250,000–$1,000,000', 'GM ≥ 50%', 'BU Head → Sales Lead'],
-              ['$250,000–$1,000,000', 'GM < 50%', 'BU Head → Sales Lead → EVP'],
+              ['$250,000–$1,000,000', 'GM > 50%', 'BU Head → Sales Lead'],
+              ['$250,000–$1,000,000', 'GM ≤ 50%', 'BU Head → Sales Lead → EVP'],
               ['Above $1,000,000', 'Any GM', 'BU Head → Sales Lead → EVP'],
             ].map((row) => (
               <tr key={row[0] + row[2]}>

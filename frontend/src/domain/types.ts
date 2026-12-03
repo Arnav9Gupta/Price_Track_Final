@@ -24,7 +24,7 @@ export type ResourceRow = {
   missingLocation?: boolean;
   hrValidated?: boolean;
   rateSnapshot?: { cost?: number; price?: number; v?: Record<string, number>; originalCost?: number };
-  /** Original saved cost baseline for fixed-overhead warning (not master reference). */
+  /** Original saved cost baseline for saved-version comparison (not master reference). */
   originalSavedCost?: number;
   rateKey?: string;
   scenarioPinnedRate?: boolean;
@@ -273,6 +273,8 @@ export type UiState = {
   noteOpen: string | null;
   selRow: string | null;
   dirty: boolean;
+  /** Live Mode — last persisted onshore/offshore/bench snapshot (resource domain only). */
+  persistedResourceSig: string | null;
   work: WorkCopy | null;
   /** Simulator-only edits that do not change Working Draft until Apply (Live Mode). */
   scenarioStagingWork: WorkCopy | null;

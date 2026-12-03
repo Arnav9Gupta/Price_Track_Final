@@ -36,26 +36,27 @@ class SubmissionContext:
     provisional_promotion_blocked: bool = True
 
 
-def assess_submission_blockers(ctx: SubmissionContext) -> list[str]:
+def assess_business_submission_blockers(ctx: SubmissionContext) -> list[str]:
+    """Blockers that must clear before submission; excludes retired contract placeholders."""
     blockers: list[str] = []
     if not ctx.saved_revision or ctx.saved_revision != ctx.current_revision:
         blockers.append('Working Draft requires an explicit current Save Draft')
-    if not ctx.version_id or ctx.captured_revision != ctx.current_revision:
-        blockers.append('Current saved revision has no immutable pricing version')
-    elif ctx.version_status == 'Provisional':
-        blockers.append('Pricing version is provisional and cannot be submitted')
-    elif ctx.version_status not in ('Submitted', 'Approved'):
-        blockers.append('Pricing version must be captured for submission (non-provisional)')
-    result = ctx.financial_result
-    if result is None or result.get('total_projected_gm_pct') is None:
-        blockers.append('Verified achieved GM and complete final financial result are unavailable')
     if ctx.effective_governance_count != 1:
         blockers.append('Exactly one approved effective governance version is required')
-    else:
-        blockers.append('Governance approval status is not represented in the deployed contract')
-    blockers.append('All sequential reviewer identities and explicit decision permissions require verification')
     if ctx.provisional_promotion_blocked:
         blockers.append('P2 provisional-version promotion is prohibited until workflow is verified')
+    return blockers
+
+
+def assess_submission_blockers(ctx: SubmissionContext) -> list[str]:
+    blockers = assess_business_submission_blockers(ctx)
+    if ctx.provisional_promotion_blocked:
+        blockers.append(WRITE_CONTRACT_BLOCKERS[0])
+        blockers.extend(WRITE_CONTRACT_BLOCKERS[1:])
+    elif ctx.version_status == 'Submitted':
+        pending = ctx.version_id and ctx.captured_revision == ctx.current_revision
+        if pending:
+            blockers.append('Pricing version is already submitted for this saved revision')
     return blockers
 
 

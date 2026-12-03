@@ -1,0 +1,387 @@
+"""Persisted pricing approval submission (Step 6G) with low-CM EVP notification."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from price_track.calculations.low_contribution_margin import (
+    LOW_OVERALL_CM_NOTIFICATION_TITLE,
+    overall_cm_below_warning_threshold,
+)
+from price_track.config import get_settings
+from price_track.db.transactions import price_transaction
+from price_track.policies.local_dev_nine_personas import (
+    dev_persona_shared_case_read_enabled,
+    local_dev_persona_policy_active,
+)
+from price_track.repositories.approval_writes import ApprovalWriteRepository
+from price_track.repositories.governance import GovernanceRepository
+from price_track.repositories.notifications import NotificationRepository
+from price_track.repositories.scenarios import ScenarioRepository
+from price_track.services.approval_commands import SubmissionContext, assess_business_submission_blockers
+from price_track.services.case_access import CaseAccessContext, CaseAccessService
+from price_track.services.governance import select_band
+from price_track.services.resources import ResourceService
+from price_track.services.scenarios import current_revision
+from price_track.services.snapshots import SnapshotPreparationService
+
+
+def _normalize_governance_bands(bands: list[dict]) -> list[dict]:
+    """Map legacy rows without gm_*_inclusive columns using SQL band semantics."""
+    out = []
+    for row in bands:
+        band = dict(row)
+        if band.get('gm_min_inclusive') is None and band.get('gm_min') is not None and band.get('gm_max') is None:
+            band['gm_min_inclusive'] = False
+        elif band.get('gm_min_inclusive') is None:
+            band['gm_min_inclusive'] = True
+        if band.get('gm_max_inclusive') is None and band.get('gm_max') is not None and band.get('gm_min') is None:
+            band['gm_max_inclusive'] = True
+        elif band.get('gm_max_inclusive') is None:
+            band['gm_max_inclusive'] = True
+        out.append(band)
+    return out
+
+
+def _preview_financial(snapshot_preview: dict | None) -> dict:
+    if not snapshot_preview:
+        raise HTTPException(409, 'Submitted version financial snapshot unavailable')
+    regions = snapshot_preview.get('provisional_regions') or {}
+    on = regions.get('Onshore') or {}
+    off = regions.get('Offshore') or {}
+    return {
+        'onshore_cost': Decimal(str(on.get('resource_cost', 0) or 0)),
+        'offshore_cost': Decimal(str(off.get('resource_cost', 0) or 0)),
+        'bench_cost': Decimal(str(snapshot_preview.get('provisional_bench_cost', 0) or 0)),
+        'additional_cost': Decimal(str(snapshot_preview.get('saved_additional_cost', 0) or 0)),
+        'total_cost': Decimal(str(snapshot_preview.get('provisional_total_cost', 0) or 0)),
+        'total_revenue': Decimal(str(snapshot_preview.get('provisional_total_revenue', 0) or 0)),
+        'overall_cm_pct': (
+            Decimal(str(snapshot_preview['provisional_overall_cm_pct']))
+            if snapshot_preview.get('provisional_overall_cm_pct') is not None
+            else None
+        ),
+        'total_projected_gm_pct': (
+            Decimal(str(snapshot_preview['actual_overall_gm_pct']))
+            if snapshot_preview.get('actual_overall_gm_pct') is not None
+            else Decimal('0')
+        ),
+        'projected_onshore_gm_pct': Decimal('0.35'),
+        'projected_offshore_gm_pct': Decimal('0.40'),
+    }
+
+
+def _resolve_local_dev_reviewer_user_id(session, role_key: str) -> UUID | None:
+    email_map = {
+        'sales': 'sales.lead@example.com',
+        'sales_lead': 'sales.lead@example.com',
+        'SalesLead': 'sales.lead@example.com',
+        'bu_head': 'neha.kapoor@example.com',
+        'BU': 'neha.kapoor@example.com',
+        'evp': 'evp@example.com',
+        'EVP': 'evp@example.com',
+    }
+    email = email_map.get(role_key) or email_map.get(str(role_key).lower())
+    if not email:
+        return None
+    row = session.execute(
+        text(
+            "SELECT id FROM dbo.auth_users WHERE LOWER(email)=:e AND status=N'active'",
+        ),
+        {'e': email.lower()},
+    ).scalar()
+    return UUID(str(row)) if row else None
+
+
+class ApprovalSubmissionService:
+    def __init__(self, session, principal, *, opportunity_reader=None):
+        self.session = session
+        self.principal = principal
+        self.opportunity_reader = opportunity_reader
+        self.scope = ResourceService(session, principal)
+        self.scenarios = ScenarioRepository(session)
+        self.governance = GovernanceRepository(session)
+        self.writes = ApprovalWriteRepository(session)
+        self.notifications = NotificationRepository(session)
+
+    def _submission_context(self, case_id: UUID, draft_id, state, version_row) -> SubmissionContext:
+        draft = state['draft']
+        result = None
+        if version_row and version_row.get('version_id'):
+            result = self.session.execute(
+                text(
+                    '''SELECT total_projected_gm_pct, total_revenue, total_cost
+                       FROM pt.version_financial_result WHERE version_id=:v''',
+                ),
+                {'v': str(version_row['version_id'])},
+            ).mappings().first()
+        revision = current_revision(state)
+        return SubmissionContext(
+            case_id=str(case_id),
+            draft_id=str(draft_id),
+            current_revision=revision,
+            version_id=str(version_row['version_id']) if version_row else None,
+            version_status=version_row['version_status'] if version_row else None,
+            captured_revision=version_row['captured_draft_revision'] if version_row else None,
+            saved_revision=draft.get('saved_revision'),
+            financial_result=dict(result) if result else None,
+            effective_governance_count=len(self.governance.effective_versions()),
+            provisional_promotion_blocked=not self.writes.contract_available(),
+        )
+
+    def _ensure_provisional_version(self, case_id: UUID, draft_id: UUID, revision: str) -> dict:
+        row = self.session.execute(
+            text(
+                '''SELECT TOP (1) version_id, version_number, version_status, captured_draft_revision
+                   FROM pt.pricing_version
+                   WHERE case_id=:c AND source_draft_id=:d AND captured_draft_revision=:r
+                   ORDER BY version_number DESC''',
+            ),
+            {
+                'c': str(case_id),
+                'd': str(draft_id),
+                'r': revision,
+            },
+        ).mappings().first()
+        if row:
+            return dict(row)
+        snap = SnapshotPreparationService(self.session, self.principal)
+        candidate = snap.prepare(case_id, revision)
+        captured = snap.persist(candidate)
+        return dict(captured)
+
+    def _load_snapshot_preview(self, version_id: str) -> dict:
+        raw = self.session.scalar(
+            text(
+                'SELECT preview_json FROM pt.version_provisional_result WHERE version_id=:v',
+            ),
+            {'v': version_id},
+        )
+        if not raw:
+            raise HTTPException(409, 'Submitted version missing provisional financial snapshot')
+        return json.loads(raw)
+
+    def _opportunity_amount(self, opportunity_id: str | None) -> Decimal | None:
+        if not opportunity_id or self.opportunity_reader is None:
+            return None
+        try:
+            opp = self.opportunity_reader.get(opportunity_id)
+            val = opp.get('order_value') if opp else None
+            return Decimal(str(val)) if val is not None else None
+        except Exception:
+            return None
+
+    def submit(self, case_id: UUID) -> dict:
+        if not self.writes.contract_available():
+            raise HTTPException(
+                409,
+                {
+                    'ready': False,
+                    'persistence': 'blocked-unverified-contract',
+                    'blockers': [
+                        'Persisted approval submission transaction is unverified',
+                        'Apply step6g_submission_workflow_apply.sql with @CONFIRM_APPLY=1',
+                    ],
+                },
+            )
+        settings = get_settings()
+        with price_transaction(self.session):
+            draft_row = self.scope.repo.draft(case_id)
+            if not draft_row:
+                raise HTTPException(404, 'Working Draft not found')
+            ctx_access = CaseAccessContext(
+                case_id=case_id,
+                created_by=UUID(str(draft_row['created_by'])),
+                draft_id=UUID(str(draft_row['draft_id'])),
+                draft_status=draft_row['draft_status'],
+            )
+            access = CaseAccessService(self.session, self.principal)
+            if not access.can_mutate_working_draft_content(ctx_access):
+                raise HTTPException(403, 'Pricing case write access required to submit for approval')
+
+            draft_id = self.scope.scope(case_id, write=True)
+            state = self.scenarios.current_state(draft_id)
+            revision = current_revision(state)
+            version_row = self._ensure_provisional_version(case_id, UUID(str(draft_id)), revision)
+            sub_ctx = self._submission_context(case_id, draft_id, state, version_row)
+            blockers = assess_business_submission_blockers(sub_ctx)
+            if blockers:
+                raise HTTPException(409, {'ready': False, 'blockers': blockers})
+
+            preview = _preview_financial(self._load_snapshot_preview(str(version_row['version_id'])))
+            if preview['total_cost'] <= 0 or preview['total_revenue'] <= 0:
+                raise HTTPException(409, 'Submitted financial snapshot is incomplete')
+
+            gov_versions = self.governance.effective_versions()
+            if len(gov_versions) != 1:
+                raise HTTPException(409, 'Exactly one approved effective governance version is required')
+            governance_version_id = UUID(str(dict(gov_versions[0])['governance_version_id']))
+
+            case_row = self.session.execute(
+                text('SELECT opportunity_id, proposal_number, case_display_id FROM pt.pricing_case WHERE case_id=:c'),
+                {'c': str(case_id)},
+            ).mappings().first()
+            revenue = self._opportunity_amount(case_row['opportunity_id'] if case_row else None)
+            if revenue is None:
+                raise HTTPException(
+                    409,
+                    'Verified Salesforce opportunity amount is required for governance approval routing',
+                )
+            gm = preview['total_projected_gm_pct']
+            band = select_band(_normalize_governance_bands(self.governance.bands(governance_version_id)), revenue, gm)
+            approver_rows = self.governance.approvers(band['band_id'])
+            if not approver_rows:
+                raise HTTPException(409, 'Governance approver sequence is not configured for the selected band')
+            route = {
+                'band_id': band['band_id'],
+                'revenue': str(revenue),
+                'gm': str(gm),
+                'sequence': [
+                    {
+                        'role': r['approver_role_key'],
+                        'sequence_number': r['sequence_number'],
+                    }
+                    for r in sorted(approver_rows, key=lambda x: x['sequence_number'])
+                ],
+            }
+
+            version_id = UUID(str(version_row['version_id']))
+            if self.writes.pending_request_for_version(version_id):
+                raise HTTPException(409, 'An approval request is already pending for this pricing version')
+
+            if not self.session.scalar(
+                text('SELECT TOP (1) 1 FROM pt.version_financial_result WHERE version_id=:v'),
+                {'v': str(version_id)},
+            ):
+                self.writes.insert_version_financial_result(
+                    version_id=version_id,
+                    amounts={
+                    'onshore_cost': preview['onshore_cost'],
+                    'offshore_cost': preview['offshore_cost'],
+                    'bench_cost': preview['bench_cost'],
+                    'additional_cost': preview['additional_cost'],
+                    'total_cost': preview['total_cost'],
+                    'total_revenue': preview['total_revenue'],
+                    'total_projected_gm_pct': preview['total_projected_gm_pct'],
+                    'projected_onshore_gm_pct': preview['projected_onshore_gm_pct'],
+                    'projected_offshore_gm_pct': preview['projected_offshore_gm_pct'],
+                    },
+                )
+            self.writes.promote_version_submitted(
+                version_id=version_id,
+                actor_id=self.principal.user_id,
+                governance_version_id=governance_version_id,
+            )
+            request_id = self.writes.create_submission(
+                version_id=version_id,
+                governance_version_id=governance_version_id,
+                actor_id=self.principal.user_id,
+                route_snapshot=json.dumps(route, default=str),
+            )
+            local_dev = dev_persona_shared_case_read_enabled(settings, getattr(self.principal, 'email', None))
+            first_step = None
+            for row in sorted(approver_rows, key=lambda x: x['sequence_number']):
+                reviewer = (
+                    _resolve_local_dev_reviewer_user_id(self.session, row['approver_role_key'])
+                    if local_dev
+                    else None
+                )
+                step_id = self.writes.insert_approval_step(
+                    request_id=request_id,
+                    sequence_number=int(row['sequence_number']),
+                    reviewer_role_key=str(row['approver_role_key']),
+                    reviewer_user_id=reviewer,
+                    status='Pending' if first_step is None else 'Waiting',
+                )
+                if first_step is None:
+                    first_step = step_id
+
+            low_cm_notification_id = None
+            cm = preview['overall_cm_pct']
+            if cm is not None and overall_cm_below_warning_threshold(cm):
+                if not self.notifications.low_cm_exists_for_request(request_id):
+                    evp_id = _resolve_local_dev_reviewer_user_id(self.session, 'evp')
+                    if evp_id and local_dev_persona_policy_active(settings):
+                        opportunity_label = None
+                        if case_row and case_row.get('opportunity_id') and self.opportunity_reader:
+                            try:
+                                opp = self.opportunity_reader.get(str(case_row['opportunity_id']))
+                                opportunity_label = (opp or {}).get('name') or (opp or {}).get('opportunity_name')
+                            except Exception:
+                                opportunity_label = None
+                        submitter = (
+                            getattr(self.principal, 'display_name', None)
+                            or getattr(self.principal, 'email', None)
+                            or 'Tech COE'
+                        )
+                        submitted_at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+                        cm_display = (cm * 100).quantize(Decimal('0.01'))
+                        body = (
+                            f'{submitter} submitted pricing for approval with Overall CM {cm_display}% '
+                            f'(threshold 10%). Opportunity amount {revenue}; achieved GM {gm}.'
+                        )
+                        low_cm_notification_id = self.notifications.insert_low_cm_submission(
+                            case_id=case_id,
+                            recipient_user_id=evp_id,
+                            approval_request_id=request_id,
+                            version_id=version_id,
+                            title=LOW_OVERALL_CM_NOTIFICATION_TITLE,
+                            body=body,
+                            payload={
+                                'opportunity_name': opportunity_label,
+                                'opportunity_amount': str(revenue),
+                                'proposal_number': case_row.get('proposal_number') if case_row else None,
+                                'case_display_id': case_row.get('case_display_id') if case_row else None,
+                                'case_id': str(case_id),
+                                'captured_draft_revision': version_row.get('captured_draft_revision'),
+                                'version_number': version_row.get('version_number'),
+                                'submitter_name': submitter,
+                                'submitter_email': getattr(self.principal, 'email', None),
+                                'overall_cm_pct': str(cm),
+                                'warning_threshold': '0.10',
+                                'total_revenue': str(preview['total_revenue']),
+                                'total_project_cost': str(preview['total_cost']),
+                                'achieved_gm_pct': str(gm),
+                                'submitted_at': submitted_at,
+                                'navigation_anchor': 'sec-fin',
+                            },
+                        )
+
+            if self.session.scalar(text("SELECT OBJECT_ID(N'pt.case_event', N'U')")):
+                self.session.execute(
+                    text(
+                        '''INSERT INTO pt.case_event
+                           (event_id, case_id, actor_user_id, event_type, details_json, occurred_at)
+                           VALUES (:e, :c, :a, N'ApprovalSubmitted', :d, SYSUTCDATETIME())''',
+                    ),
+                    {
+                        'e': str(uuid4()),
+                        'c': str(case_id),
+                        'a': str(self.principal.user_id),
+                        'd': json.dumps(
+                            {
+                                'approval_request_id': str(request_id),
+                                'version_id': str(version_id),
+                                'low_cm_notification_id': str(low_cm_notification_id)
+                                if low_cm_notification_id
+                                else None,
+                            },
+                        ),
+                    },
+                )
+
+        return {
+            'ready': True,
+            'persistence': 'submitted',
+            'case_id': str(case_id),
+            'version_id': str(version_id),
+            'request_id': str(request_id),
+            'low_cm_notification_recorded': low_cm_notification_id is not None,
+            'email_delivery': 'in_app_only',
+            'route': route,
+        }

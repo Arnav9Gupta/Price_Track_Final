@@ -58,13 +58,13 @@ REFERENCE_APPROVAL_BANDS = [
     },
     {
         'opportunity_value': '$250,000–$1,000,000',
-        'gm_condition': 'GM ≥ 50%',
+        'gm_condition': 'GM > 50%',
         'sequence': 'BU Head → Sales Lead',
         'source': 'reference',
     },
     {
         'opportunity_value': '$250,000–$1,000,000',
-        'gm_condition': 'GM < 50%',
+        'gm_condition': 'GM ≤ 50%',
         'sequence': 'BU Head → Sales Lead → EVP',
         'source': 'reference',
     },
@@ -394,9 +394,13 @@ class AdministrationService:
         if gmin is None and gmax is None:
             return 'Any GM'
         if gmin is not None and gmax is None:
-            return f'GM ≥ {float(gmin) * 100:.0f}%'
+            inclusive = band.get('gm_min_inclusive', True)
+            op = '≥' if inclusive else '>'
+            return f'GM {op} {float(gmin) * 100:.0f}%'
         if gmin is None and gmax is not None:
-            return f'GM < {float(gmax) * 100:.0f}%'
+            inclusive = band.get('gm_max_inclusive', True)
+            op = '≤' if inclusive else '<'
+            return f'GM {op} {float(gmax) * 100:.0f}%'
         return f'GM {float(gmin) * 100:.0f}%–{float(gmax) * 100:.0f}%'
 
 

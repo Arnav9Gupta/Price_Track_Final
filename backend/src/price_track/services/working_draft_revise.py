@@ -110,6 +110,15 @@ class WorkingDraftReviseService:
                     raise HTTPException(409, 'Working Draft is no longer locked')
                 draft_row = dict(draft_row)
                 draft_row['draft_status'] = 'Editable'
+                reader = getattr(self, 'opportunity_reader', None)
+                if reader is not None and hasattr(self.session, 'execute'):
+                    from price_track.services.renewal_cola_snapshot import RenewalColaSnapshotService
+
+                    RenewalColaSnapshotService(
+                        self.session,
+                        opportunity_reader=reader,
+                        actor_id=self.principal.user_id,
+                    ).capture_if_missing(case_id, notify_cp=True)
                 return self._revision_payload(case_id, draft_id, draft_row, revised=True)
         except SQLAlchemyError:
             raise HTTPException(503, 'Working Draft reopen is unavailable') from None

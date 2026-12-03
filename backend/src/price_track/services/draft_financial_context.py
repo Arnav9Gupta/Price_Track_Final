@@ -14,6 +14,7 @@ from price_track.domain.opportunity_rate_card import (
 from price_track.repositories.cola_rules import ColaRuleRepository
 from price_track.repositories.opportunities import OpportunityReader
 from price_track.repositories.vertical_gm import VerticalGmRepository, ratios_as_decimals
+from price_track.services.renewal_cola_snapshot import RenewalColaSnapshotService
 
 
 def _empty_draft_context() -> dict:
@@ -140,29 +141,37 @@ def resolve_draft_financial_context(
     elif not opportunity_id:
         ctx['context_warnings'].append('Pricing case has no opportunity_id; COLA not applied')
 
-    if not ctx['is_renewal'] or not use_live_master_cola:
+    if not ctx['is_renewal']:
         return ctx
 
-    cola_repo = ColaRuleRepository(price_session)
-    region = ctx.get('opportunity_region')
-    ref = cola_repo.resolve_region_ref(region)
-    if not ref:
-        ctx['context_blockers'].append(
-            f'FIN-COLA: no regional COLA configuration for opportunity region {region!r}'
-        )
+    snap_svc = RenewalColaSnapshotService(
+        price_session,
+        opportunity_reader=opportunity_reader,
+    )
+    snap_fraction = snap_svc.resolve_fraction(case_id)
+    if snap_fraction is not None:
+        ctx['cola_fraction'] = snap_fraction
         return ctx
 
-    rule = cola_repo.active_rule(ref)
-    if not rule or rule.get('cola_pct') is None:
-        ctx['context_blockers'].append(f'FIN-COLA: no active COLA rule for region_ref {ref!r}')
-        return ctx
-
-    _, storage_raw, invalid, reason = interpret_stored_cola_pct(rule.get('cola_pct'))
-    if invalid:
-        ctx['context_blockers'].append(f'FIN-COLA: invalid stored COLA for {ref!r}: {reason}')
-        return ctx
-
-    ctx['cola_fraction'] = Decimal(str(storage_raw))
+    ctx['context_blockers'].append(
+        'FIN-COLA: no captured working-draft Regional COLA snapshot for this renewal version',
+    )
+    if use_live_master_cola:
+        cola_repo = ColaRuleRepository(price_session)
+        region = ctx.get('opportunity_region')
+        ref = cola_repo.resolve_region_ref(region)
+        if not ref:
+            ctx['context_blockers'].append(
+                f'FIN-COLA: no regional COLA configuration for opportunity region {region!r}',
+            )
+        else:
+            rule = cola_repo.active_rule(ref)
+            if not rule or rule.get('cola_pct') is None:
+                ctx['context_blockers'].append(f'FIN-COLA: no active COLA rule for region_ref {ref!r}')
+            else:
+                _, _, invalid, reason = interpret_stored_cola_pct(rule.get('cola_pct'))
+                if invalid:
+                    ctx['context_blockers'].append(f'FIN-COLA: invalid stored COLA for {ref!r}: {reason}')
     return ctx
 
 

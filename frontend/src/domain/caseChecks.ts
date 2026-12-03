@@ -5,7 +5,7 @@ import { validRegionalPct } from './renewalCola';
 import {
   LOW_OVERALL_CM_WARNING,
   overallCmLowWarning,
-  resolveWorkspaceOverallCm,
+  resolveLiveOverallCmForWarning,
 } from '../live/liveLowContributionMargin';
 
 export type CaseCheck = [ok: boolean, message: string, anchor?: string];
@@ -50,7 +50,7 @@ export function runCaseChecks(
   }
   if (!c.bur) out.push([false, 'Assign BU Head', 'sec-rev']);
   if (liveMode) {
-    const cm = resolveWorkspaceOverallCm(c, v, work, db);
+    const cm = resolveLiveOverallCmForWarning(c, v, work, db);
     if (overallCmLowWarning(cm)) out.push([true, LOW_OVERALL_CM_WARNING, 'sec-fin']);
   }
   if (!out.length) out.push([true, 'All checks passed', 'sec-eff']);

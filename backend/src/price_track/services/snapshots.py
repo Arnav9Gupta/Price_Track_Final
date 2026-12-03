@@ -144,6 +144,15 @@ class SnapshotPreparationService:
                 if case is None:
                     raise HTTPException(404, 'Pricing Case not found')
                 number = self.versions.next_number(candidate.case_id)
-                return self.versions.insert_provisional(fresh, state['draft'], case, number)
+                captured = self.versions.insert_provisional(fresh, state['draft'], case, number)
+                from price_track.services.renewal_cola_snapshot import RenewalColaSnapshotService
+                from uuid import UUID
+
+                RenewalColaSnapshotService(self.session).persist_version_cola(
+                    UUID(str(candidate.case_id)),
+                    UUID(str(captured['version_id'])),
+                    int(captured['version_number']),
+                )
+                return captured
         except IntegrityError:
             raise HTTPException(409, 'Concurrent pricing-version capture conflict') from None

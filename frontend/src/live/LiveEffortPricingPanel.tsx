@@ -3,6 +3,7 @@ import { esc } from '../domain/format';
 import { isRenewal } from '../domain/deckHelpers';
 import type { PricingCase, WorkCopy } from '../domain/types';
 import { isRateCardNewBusinessExisting, isRateCardNewBusinessNew, isRateCardRenewal } from './liveRateCardType';
+import { hideRenewalReviewForUser } from './liveRenewalPermissions';
 import { RenewalWorkspace } from '../components/case/RenewalWorkspace';
 import type { AppDatabase, DemoUser, Version } from '../domain/types';
 
@@ -75,6 +76,8 @@ export function LiveEffortPricingPanel({
   persist,
   onColaNote,
   onColaToast,
+  renewalApi,
+  onRenewalRefresh,
 }: {
   c: PricingCase;
   v: Version;
@@ -86,6 +89,8 @@ export function LiveEffortPricingPanel({
   persist: () => void;
   onColaNote: () => void;
   onColaToast: (msg: string) => void;
+  renewalApi?: import('./liveRenewalReviewState').RenewalReviewApi | null;
+  onRenewalRefresh?: () => void;
 }) {
   const rateCard = c.oppType;
 
@@ -102,6 +107,7 @@ export function LiveEffortPricingPanel({
   }
 
   if (isRateCardRenewal(rateCard) || isRenewal(c)) {
+    if (hideRenewalReviewForUser(user)) return null;
     return (
       <RenewalWorkspace
         c={c}
@@ -115,6 +121,8 @@ export function LiveEffortPricingPanel({
         onColaNote={onColaNote}
         onToast={onColaToast}
         mode="live"
+        renewalApi={renewalApi}
+        onRenewalRefresh={onRenewalRefresh}
       />
     );
   }

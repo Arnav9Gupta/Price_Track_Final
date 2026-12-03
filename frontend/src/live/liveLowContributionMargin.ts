@@ -9,11 +9,18 @@ import type { AppDatabase, PricingCase, Version, WorkCopy } from '../domain/type
 export const OVERALL_CM_WARNING_THRESHOLD = 0.1;
 
 export const LOW_OVERALL_CM_WARNING =
-  'Overall Contribution Margin is at or below 10%. The EVP will be notified if this pricing draft is submitted for approval.';
+  'Overall Contribution Margin is at or below 10%. The EVP will be notified upon successful submission for approval.';
+
+export function normalizeOverallCmFraction(cm: number | null | undefined): number | null {
+  if (cm == null || !Number.isFinite(cm)) return null;
+  if (cm > 1 && cm <= 100) return cm / 100;
+  return cm;
+}
 
 export function overallCmLowWarning(cm: number | null | undefined): boolean {
-  if (cm == null || !Number.isFinite(cm)) return false;
-  return cm <= OVERALL_CM_WARNING_THRESHOLD;
+  const normalized = normalizeOverallCmFraction(cm);
+  if (normalized == null) return false;
+  return normalized <= OVERALL_CM_WARNING_THRESHOLD;
 }
 
 export function resolveWorkspaceOverallCm(
@@ -28,10 +35,28 @@ export function resolveWorkspaceOverallCm(
   return t.cm != null && Number.isFinite(t.cm) ? t.cm : null;
 }
 
+/**
+ * Same Overall CM as Financial Summary warning: current workspace totals first,
+ * then optional API provisional CM only when workspace CM is unavailable.
+ */
+export function resolveLiveOverallCmForWarning(
+  c: PricingCase,
+  v: Version,
+  work: WorkCopy,
+  db: AppDatabase | undefined,
+  apiFinancial?: Record<string, unknown> | null,
+): number | null {
+  const fromWorkspace = resolveWorkspaceOverallCm(c, v, work, db);
+  if (fromWorkspace != null) return fromWorkspace;
+  const fin = parseLiveFinancial(apiFinancial ?? null);
+  if (fin?.provisionalCm == null) return null;
+  return normalizeOverallCmFraction(fin.provisionalCm);
+}
+
 export function resolveSavedOverallCm(savedFinancial: Record<string, unknown> | null | undefined): number | null {
   const fin = parseLiveFinancial(savedFinancial ?? null);
   if (!fin || fin.provisionalCm == null || !Number.isFinite(fin.provisionalCm)) return null;
-  return fin.provisionalCm;
+  return normalizeOverallCmFraction(fin.provisionalCm);
 }
 
 export function liveFinancialWarningsForDisplay(
@@ -42,6 +67,6 @@ export function liveFinancialWarningsForDisplay(
     (w) => !/FIN-06.*fixed.overhead/i.test(w) && !/original saved cost/i.test(w),
   );
   if (!overallCmLowWarning(cm)) return filtered;
-  if (filtered.some((w) => w.includes(LOW_OVERALL_CM_WARNING.slice(0, 24)))) return filtered;
+  if (filtered.some((w) => w.includes('Overall Contribution Margin is at or below 10%'))) return filtered;
   return [...filtered, LOW_OVERALL_CM_WARNING];
 }

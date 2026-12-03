@@ -28,7 +28,7 @@ assert.equal(overallCmLowWarning(-0.05), true, 'negative — warning');
 assert.equal(overallCmLowWarning(null), false, 'unavailable — no warning');
 
 assert.equal(OVERALL_CM_WARNING_THRESHOLD, 0.1);
-assert.match(LOW_OVERALL_CM_WARNING, /EVP will be notified/);
+assert.match(LOW_OVERALL_CM_WARNING, /upon successful submission/);
 
 // Test 2 — dynamic crossing via Cost $/hr / Price $/hr
 {

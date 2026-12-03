@@ -3,6 +3,8 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 
+from price_track.policies.governance_band import inclusive_bit, normalize_governance_band, normalize_governance_bands
+
 
 def select_band(bands, revenue, gm):
     """Fail closed on overlaps, missing bounds, and missing achieved GM."""
@@ -17,20 +19,23 @@ def select_band(bands, revenue, gm):
                 and (upper is None or (value <= upper if upper_closed else value < upper)))
 
     def includes_gm(value, row):
-        gmin = row.get('gm_min')
-        gmax = row.get('gm_max')
-        gmin_inclusive = bool(row.get('gm_min_inclusive', True))
-        gmax_inclusive = bool(row.get('gm_max_inclusive', True))
+        band = normalize_governance_band(row)
+        gmin = band.get('gm_min')
+        gmax = band.get('gm_max')
+        gmin_inclusive = inclusive_bit(band.get('gm_min_inclusive'), True)
+        gmax_inclusive = inclusive_bit(band.get('gm_max_inclusive'), True)
         if gmin is not None and not includes(value, gmin, None, gmin_inclusive, True):
             return False
         if gmax is not None and not includes(value, None, gmax, True, gmax_inclusive):
             return False
         return True
 
+    normalized = normalize_governance_bands([dict(r) for r in bands])
     matches = []
-    for row in bands:
+    for row in normalized:
         if includes(revenue, row['revenue_min'], row['revenue_max'],
-                    bool(row['min_inclusive']), bool(row['max_inclusive'])) and includes_gm(gm, row):
+                    inclusive_bit(row.get('min_inclusive'), True),
+                    inclusive_bit(row.get('max_inclusive'), True)) and includes_gm(gm, row):
             matches.append(row)
     if len(matches) != 1:
         raise HTTPException(409, 'Governance configuration has a missing or ambiguous route')

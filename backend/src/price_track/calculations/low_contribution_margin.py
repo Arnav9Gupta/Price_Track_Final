@@ -7,7 +7,7 @@ LOW_OVERALL_CM_THRESHOLD = Decimal('0.10')
 
 LOW_OVERALL_CM_WARNING = (
     'Overall Contribution Margin is at or below 10%. '
-    'The EVP will be notified if this pricing draft is submitted for approval.'
+    'The EVP will be notified upon successful submission for approval.'
 )
 
 LOW_OVERALL_CM_NOTIFICATION_TITLE = 'Low Contribution Margin — Pricing Submission'

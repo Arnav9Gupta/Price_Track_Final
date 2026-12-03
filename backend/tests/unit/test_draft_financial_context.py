@@ -17,14 +17,48 @@ class _OppReader:
 
 
 class _Session:
-    def __init__(self, meta, cola_pct=None, region_ref='India'):
+    def __init__(self, meta, cola_pct=None, region_ref='India', draft_cola_display=None):
         self.meta = meta
         self.cola_pct = cola_pct
         self.region_ref = region_ref
         self._cola_table = cola_pct is not None
+        self.draft_cola_display = draft_cola_display if draft_cola_display is not None else (
+            float(cola_pct) * 100 if cola_pct is not None else None
+        )
+
+    def scalar(self, query, params=None):
+        sql = str(query)
+        if 'OBJECT_ID' in sql and 'case_event' in sql:
+            return 1
+        if 'MAX(version_number)' in sql or 'pricing_version' in sql:
+            return None
+        if 'FROM dbo.auth_users' in sql:
+            return None
+        return None
 
     def execute(self, query, params=None):
         sql = str(query)
+        if 'FROM pt.case_event' in sql:
+            return SimpleNamespace(
+                mappings=lambda: SimpleNamespace(
+                    first=lambda: {
+                        'event_id': uuid4(),
+                        'details_json': '{"version_number": 1, "cola_pct": '
+                        + str(self.draft_cola_display if self.draft_cola_display is not None else 'null')
+                        + '}',
+                        'occurred_at': None,
+                        'actor_user_id': uuid4(),
+                    }
+                    if self.draft_cola_display is not None
+                    else None,
+                ),
+            )
+        if 'FROM pt.pricing_case' in sql and 'opportunity_id' in sql:
+            return SimpleNamespace(
+                mappings=lambda: SimpleNamespace(
+                    first=lambda: {'opportunity_id': self.meta.get('opportunity_id')},
+                ),
+            )
         if 'FROM pt.working_draft' in sql:
             return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: self.meta))
         if 'FROM pt.vertical_gm_ratio' in sql:
@@ -60,7 +94,7 @@ def test_renewal_cola_from_opportunity_region():
         'opportunity_id': 'OPP-1',
     }
     opportunity = {'opportunity_type': 'Renewal', 'region': 'India'}
-    session = _Session(meta, cola_pct=Decimal('0.07'))
+    session = _Session(meta, cola_pct=Decimal('0.07'), draft_cola_display=7)
     reader = _OppReader(opportunity)
     ctx = resolve_draft_financial_context(session, case_id, draft_id, opportunity_reader=reader)
     assert ctx['is_renewal'] is True

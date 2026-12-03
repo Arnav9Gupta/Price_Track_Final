@@ -7,6 +7,8 @@ from fastapi import HTTPException
 
 from price_track.repositories.administration_writes import AdministrationWriteRepository
 from price_track.repositories.financial_access import FinancialAccessRepository
+from price_track.config import get_settings
+from price_track.policies.local_dev_nine_personas import local_dev_persona_policy_active
 from price_track.security.case_permissions import (
     BU_HEAD_ASSIGNMENT_ROLE,
     PRICING_ADMIN_WRITE,
@@ -23,6 +25,19 @@ class AdministrationEditService(AdministrationService):
         if self.repo.active_admin_role(self.principal.user_id):
             return
         raise HTTPException(403, 'Administration write access is not granted')
+
+    def authorize_cola_master_write(self) -> None:
+        """Regional COLA master: Admin permission or Admin role, plus EVP in local dev — not rate editors."""
+        self.authorize()
+        if self.access_control.user_has_permission(self.principal.user_id, PRICING_ADMIN_WRITE):
+            return
+        if self.repo.active_admin_role(self.principal.user_id):
+            return
+        email = (getattr(self.principal, 'email', None) or '').strip().lower()
+        settings = get_settings()
+        if local_dev_persona_policy_active(settings) and email == 'evp@example.com':
+            return
+        raise HTTPException(403, 'Regional COLA master configuration is restricted to Admin or EVP')
 
     def save_financial_permissions(self, updates: list[dict]) -> dict:
         self.authorize_write()
@@ -136,18 +151,20 @@ class AdministrationEditService(AdministrationService):
             updated.append(delta)
         return {'updated': updated}
 
-    def save_cola_rules(self, rules: list[dict]) -> dict:
+    def save_cola_rules(self, rules: list[dict], *, opportunity_reader=None) -> dict:
         from decimal import Decimal
         from uuid import UUID
 
         from price_track.repositories.cola_rules import ColaRuleRepository
+        from price_track.services.renewal_cola_snapshot import RenewalColaSnapshotService
 
-        self.authorize_write()
+        self.authorize_cola_master_write()
         if not ColaRuleRepository(self.session).schema_ok():
             raise HTTPException(503, 'pt.cola_rule schema is not compatible with administration COLA editing')
         writer = AdministrationWriteRepository(self.session)
         actor = self.principal.user_id
         updated = []
+        regions_touched: list[str] = []
         for row in rules:
             pct = Decimal(str(row['cola_pct']))
             expected = row.get('expected_cola_rule_id')
@@ -162,5 +179,17 @@ class AdministrationEditService(AdministrationService):
                 msg = str(exc)
                 status = 409 if 'reload' in msg.lower() or 'overlap' in msg.lower() else 422
                 raise HTTPException(status, msg) from exc
+            if delta.get('changed'):
+                regions_touched.append(str(row['region']))
             updated.append({**row, **delta})
-        return {'updated': updated}
+        initialized_total = 0
+        if regions_touched and opportunity_reader is not None:
+            snap = RenewalColaSnapshotService(
+                self.session,
+                opportunity_reader=opportunity_reader,
+                actor_id=actor,
+            )
+            for region in dict.fromkeys(regions_touched):
+                result = snap.initialize_region_after_master_save(region, actor_id=actor)
+                initialized_total += int(result.get('initialized') or 0)
+        return {'updated': updated, 'draft_cola_initialized': initialized_total}

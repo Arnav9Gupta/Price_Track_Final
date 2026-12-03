@@ -283,18 +283,32 @@ class AdministrationRepository:
                 ),
             ).mappings()
         ]
-        active = self.session.execute(
-            text(
+        effective_rows = [
+            dict(r)
+            for r in self.session.execute(
+                text(
+                    '''
+                SELECT governance_version_id, version_number, effective_from, effective_to
+                FROM pt.governance_version
+                WHERE effective_from <= SYSUTCDATETIME()
+                  AND (effective_to IS NULL OR effective_to > SYSUTCDATETIME())
+                  AND version_number <> 9001
+                ORDER BY version_number DESC, effective_from DESC
                 '''
-            SELECT TOP (1) governance_version_id, version_number
-            FROM pt.governance_version
-            WHERE effective_from <= SYSUTCDATETIME()
-              AND (effective_to IS NULL OR effective_to > SYSUTCDATETIME())
-              AND version_number <> 9001
-            ORDER BY effective_from DESC, version_number DESC
-            '''
-            ),
-        ).mappings().first()
+                ),
+            ).mappings().all()
+        ]
+        active = None
+        for row in effective_rows:
+            count = self.session.scalar(
+                text('SELECT COUNT(*) FROM pt.governance_band WHERE governance_version_id = :v'),
+                {'v': str(row['governance_version_id'])},
+            )
+            if count:
+                active = row
+                break
+        if active is None and effective_rows:
+            active = effective_rows[0]
         bands: list[dict] = []
         if active and self.table_exists('pt', 'governance_band'):
             vid = str(active['governance_version_id'])

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { esc, fT } from '../../domain/format';
+import { approvalPolicyTableBands } from '../../live/liveApprovalPolicyRender';
 import {
   fetchApprovalPolicy,
   fetchAuditLog,
@@ -93,8 +94,7 @@ export function LiveAdministrationWorkspace({
   else if (loading) body = <LoadingBody />;
   else if (error) body = <ErrorBody message={error} />;
   else if (area === 'Approval Policy' && policy) {
-    const bands = policy.governance_active && policy.verified_bands.length ? policy.verified_bands : policy.reference_bands;
-    const bandLabel = policy.governance_active && policy.verified_bands.length ? 'Verified SQL governance' : 'Reference requirements';
+    const { rows: bands, label: bandLabel } = approvalPolicyTableBands(policy);
     body = (
       <>
         <p className="mut">{esc(policy.value_basis)}</p>

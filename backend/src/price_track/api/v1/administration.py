@@ -118,12 +118,17 @@ def save_master_rates(
 @router.put('/pricing-master/cola')
 def save_cola_rules(
     body: ColaSave,
+    request: Request,
     principal: Principal = Depends(authenticated_principal),
     session=Depends(price_session),
 ):
+    from price_track.repositories.opportunities import OpportunityReader
+
+    reader = OpportunityReader(request.app.state.databases.project_sessions)
     with session.begin():
         return AdministrationEditService(session, principal).save_cola_rules(
             [row.model_dump() for row in body.rules],
+            opportunity_reader=reader,
         )
 
 

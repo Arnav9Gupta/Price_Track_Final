@@ -256,6 +256,22 @@ export async function fetchVersionColaSnapshots(caseId: string) {
   return api(`/pricing-cases/${caseId}/versions/cola-snapshots`);
 }
 
+export async function fetchRenewalReview(caseId: string) {
+  return api(`/pricing-cases/${caseId}/renewal-review`);
+}
+
+export async function postRenewalMarkReviewed(caseId: string) {
+  return api(`/pricing-cases/${caseId}/renewal-review/mark-reviewed`, { method: 'POST' });
+}
+
+export async function postRenewalEvaluateAlerts(caseId: string) {
+  return api(`/pricing-cases/${caseId}/renewal-review/evaluate-alerts`, { method: 'POST' });
+}
+
+export async function postRenewalEnsureCola(caseId: string) {
+  return api(`/pricing-cases/${caseId}/renewal-review/ensure-cola`, { method: 'POST' });
+}
+
 export async function fetchApprovalReadiness(caseId: string) {
   return api(`/pricing-cases/${caseId}/approvals/readiness`);
 }

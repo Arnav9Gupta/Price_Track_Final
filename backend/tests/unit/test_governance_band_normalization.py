@@ -1,7 +1,7 @@
 """Legacy UUID governance bands infer GM inclusivity without band_id string heuristics."""
 from decimal import Decimal
 
-from price_track.services.approval_submission import _normalize_governance_bands
+from price_track.policies.governance_band import normalize_governance_bands
 from price_track.services.governance import select_band
 
 
@@ -14,7 +14,7 @@ def _bands():
         min_inclusive=True,
         max_inclusive=True,
     )
-    return _normalize_governance_bands(
+    return normalize_governance_bands(
         [
             dict(
                 base,

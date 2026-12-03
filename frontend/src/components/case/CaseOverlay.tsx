@@ -761,8 +761,12 @@ export function CaseOverlay() {
             blockers={blockers}
             additionalPending={additionalPending}
             resourcesDirty={resourcesDirtyLive}
-            onSaveResources={() => {
-              if (mode === 'live' && liveActions && ui.work) void liveActions.saveResourceChanges(ui.work);
+            onSaveWorkspace={() => {
+              if (mode === 'live' && liveActions && ui.work) {
+                void liveActions.saveWorkspaceDraft(ui.work, {
+                  includeAdditionalCosts: additionalPending && additionalEditable,
+                });
+              }
             }}
             onSave={() => {
               if (mode === 'live' && liveActions) {
@@ -1243,7 +1247,7 @@ function ActionBar({
   liveCaseBundle,
   openVersion,
   blockers,
-  onSaveResources,
+  onSaveWorkspace,
   onSave,
   onSubmit,
   onClose,
@@ -1264,7 +1268,7 @@ function ActionBar({
   liveCaseBundle?: import('../../context/AppDataContext').LiveCaseBundle | null;
   openVersion: number;
   blockers: ReturnType<typeof runCaseChecks>;
-  onSaveResources: () => void;
+  onSaveWorkspace: () => void;
   onSave: () => void;
   onSubmit: () => void;
   onClose: () => void;
@@ -1293,42 +1297,41 @@ function ActionBar({
 
   if (editable || (mode === 'live' && (rateFieldsEditable || workspaceSavable))) {
     if (mode === 'live') {
-      const dirtyTitle = resourcesDirty ? 'Save resource changes first' : 'Submit for approval';
       const fullDraftEditor = editable;
       const blockedReopen = liveWorkspaceSaveBlockedReason(liveCaseBundle?.draftStatus, {
         permitted: liveCaseBundle?.reopenPermitted,
         blockReason: liveCaseBundle?.reopenBlockReason,
       });
       const workspaceDirty = resourcesDirty || additionalPending;
+      const dirtyTitle = workspaceDirty ? 'Save draft first' : 'Submit for approval';
       return (
         <>
           <span className="mut">
             {blockedReopen
               ? blockedReopen
-              : resourcesDirty
-                ? '● Unsaved resource changes'
-                : additionalPending
-                  ? '● Unsaved Additional Costs'
-                  : liveCaseBundle?.draftStatus === 'Locked' && liveCaseBundle?.reopenPermitted
-                    ? 'Locked working draft — Save reopens it for revision when authorized'
-                    : '✔ Workspace matches server'}
+              : resourcesDirty && additionalPending
+                ? '● Unsaved resource changes and Additional Costs'
+                : resourcesDirty
+                  ? '● Unsaved resource changes'
+                  : additionalPending
+                    ? '● Unsaved Additional Costs — section Save commits costs only; Save draft persists the full workspace'
+                    : liveCaseBundle?.draftStatus === 'Locked' && liveCaseBundle?.reopenPermitted
+                      ? 'Locked working draft — Save reopens it for revision when authorized'
+                      : '✔ Workspace matches server'}
           </span>
           <span className="sp" style={{ flex: 1 }} />
           <button
             type="button"
             className="btn"
-            disabled={
-              !!blockedReopen ||
-              (!resourcesDirty && !additionalPending && !fullDraftEditor && !rateFieldsEditable && !workspaceSavable)
-            }
+            disabled={!!blockedReopen || !workspaceDirty}
             title={
               workspaceDirty
-                ? undefined
-                : 'Save current workspace values (including unchanged Additional Costs)'
+                ? 'Save Onshore/Offshore resources, pending Additional Costs, and refresh financial context'
+                : 'No unsaved workspace changes'
             }
-            onClick={onSaveResources}
+            onClick={onSaveWorkspace}
           >
-            Save resource changes
+            Save draft
           </button>
           {fullDraftEditor ? (
             <>
@@ -1336,7 +1339,7 @@ function ActionBar({
                 type="button"
                 className="btn"
                 disabled={workspaceDirty}
-                title={workspaceDirty ? 'Save resource rows before capturing draft revision' : 'Capture working draft revision'}
+                title={workspaceDirty ? 'Save draft first — then capture working draft revision' : 'Capture working draft revision'}
                 onClick={onSave}
               >
                 Save draft revision

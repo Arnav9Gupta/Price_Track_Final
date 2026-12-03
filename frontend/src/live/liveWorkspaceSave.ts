@@ -86,30 +86,41 @@ export async function ensureEditableWorkingDraft(caseId: string): Promise<{
   throw new Error(`Working Draft is ${status} — save is not permitted`);
 }
 
-/** Persist resources and optionally Additional Costs (revision must be re-fetched between writes). */
-export async function saveLiveWorkspace(
+export type LiveWorkspaceDraftSaveOptions = {
+  saveResources: boolean;
+  saveAdditionalCosts: boolean;
+};
+
+/** Persist selected workspace domains; never syncs resources when saveResources is false. */
+export async function saveLiveWorkspaceDraft(
   caseId: string,
   work: WorkCopy,
   stagedOdc: OdcRow[],
-  options: LiveWorkspaceSaveOptions,
+  options: LiveWorkspaceDraftSaveOptions,
 ): Promise<LiveWorkspaceSaveResult> {
-  let resourcesSaved = false;
-  try {
-    await syncResourceWork(caseId, work);
-    resourcesSaved = true;
-  } catch (error) {
-    throw new LiveWorkspaceSaveError(
-      error instanceof Error ? error.message : 'Resource save failed',
-      { resourcesSaved: false, additionalCostsSaved: false },
-      { cause: error },
-    );
+  if (!options.saveResources && !options.saveAdditionalCosts) {
+    throw new Error('No workspace domains selected for save');
   }
 
-  if (!options.includeAdditionalCosts) {
+  let resourcesSaved = false;
+  if (options.saveResources) {
+    try {
+      await syncResourceWork(caseId, work);
+      resourcesSaved = true;
+    } catch (error) {
+      throw new LiveWorkspaceSaveError(
+        error instanceof Error ? error.message : 'Resource save failed',
+        { resourcesSaved: false, additionalCostsSaved: false },
+        { cause: error },
+      );
+    }
+  }
+
+  if (!options.saveAdditionalCosts) {
     const revisionRow = (await fetchDraftRevision(caseId)) as { current_revision?: string };
     return {
       currentRevision: revisionRow?.current_revision ?? null,
-      resourcesSaved: true,
+      resourcesSaved,
       additionalCostsSaved: false,
       draftRevised: false,
     };
@@ -117,7 +128,7 @@ export async function saveLiveWorkspace(
 
   const { costs, error } = validateAndBuildAdditionalCosts(stagedOdc);
   if (error) {
-    throw new LiveWorkspaceSaveError(error, { resourcesSaved: true, additionalCostsSaved: false });
+    throw new LiveWorkspaceSaveError(error, { resourcesSaved, additionalCostsSaved: false });
   }
 
   const revisionRow = (await fetchDraftRevision(caseId)) as { current_revision?: string };
@@ -125,7 +136,7 @@ export async function saveLiveWorkspace(
   if (!revision) {
     throw new LiveWorkspaceSaveError(
       'Working draft revision unavailable — reload the case and try again',
-      { resourcesSaved: true, additionalCostsSaved: false },
+      { resourcesSaved, additionalCostsSaved: false },
     );
   }
 
@@ -133,17 +144,30 @@ export async function saveLiveWorkspace(
     const result = await putAdditionalCosts(caseId, { expected_revision: revision, costs });
     return {
       currentRevision: result.current_revision ?? revision,
-      resourcesSaved: true,
+      resourcesSaved,
       additionalCostsSaved: true,
       draftRevised: false,
     };
   } catch (error) {
     throw new LiveWorkspaceSaveError(
       error instanceof Error ? error.message : 'Additional Costs save failed',
-      { resourcesSaved: true, additionalCostsSaved: false },
+      { resourcesSaved, additionalCostsSaved: false },
       { cause: error },
     );
   }
+}
+
+/** Persist resources and optionally Additional Costs (revision must be re-fetched between writes). */
+export async function saveLiveWorkspace(
+  caseId: string,
+  work: WorkCopy,
+  stagedOdc: OdcRow[],
+  options: LiveWorkspaceSaveOptions,
+): Promise<LiveWorkspaceSaveResult> {
+  return saveLiveWorkspaceDraft(caseId, work, stagedOdc, {
+    saveResources: true,
+    saveAdditionalCosts: options.includeAdditionalCosts,
+  });
 }
 
 export function liveWorkspaceSaveBlockedReason(

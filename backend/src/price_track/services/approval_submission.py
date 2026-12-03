@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import text
+
+log = logging.getLogger('price_track.approval_submission')
 
 from price_track.calculations.low_contribution_margin import overall_cm_below_warning_threshold
 from price_track.config import get_settings
@@ -30,6 +33,11 @@ from price_track.services.draft_financial_context import resolve_draft_financial
 from price_track.services.snapshots import SnapshotPreparationService
 from price_track.services.approval_workflow_labels import workflow_status_for_active_step
 from price_track.services.approval_workflow_notify import ApprovalWorkflowNotifier
+from price_track.diagnostics.approval_sql import (
+    active_database_name,
+    approval_sql_phase,
+    log_unhandled_preview_failure,
+)
 
 
 def _preview_financial(snapshot_preview: dict | None) -> dict:
@@ -139,6 +147,22 @@ class ApprovalSubmissionService:
         captured = snap.persist(candidate)
         return dict(captured)
 
+    def _case_header_row(self, case_id: UUID) -> dict | None:
+        has_display = self.session.scalar(
+            text(
+                "SELECT CASE WHEN COL_LENGTH(N'pt.pricing_case', N'case_display_id') IS NOT NULL THEN 1 ELSE 0 END",
+            ),
+        )
+        if has_display:
+            sql = (
+                'SELECT opportunity_id, proposal_number, case_display_id '
+                'FROM pt.pricing_case WHERE case_id=:c'
+            )
+        else:
+            sql = 'SELECT opportunity_id, proposal_number FROM pt.pricing_case WHERE case_id=:c'
+        row = self.session.execute(text(sql), {'c': str(case_id)}).mappings().first()
+        return dict(row) if row else None
+
     def _load_snapshot_preview(self, version_id: str) -> dict:
         raw = self.session.scalar(
             text(
@@ -219,10 +243,7 @@ class ApprovalSubmissionService:
                 raise HTTPException(409, 'Exactly one approved effective governance version is required')
             governance_version_id = UUID(str(dict(gov_versions[0])['governance_version_id']))
 
-            case_row = self.session.execute(
-                text('SELECT opportunity_id, proposal_number, case_display_id FROM pt.pricing_case WHERE case_id=:c'),
-                {'c': str(case_id)},
-            ).mappings().first()
+            case_row = self._case_header_row(case_id)
             revenue = self._opportunity_amount(case_row['opportunity_id'] if case_row else None)
             if revenue is None:
                 raise HTTPException(
@@ -336,6 +357,11 @@ class ApprovalSubmissionService:
                             {
                                 'approval_request_id': str(request_id),
                                 'version_id': str(version_id),
+                                'version_number': int(version_row['version_number'])
+                                if version_row.get('version_number') is not None
+                                else None,
+                                'workflow_status': workflow_status,
+                                'initial_route': True,
                                 'low_cm_notification_id': str(low_cm_notification_id)
                                 if low_cm_notification_id
                                 else None,
@@ -358,86 +384,120 @@ class ApprovalSubmissionService:
 
     def preview(self, case_id: UUID) -> dict:
         """Authoritative submit confirmation payload without persisting."""
-        draft_row = self.scope.repo.draft(case_id)
-        if not draft_row:
-            raise HTTPException(404, 'Working Draft not found')
-        draft_id = self.scope.scope(case_id, write=False)
-        state = self.scenarios.current_state(draft_id)
-        revision = current_revision(state)
-        version_row = self.session.execute(
-            text(
-                '''SELECT TOP (1) version_id, version_number, version_status, captured_draft_revision
-                   FROM pt.pricing_version
-                   WHERE case_id=:c AND source_draft_id=:d AND captured_draft_revision=:r
-                   ORDER BY version_number DESC''',
-            ),
-            {'c': str(case_id), 'd': str(draft_id), 'r': revision},
-        ).mappings().first()
-        sub_ctx = self._submission_context(
+        log.info(
+            'submit_preview_enter case_id=%s session_database=%s',
             case_id,
-            draft_id,
-            state,
-            dict(version_row) if version_row else None,
+            active_database_name(self.session),
         )
-        blockers = assess_business_submission_blockers(sub_ctx)
-        if not version_row:
-            blockers.append('Save draft revision is required before submission')
-            return {
-                'case_id': str(case_id),
-                'blockers': blockers,
-                'ready': False,
-                'route': None,
-            }
-        preview = _preview_financial(self._load_snapshot_preview(str(version_row['version_id'])))
-        case_row = self.session.execute(
-            text(
-                'SELECT opportunity_id, proposal_number, case_display_id FROM pt.pricing_case WHERE case_id=:c',
-            ),
-            {'c': str(case_id)},
-        ).mappings().first()
-        revenue = self._opportunity_amount(case_row['opportunity_id'] if case_row else None)
-        route = None
-        if not blockers and revenue is not None:
-            gov_versions = self.governance.effective_versions()
-            if len(gov_versions) == 1:
-                governance_version_id = UUID(str(dict(gov_versions[0])['governance_version_id']))
-                gm = preview['total_projected_gm_pct']
-                if gm is not None:
-                    try:
-                        band = select_band(
-                            normalize_governance_bands(self.governance.bands(governance_version_id)),
-                            revenue,
-                            gm,
-                        )
-                        approver_rows = self.governance.approvers(band['band_id'])
-                        route = {
-                            'band_id': band['band_id'],
-                            'revenue': str(revenue),
-                            'gm': str(gm),
-                            'sequence': [
-                                {
-                                    'role': r['approver_role_key'],
-                                    'sequence_number': r['sequence_number'],
+        try:
+            with approval_sql_phase(log, 'working_draft_load', case_id, self.session):
+                draft_row = self.scope.repo.draft(case_id)
+                if not draft_row:
+                    raise HTTPException(404, 'Working Draft not found')
+                draft_id = self.scope.scope(case_id, write=False)
+                state = self.scenarios.current_state(draft_id)
+            revision = current_revision(state)
+            with approval_sql_phase(log, 'resolve_captured_version', case_id, self.session):
+                version_row = self.session.execute(
+                    text(
+                        '''SELECT TOP (1) version_id, version_number, version_status, captured_draft_revision
+                           FROM pt.pricing_version
+                           WHERE case_id=:c AND source_draft_id=:d AND captured_draft_revision=:r
+                           ORDER BY version_number DESC''',
+                    ),
+                    {'c': str(case_id), 'd': str(draft_id), 'r': revision},
+                ).mappings().first()
+            with approval_sql_phase(log, 'submission_context', case_id, self.session):
+                sub_ctx = self._submission_context(
+                    case_id,
+                    draft_id,
+                    state,
+                    dict(version_row) if version_row else None,
+                )
+            blockers = assess_business_submission_blockers(sub_ctx)
+            if not version_row:
+                blockers.append('Save draft revision is required before submission')
+                return {
+                    'case_id': str(case_id),
+                    'blockers': blockers,
+                    'ready': False,
+                    'route': None,
+                }
+            with approval_sql_phase(log, 'provisional_snapshot', case_id, self.session):
+                financial_preview = _preview_financial(
+                    self._load_snapshot_preview(str(version_row['version_id'])),
+                )
+            with approval_sql_phase(log, 'case_header', case_id, self.session):
+                case_row = self._case_header_row(case_id)
+            revenue = self._opportunity_amount(case_row['opportunity_id'] if case_row else None)
+            route = None
+            if not blockers and revenue is not None:
+                with approval_sql_phase(log, 'governance_route', case_id, self.session):
+                    gov_versions = self.governance.effective_versions()
+                    if len(gov_versions) == 1:
+                        governance_version_id = UUID(str(dict(gov_versions[0])['governance_version_id']))
+                        gm = financial_preview['total_projected_gm_pct']
+                        if gm is not None:
+                            try:
+                                band = select_band(
+                                    normalize_governance_bands(
+                                        self.governance.bands(governance_version_id),
+                                    ),
+                                    revenue,
+                                    gm,
+                                )
+                                approver_rows = self.governance.approvers(band['band_id'])
+                                route = {
+                                    'band_id': band['band_id'],
+                                    'revenue': str(revenue),
+                                    'gm': str(gm),
+                                    'sequence': [
+                                        {
+                                            'role': r['approver_role_key'],
+                                            'sequence_number': r['sequence_number'],
+                                        }
+                                        for r in sorted(approver_rows, key=lambda x: x['sequence_number'])
+                                    ],
                                 }
-                                for r in sorted(approver_rows, key=lambda x: x['sequence_number'])
-                            ],
-                        }
-                    except HTTPException:
-                        blockers.append('Governance route could not be resolved for this opportunity')
-        low_cm = (
-            preview['overall_cm_pct'] is not None
-            and overall_cm_below_warning_threshold(preview['overall_cm_pct'])
-        )
-        return {
-            'case_id': str(case_id),
-            'case_display_id': case_row.get('case_display_id') if case_row else None,
-            'proposal_number': case_row.get('proposal_number') if case_row else None,
-            'version_id': str(version_row['version_id']),
-            'opportunity_amount': str(revenue) if revenue is not None else None,
-            'actual_overall_gm_pct': str(preview['total_projected_gm_pct']),
-            'overall_cm_pct': str(preview['overall_cm_pct']) if preview['overall_cm_pct'] is not None else None,
-            'low_cm_warning': low_cm,
-            'blockers': blockers,
-            'ready': not blockers and route is not None,
-            'route': route,
-        }
+                            except HTTPException:
+                                blockers.append(
+                                    'Governance route could not be resolved for this opportunity',
+                                )
+            low_cm = (
+                financial_preview['overall_cm_pct'] is not None
+                and overall_cm_below_warning_threshold(financial_preview['overall_cm_pct'])
+            )
+            payload = {
+                'case_id': str(case_id),
+                'case_display_id': case_row.get('case_display_id') if case_row else None,
+                'proposal_number': case_row.get('proposal_number') if case_row else None,
+                'version_id': str(version_row['version_id']),
+                'opportunity_amount': str(revenue) if revenue is not None else None,
+                'actual_overall_gm_pct': str(financial_preview['total_projected_gm_pct']),
+                'overall_cm_pct': str(
+                    financial_preview['overall_cm_pct'],
+                )
+                if financial_preview['overall_cm_pct'] is not None
+                else None,
+                'low_cm_warning': low_cm,
+                'blockers': blockers,
+                'ready': not blockers and route is not None,
+                'route': route,
+            }
+            log.info(
+                'submit_preview_ready case_id=%s ready=%s blocker_count=%s governance_count=%s '
+                'contract_available=%s',
+                case_id,
+                payload['ready'],
+                len(blockers),
+                sub_ctx.effective_governance_count,
+                not sub_ctx.provisional_promotion_blocked,
+            )
+            return payload
+        except HTTPException:
+            raise
+        except SQLAlchemyError:
+            raise
+        except Exception as exc:
+            log_unhandled_preview_failure(log, case_id=case_id, session=self.session, exc=exc)
+            raise

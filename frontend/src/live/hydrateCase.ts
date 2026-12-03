@@ -5,7 +5,8 @@ import {
   fetchAdditionalCosts,
   fetchAgreementStatus,
   fetchApprovedQuotes,
-  fetchApprovalDetail,
+  fetchCaseEvents,
+  fetchApprovalForVersion,
   fetchApprovalHistory,
   fetchApprovalReadiness,
   fetchFinancialSummary,
@@ -34,7 +35,9 @@ import type { RenewalReviewApi } from './liveRenewalReviewState';
 import { numOrNull } from './liveRenewalReviewState';
 import { enrichCaseFromWorkspace, mapDashboardCase, normalizeOpportunityKey, parseResourceList } from './liveMappers';
 import { resolveSavedCalculationForBundle } from './liveSavedCalculationSnapshot';
-import { applyLiveApprovalState, pendingRequestId } from './liveApprovalRoute';
+import { applyVersionApprovalView, type VersionApprovalDetail } from './liveApprovalByVersion';
+import { defaultOpenVersionNumber } from './liveVersionLifecycle';
+import { pendingRequestId } from './liveApprovalRoute';
 import { applyApprovedQuotesToCase, type ApprovedQuotesPayload } from './liveApprovedQuote';
 
 async function safeOptional<T>(label: string, run: () => Promise<T>): Promise<T | null> {
@@ -85,6 +88,7 @@ export async function hydratePricingCase(
     readiness,
     history,
     approvedQuotesRaw,
+    caseEventsRaw,
   ] = await Promise.all([
     safeOptional('additional costs', () => fetchAdditionalCosts(caseId)),
     safeOptional('financial summary', () => fetchFinancialSummary(caseId)),
@@ -94,6 +98,7 @@ export async function hydratePricingCase(
     safeOptional('approval readiness', () => fetchApprovalReadiness(caseId)),
     safeOptional('approval history', () => fetchApprovalHistory(caseId)),
     safeOptional('approved quotes', () => fetchApprovedQuotes(caseId)),
+    safeOptional('case events', () => fetchCaseEvents(caseId)),
   ]);
 
   const on = parseResourceList(onRaw);
@@ -102,6 +107,10 @@ export async function hydratePricingCase(
   const versions = Array.isArray(versionsRaw) ? (versionsRaw as ApiPricingVersion[]) : [];
 
   const fin = (financial ?? null) as ApiFinancialPreview | null;
+  const draftEarly = draftRevision as { draft_status?: string } | null;
+  const caseEventsList = Array.isArray((caseEventsRaw as { events?: unknown[] } | null)?.events)
+    ? ((caseEventsRaw as { events: unknown[] }).events as Record<string, unknown>[])
+    : [];
   let pricingCase = enrichCaseFromWorkspace(base, {
     on,
     off,
@@ -109,6 +118,8 @@ export async function hydratePricingCase(
     versions,
     financial: fin,
     opp,
+    draftStatus: draftEarly?.draft_status ?? null,
+    caseEvents: caseEventsList,
   });
   const colaBody = versionColaRaw as { snapshots?: ApiVersionColaSnapshot[] } | null;
   const snapshots = Array.isArray(colaBody?.snapshots) ? colaBody.snapshots : [];
@@ -172,23 +183,38 @@ export async function hydratePricingCase(
   } | null;
 
   const historyRows = Array.isArray(history) ? history : [];
-  const historyTyped = historyRows as { approval_request_id?: string; status?: string }[];
-  const pendingRow = [...historyTyped].reverse().find((row) => row.status === 'Pending');
-  const latestRequest =
-    pendingRow ??
-    (historyTyped.length ? historyTyped[historyTyped.length - 1] : null);
-  const approvalDetail = latestRequest?.approval_request_id
-    ? ((await safeOptional('approval detail', () =>
-        fetchApprovalDetail(caseId, String(latestRequest.approval_request_id)),
-      )) as Record<string, unknown> | null)
-    : null;
-  if (approvalDetail) {
-    pricingCase = applyLiveApprovalState(
-      pricingCase,
-      versions,
-      approvalDetail as Parameters<typeof applyLiveApprovalState>[2],
-    );
+  const openVersionN = defaultOpenVersionNumber(pricingCase.vs);
+  const capturedNums = [
+    ...new Set(
+      versions
+        .map((row) => Number(row.version_number))
+        .filter((n) => Number.isFinite(n) && n >= 1),
+    ),
+  ];
+  const prefetchedApprovals = await Promise.all(
+    capturedNums.map((n) =>
+      safeOptional(`approval v${n}`, () => fetchApprovalForVersion(caseId, n)),
+    ),
+  );
+  const approvalDetailsByVersion: Record<number, VersionApprovalDetail | null> = {};
+  capturedNums.forEach((n, idx) => {
+    approvalDetailsByVersion[n] = (prefetchedApprovals[idx] as VersionApprovalDetail | null) ?? null;
+  });
+  let versionApproval = approvalDetailsByVersion[openVersionN] ?? null;
+  if (!Object.prototype.hasOwnProperty.call(approvalDetailsByVersion, openVersionN)) {
+    versionApproval = (await safeOptional('approval for version', () =>
+      fetchApprovalForVersion(caseId, openVersionN),
+    )) as VersionApprovalDetail | null;
+    approvalDetailsByVersion[openVersionN] = versionApproval;
   }
+  for (const n of Object.keys(approvalDetailsByVersion)) {
+    const num = Number(n);
+    const detail = approvalDetailsByVersion[num];
+    if (detail?.request) {
+      pricingCase = applyVersionApprovalView(pricingCase, num, detail);
+    }
+  }
+  const approvalDetail = versionApproval as Record<string, unknown> | null;
   const approvedQuotes = (approvedQuotesRaw ?? null) as ApprovedQuotesPayload | null;
   pricingCase = applyApprovedQuotesToCase(pricingCase, approvedQuotes);
   const savedCalc = resolveSavedCalculationForBundle(
@@ -218,7 +244,10 @@ export async function hydratePricingCase(
       approvalReadiness: (readiness ?? null) as Record<string, unknown> | null,
       approvalHistory: historyRows,
       approvalDetail: approvalDetail as Record<string, unknown> | null,
+      approvalDetailsByVersion: approvalDetailsByVersion as Record<string, unknown>,
       approvedQuotes: approvedQuotes as Record<string, unknown> | null,
+      caseEvents: caseEventsList,
+      openVersionNumber: openVersionN,
       pendingApprovalRequestId: pendingRequestId(
         approvalDetail as Parameters<typeof pendingRequestId>[0],
       ),

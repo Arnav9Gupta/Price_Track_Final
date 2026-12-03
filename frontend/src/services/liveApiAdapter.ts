@@ -4,6 +4,7 @@ import {
   parsePersonaSwitchResponse,
   parseSessionResponse,
 } from '../live/livePersonaAuth';
+import { liveSubmitDiag } from '../live/liveSubmitDiagnostics';
 
 /**
  * FastAPI live-mode adapter (preserved from legacy frontend/app.js).
@@ -181,6 +182,17 @@ export async function postDraftReopen(caseId: string) {
   return api(`/pricing-cases/${caseId}/draft/reopen`, { method: 'POST' });
 }
 
+export async function postCreatePricingRevision(caseId: string, sourceVersionNumber: number) {
+  return api(`/pricing-cases/${caseId}/draft/create-revision`, {
+    method: 'POST',
+    body: JSON.stringify({ source_version_number: sourceVersionNumber }),
+  });
+}
+
+export async function fetchCaseEvents(caseId: string) {
+  return api(`/pricing-cases/${caseId}/case-events`);
+}
+
 export async function fetchResources(caseId: string, deliverySide: 'Onshore' | 'Offshore') {
   const q = deliverySide ? `?delivery_side=${encodeURIComponent(deliverySide)}` : '';
   return api(`/pricing-cases/${caseId}/draft/resources${q}`);
@@ -194,7 +206,15 @@ export function liveApiErrorMessage(error: unknown): string {
     if (error.status === 409) return error.message || 'Draft conflict or non-editable state';
     if (error.status === 422)
       return `Validation failed: ${error.message}`;
-    if (error.status >= 500) return 'Backend or database unavailable';
+    if (error.status >= 500) {
+      const isDev = typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV);
+      if (isDev) {
+        const brief =
+          error.message.length > 160 ? `${error.message.slice(0, 160)}…` : error.message;
+        return `Server error (${error.status}): ${brief}`;
+      }
+      return 'Backend or database unavailable';
+    }
     return error.message;
   }
   return formatApiError(error);
@@ -289,7 +309,28 @@ export async function fetchApprovalHistory(caseId: string) {
 }
 
 export async function fetchApprovalSubmitPreview(caseId: string) {
-  return api(`/pricing-cases/${caseId}/approvals/submit-preview`);
+  const path = `/pricing-cases/${caseId}/approvals/submit-preview`;
+  liveSubmitDiag('dispatch submit-preview', { method: 'GET', path, caseId });
+  try {
+    const body = await api(path);
+    liveSubmitDiag('submit-preview response', {
+      ready: (body as { ready?: boolean } | null)?.ready,
+      blockerCount: Array.isArray((body as { blockers?: unknown[] })?.blockers)
+        ? (body as { blockers: unknown[] }).blockers.length
+        : 0,
+    });
+    return body;
+  } catch (error) {
+    liveSubmitDiag('submit-preview failed', {
+      status: error instanceof LiveApiError ? error.status : 'unknown',
+      type: error instanceof Error ? error.name : typeof error,
+    });
+    throw error;
+  }
+}
+
+export async function fetchApprovalForVersion(caseId: string, versionNumber: number) {
+  return api(`/pricing-cases/${caseId}/approvals/versions/${versionNumber}`);
 }
 
 export async function fetchApprovalDetail(caseId: string, requestId: string) {

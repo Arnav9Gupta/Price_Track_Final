@@ -5,6 +5,7 @@
 import { buildApprovalRouteFromDetail, pendingRequestId, liveMyApprovalStep } from './liveApprovalRoute';
 import { mapInboxNotifications } from './liveNotifications';
 import { submitPreviewDialogHtml } from './liveApprovalSubmitDialog';
+import { LiveApiError, liveApiErrorMessage } from '../services/liveApiAdapter';
 import { applyApprovedQuotesToCase, resolveApprovedQuoteForView } from './liveApprovedQuote';
 import type { PricingCase } from '../domain/types';
 import { odcDefaults } from '../domain/odc';
@@ -110,6 +111,9 @@ function run() {
     { latest_total_revenue: '600000', by_version_number: { '1': '500000' } },
   );
   expect(histView === 500_000, 'historical approved quote unchanged by latest draft');
+
+  expect(liveApiErrorMessage(new LiveApiError(409, 'stale')) === 'stale', '409 passthrough');
+  expect(liveApiErrorMessage(new LiveApiError(500, 'Internal server error')).length > 0, '500 message');
 
   console.log('liveApprovalInteraction.test.ts: all passed');
 }

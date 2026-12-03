@@ -12,6 +12,7 @@ import { findCase, openCaseWork, viewVersion } from '../preview/previewActions';
 import {
   activePersonaFromSession,
   fetchSession,
+  LiveApiError,
   liveApiErrorMessage,
   loadOpportunities,
   loadOpportunitiesForPricingCases,
@@ -30,7 +31,12 @@ import {
   putAdditionalCosts,
   saveDraftRevision,
   fetchVersionSnapshot,
+  postCreatePricingRevision,
+  fetchApprovalForVersion,
 } from '../services/liveApiAdapter';
+import { applyVersionApprovalView, type VersionApprovalDetail } from './liveApprovalByVersion';
+import { pendingRequestId } from './liveApprovalRoute';
+import { defaultOpenVersionNumber } from './liveVersionLifecycle';
 import { buildFinancialCalculateBody } from './liveFinancialCalculate';
 import { saveAdditionalCostsOnly } from './liveAdditionalCostsSave';
 import { refreshWorkspaceFinancialPreview } from './liveAdditionalCostsAfterSave';
@@ -77,6 +83,7 @@ import { normalizePersonaEmail } from './livePersonaAuth';
 import { demoUserForSessionEmail, LOCAL_DEV_PERSONAS, personaUidForEmail } from './localDevPersonas';
 import { mapInboxNotifications } from './liveNotifications';
 import { submitPreviewDialogHtml } from './liveApprovalSubmitDialog';
+import { liveSubmitDiag } from './liveSubmitDiagnostics';
 import { patchCaseApprovedQuote } from './liveApprovedQuote';
 import { defaultFilters } from '../state/defaultUi';
 import type { ApiScenarioComparison } from './apiTypes';
@@ -127,6 +134,7 @@ export function LiveProvider({
   const stagedFinancialSeqRef = useRef(0);
   const stagedFinancialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const personaEpochRef = useRef(0);
+  const versionApprovalEpochRef = useRef(0);
   const sessionBootstrapRef = useRef(0);
   const submitInFlight = useRef(false);
 
@@ -452,6 +460,7 @@ export function LiveProvider({
       setLiveCaseLoading(true);
       try {
         const { pricingCase: hydrated, bundle } = await hydratePricingCase(id, oppIndexRef.current);
+        const openN = bundle.openVersionNumber ?? defaultOpenVersionNumber(hydrated.vs);
         if (stalePersona(epoch)) return;
         const pricingCase = { ...hydrated, vs: hydrated.vs.map((v) => ({ ...v })) };
         const dbForCola: AppDatabase = { ...db, cases: upsertCase(db.cases, pricingCase) };
@@ -460,12 +469,12 @@ export function LiveProvider({
         setLiveCaseBundle(bundle);
         setLiveCaseHydrateError(null);
         const c = pricingCase;
-        const v = latest(c);
+        const v = viewVersion(c, { id, v: openN });
         const work = openCaseWork(c, v);
         const baseline = captureResourceBaseline(work);
         setUi((prev) => ({
           navStack: prev.open ? prev.navStack : [...prev.navStack, snapshotNav(prev)],
-          open: { id, v: v.n, an: anchor },
+          open: { id, v: openN, an: anchor },
           work,
           dirty: false,
           persistedResourceSig: baseline,
@@ -645,6 +654,78 @@ export function LiveProvider({
           await openCaseHydrated(caseId);
         } catch (e) {
           toast(liveApiErrorMessage(e));
+        }
+      },
+      createPricingRevision: async (sourceVersionNumber: number) => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        try {
+          await postCreatePricingRevision(caseId, sourceVersionNumber);
+          toast(`Editable draft V${sourceVersionNumber + 1} created from V${sourceVersionNumber}`);
+          await openCaseHydrated(caseId, 'sec-eff');
+        } catch (e) {
+          toast(liveApiErrorMessage(e));
+        }
+      },
+      syncVersionApproval: async (versionNumber: number) => {
+        const caseId = ui.open?.id;
+        if (!caseId) return;
+        const epoch = ++versionApprovalEpochRef.current;
+        try {
+          const detail = (await fetchApprovalForVersion(caseId, versionNumber)) as VersionApprovalDetail;
+          if (epoch !== versionApprovalEpochRef.current) return;
+          setLiveCaseBundle((b) =>
+            b
+              ? {
+                  ...b,
+                  approvalDetailsByVersion: {
+                    ...(b.approvalDetailsByVersion as Record<number, VersionApprovalDetail | null>),
+                    [versionNumber]: detail?.request ? detail : null,
+                  },
+                  approvalDetail: (detail?.request ? detail : null) as Record<string, unknown>,
+                  pendingApprovalRequestId: pendingRequestId(
+                    detail as Parameters<typeof pendingRequestId>[0],
+                  ),
+                }
+              : b,
+          );
+          setDbState((d) => {
+            const row = findCase(d, caseId);
+            if (!row) return d;
+            return {
+              ...d,
+              cases: d.cases.map((c) =>
+                c.id === caseId ? applyVersionApprovalView(c, versionNumber, detail?.request ? detail : null) : c,
+              ),
+            };
+          });
+        } catch (e) {
+          if (epoch === versionApprovalEpochRef.current) {
+            const err = e as { status?: number };
+            if (err?.status === 404) {
+              setLiveCaseBundle((b) =>
+                b
+                  ? {
+                      ...b,
+                      approvalDetailsByVersion: {
+                        ...(b.approvalDetailsByVersion as Record<number, VersionApprovalDetail | null>),
+                        [versionNumber]: null,
+                      },
+                      approvalDetail: null,
+                      pendingApprovalRequestId: null,
+                    }
+                  : b,
+              );
+              setDbState((d) => ({
+                ...d,
+                cases: d.cases.map((c) =>
+                  c.id === caseId ? applyVersionApprovalView(c, versionNumber, null) : c,
+                ),
+              }));
+              return;
+            }
+            toast(liveApiErrorMessage(e));
+          }
         }
       },
       loadHistoricalVersion: async (versionNumber: number) => {
@@ -851,18 +932,27 @@ export function LiveProvider({
       submitForApproval: async () => {
         const caseId = ui.open?.id;
         if (!caseId) return;
+        liveSubmitDiag('submit clicked', {
+          caseId,
+          openVersion: uiRef.current.open?.v,
+          pendingFlight: submitInFlight.current,
+        });
         if (submitInFlight.current) return;
         const pending = liveWorkspacePending(
           uiRef.current.work,
           uiRef.current.persistedResourceSig,
           uiRef.current.additionalDraft,
         );
+        liveSubmitDiag('readiness workspace', { pendingSave: pending });
         if (pending) {
           toast('Save draft first — workspace inputs are not fully persisted');
           return;
         }
         const pricingCase = findCase(dbRef.current, caseId);
-        if (!pricingCase) return;
+        if (!pricingCase) {
+          liveSubmitDiag('abort: pricing case missing in db state');
+          return;
+        }
         try {
           const preview = (await fetchApprovalSubmitPreview(caseId)) as Record<string, unknown>;
           if (!preview?.ready) {
@@ -890,6 +980,10 @@ export function LiveProvider({
           }
           await openCaseHydrated(caseId, 'sec-rev');
         } catch (e) {
+          liveSubmitDiag('submit-for-approval error', {
+            message: liveApiErrorMessage(e),
+            status: e instanceof LiveApiError ? e.status : undefined,
+          });
           toast(`Approval submit blocked: ${liveApiErrorMessage(e)}`);
         } finally {
           submitInFlight.current = false;

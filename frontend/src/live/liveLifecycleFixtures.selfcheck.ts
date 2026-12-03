@@ -4,7 +4,6 @@
  */
 import assert from 'node:assert/strict';
 import { enrichCaseFromWorkspace, mapDashboardCase } from './liveMappers';
-import { historicalPricingVersionStubs, resolveWorkingDraftVersionNumber } from './liveWorkingDraftVersion';
 import { captureResourceBaseline, preserveResourceBaselineOnOdcMerge, resourcesDirty } from './liveResourceBaseline';
 import type { ApiPricingVersion } from './apiTypes';
 import type { ResourceRow, WorkCopy } from '../domain/types';
@@ -49,12 +48,12 @@ const fixtures: Fixture[] = [
 ];
 
 for (const fx of fixtures) {
-  const workingN = resolveWorkingDraftVersionNumber(fx.versions);
-  assert.equal(
-    workingN,
-    fx.versions.length ? Math.max(...fx.versions.map((v) => v.version_number!)) + 1 : 1,
-    `${fx.name} working draft number`,
-  );
+  const draftLocked = fx.caseStatus === 'Submitted' || fx.caseStatus === 'Approved';
+  const expectedWorkingN = draftLocked
+    ? Math.max(...fx.versions.map((v) => v.version_number!))
+    : fx.versions.length
+      ? Math.max(...fx.versions.map((v) => v.version_number!)) + 1
+      : 1;
 
   const base = mapDashboardCase({
     case_id: CASE_ID,
@@ -67,7 +66,7 @@ for (const fx of fixtures) {
     case_id: CASE_ID,
     latest_version_number: fx.versions[0]?.version_number ?? null,
     latest_version_status: fx.versions[0]?.version_status ?? null,
-    draft_status: 'Editable',
+    draft_status: fx.caseStatus === 'Submitted' || fx.caseStatus === 'Approved' ? 'Locked' : 'Editable',
     provisional_total_revenue: 100000,
     draft_updated_at: '2026-01-02T00:00:00Z',
     tech_coe_estimator: 'Tech',
@@ -108,13 +107,17 @@ for (const fx of fixtures) {
     costs: [],
     versions: fx.versions,
     financial: null,
+    draftStatus: fx.caseStatus === 'Submitted' || fx.caseStatus === 'Approved' ? 'Locked' : 'Editable',
   });
   const working = latest(enriched);
-  assert.equal(working.n, workingN);
-  assert.equal(working.state, 'Working Draft');
-  const historical = historicalPricingVersionStubs(fx.versions, workingN);
-  assert.equal(enriched.vs.length, historical.length + 1, `${fx.name} vs includes history + working`);
-  assert.equal(latest(enriched).n, workingN, `${fx.name} latest is working draft`);
+  if (draftLocked) {
+    assert.equal(enriched.vs.length, fx.versions.length, `${fx.name} locked draft — captured only`);
+    assert.equal(working.n, expectedWorkingN, `${fx.name} latest captured version`);
+  } else {
+    assert.equal(enriched.vs.length, 1, `${fx.name} initial editable V1 only`);
+    assert.equal(working.n, 1);
+    assert.equal(working.state, 'Draft');
+  }
 }
 
 console.log('liveLifecycleFixtures.selfcheck: ok (fixtures A–E; browser/SQL not run)');

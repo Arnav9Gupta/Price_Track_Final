@@ -27,7 +27,10 @@ export type LiveCaseBundle = {
   approvalReadiness: Record<string, unknown> | null;
   approvalHistory: unknown[] | null;
   approvalDetail?: Record<string, unknown> | null;
+  approvalDetailsByVersion?: Record<string, unknown> | null;
+  openVersionNumber?: number | null;
   approvedQuotes?: Record<string, unknown> | null;
+  caseEvents?: Record<string, unknown>[] | null;
   pendingApprovalRequestId?: string | null;
   agreementStatus: Record<string, unknown> | null;
   versions: unknown[];
@@ -44,6 +47,8 @@ export type LiveCaseActions = {
   /** Main Live Save draft — persists dirty resources and/or Additional Costs (never the revision capture). */
   saveWorkspaceDraft: (work: WorkCopy, opts: LiveCaseWorkspaceSaveOpts) => Promise<void>;
   loadHistoricalVersion: (versionNumber: number) => Promise<void>;
+  createPricingRevision: (sourceVersionNumber: number) => Promise<void>;
+  syncVersionApproval: (versionNumber: number) => Promise<void>;
   saveResourceChanges: (work: WorkCopy) => Promise<void>;
   saveAdditionalCosts: (staged: OdcRow[]) => Promise<void>;
   deleteResourceRow: (resourceId: string) => Promise<void>;

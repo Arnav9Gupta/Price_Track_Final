@@ -1,6 +1,6 @@
 import { odcDefaults } from '../domain/odc';
 import { liveOdcDefaults } from './liveOdc';
-import { historicalPricingVersionStubs, resolveWorkingDraftVersionNumber } from './liveWorkingDraftVersion';
+import { assemblePricingVersions } from './liveVersionLifecycle';
 import { normalizeLiveExperience } from './liveResourceOptions';
 import { mapSalesforceOpportunityTypeToRateCard } from './liveRateCardType';
 import type { OdcRow, PricingCase, ResourceRow, Version } from '../domain/types';
@@ -98,32 +98,6 @@ export function mapAdditionalCosts(rows: ApiAdditionalCost[]): OdcRow[] {
   });
 }
 
-/** Working-draft resources always hydrate into a single live version (not approved snapshots). */
-function workingDraftVersion(
-  versions: ApiPricingVersion[],
-  on: ResourceRow[],
-  off: ResourceRow[],
-  costs: OdcRow[],
-  _financial: ApiFinancialPreview | null,
-): Version {
-  const n = resolveWorkingDraftVersionNumber(versions);
-  const state = 'Working Draft';
-  return {
-    n,
-    state,
-    on,
-    off,
-    bench: 0,
-    by: UNAVAIL,
-    ts: new Date().toISOString(),
-    savedSig: null,
-    savedRes: null,
-    odc: costs,
-    legacyODC: false,
-    gm: null,
-    gmSource: 'api',
-  };
-}
 
 export function normalizeOpportunityKey(opportunityId: string): string {
   return String(opportunityId).trim().toUpperCase();
@@ -283,13 +257,22 @@ export function enrichCaseFromWorkspace(
     versions: ApiPricingVersion[];
     financial: ApiFinancialPreview | null;
     opp?: ApiOpportunity | null;
+    draftStatus?: string | null;
+    caseEvents?: { event_type?: string; details_json?: string | Record<string, unknown> }[] | null;
   },
 ): PricingCase {
   const on = input.on.map(mapResourceRow);
   const off = input.off.map(mapResourceRow);
   const costs = mapAdditionalCosts(input.costs);
-  const version = workingDraftVersion(input.versions, on, off, costs, input.financial);
-  const historical = historicalPricingVersionStubs(input.versions, version.n);
+  const vs = assemblePricingVersions({
+    versions: input.versions,
+    draftStatus: input.draftStatus,
+    on,
+    off,
+    costs,
+    financial: input.financial,
+    caseEvents: input.caseEvents ?? null,
+  });
   const fields = opportunityFields(input.opp);
   return {
     ...base,
@@ -313,7 +296,7 @@ export function enrichCaseFromWorkspace(
     contractTerm: fields.contractTerm ?? base.contractTerm,
     owner: fields.owner !== UNAVAIL ? fields.owner : base.owner,
     status: base.status,
-    vs: [...historical, version],
+    vs,
     ev: [
       ...base.ev,
       { ts: new Date().toISOString(), who: 'API', type: 'hydrate', txt: 'Draft resources loaded from SQL Server' },

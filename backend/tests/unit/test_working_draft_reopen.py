@@ -124,10 +124,11 @@ def test_reopen_policy_denies_approved_case():
     assert 'Approved' in (reason or '')
 
 
-def test_reopen_policy_allows_rework():
-    svc, case, _draft, draft_row = _service(case_status='Rework Required', approval='Pending')
-    permitted, _reason = svc.reopen_policy(case, draft_row)
-    assert permitted is True
+def test_reopen_policy_blocks_implicit_rework_reopen():
+    svc, case, _draft, draft_row = _service(case_status='Rework Required', approval='ChangesRequested')
+    permitted, reason = svc.reopen_policy(case, draft_row)
+    assert permitted is False
+    assert 'explicit' in (reason or '').casefold()
 
 
 def test_reopen_idempotent_when_editable():

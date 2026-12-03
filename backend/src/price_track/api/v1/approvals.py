@@ -1,4 +1,5 @@
 """Case-scoped approval reads and explicit blocked write contracts."""
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -6,6 +7,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 
 from price_track.db.dependencies import price_session
+from price_track.diagnostics.approval_sql import (
+    active_database_name,
+    log_sqlalchemy_failure,
+    log_unhandled_preview_failure,
+)
 from price_track.repositories.opportunities import OpportunityReader
 from price_track.security.dependencies import authenticated_principal
 from price_track.services.approvals import ApprovalService
@@ -16,6 +22,7 @@ class ApprovalDecisionBody(BaseModel):
 
 
 router = APIRouter(prefix='/pricing-cases/{case_id}/approvals', tags=['approvals'])
+log = logging.getLogger('price_track.api.approvals')
 
 
 def service(
@@ -27,10 +34,17 @@ def service(
     return ApprovalService(session, principal, opportunity_reader=reader)
 
 
-def run(call, *args):
+def run(call, *args, session=None, case_id=None):
     try:
         return call(*args)
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
+        log_sqlalchemy_failure(
+            log,
+            operation=getattr(call, '__name__', str(call)),
+            case_id=case_id or (args[0] if args else None),
+            session=session,
+            exc=exc,
+        )
         raise HTTPException(503, 'Approval database unavailable') from None
 
 
@@ -42,8 +56,47 @@ def readiness(case_id: UUID, svc=Depends(service)):
 
 
 @router.get('/submit-preview')
-def submit_preview(case_id: UUID, svc=Depends(service)):
-    return run(svc.submit_preview, case_id)
+def submit_preview(
+    case_id: UUID,
+    request: Request,
+    svc=Depends(service),
+    session=Depends(price_session),
+):
+    configured_db = getattr(getattr(request.app.state, 'settings', None), 'price_track_database', None)
+    active_db = active_database_name(session)
+    log.info(
+        'submit_preview_http case_id=%s configured_database=%s session_database=%s',
+        case_id,
+        configured_db,
+        active_db,
+    )
+    try:
+        out = run(svc.submit_preview, case_id, session=session, case_id=case_id)
+        if isinstance(out, dict):
+            log.info(
+                'submit_preview_http_ok case_id=%s ready=%s blockers=%s',
+                case_id,
+                out.get('ready'),
+                len(out.get('blockers') or []),
+            )
+        return out
+    except HTTPException as exc:
+        detail = exc.detail
+        detail_snip = (
+            str(detail)[:240]
+            if not isinstance(detail, (dict, list))
+            else str(detail)[:240]
+        )
+        log.warning(
+            'submit_preview_http_status case_id=%s status=%s detail=%s',
+            case_id,
+            exc.status_code,
+            detail_snip,
+        )
+        raise
+    except Exception as exc:
+        log_unhandled_preview_failure(log, case_id=case_id, session=session, exc=exc)
+        raise
 
 
 @router.get('/history')

@@ -31,7 +31,7 @@ import { buildFinancialCalculateBody } from './liveFinancialCalculate';
 import { saveAdditionalCostsOnly } from './liveAdditionalCostsSave';
 import { refreshWorkspaceFinancialPreview } from './liveAdditionalCostsAfterSave';
 import { captureResourceBaseline } from './liveResourceBaseline';
-import { liveWorkspacePending, liveResourcesDirty } from './liveWorkspaceDomains';
+import { liveAdditionalCostsDirty, liveWorkspacePending, liveResourcesDirty } from './liveWorkspaceDomains';
 import { additionalCostsPending } from '../domain/odc';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
@@ -40,9 +40,8 @@ import {
   LiveWorkspaceSaveError,
   ensureEditableWorkingDraft,
   liveWorkspaceSaveBlockedReason,
-  saveLiveWorkspace,
+  saveLiveWorkspaceDraft,
 } from './liveWorkspaceSave';
-import { canEditLiveAdditionalCosts } from '../domain/permissions';
 import type { WorkCopy } from '../domain/types';
 import type { ApiOpportunity, ApiPricingCase } from './apiTypes';
 import {
@@ -368,11 +367,13 @@ export function LiveProvider({
       const c = findCase(db, entry.open.id);
       if (!c) return { ...prev, open: null, work: null };
       const v = viewVersion(c, entry.open);
+      const work = openCaseWork(c, v);
       return {
         ...prev,
         open: entry.open,
-        work: openCaseWork(c, v),
+        work,
         dirty: false,
+        persistedResourceSig: captureResourceBaseline(work),
         overlayExpanded: entry.overlayExpanded,
         caseScrollAnchor: entry.anchor,
         scenarioOpen: null,
@@ -555,8 +556,8 @@ export function LiveProvider({
     [toast, ui.open?.id],
   );
 
-  const liveActions: LiveCaseActions = useMemo(
-    () => ({
+  const liveActions: LiveCaseActions = useMemo(() => {
+    const actions = {
       saveDraft: async () => {
         const caseId = ui.open?.id;
         const rev = liveCaseBundle?.draftRevision;
@@ -570,7 +571,7 @@ export function LiveProvider({
           uiRef.current.additionalDraft,
         );
         if (pending) {
-          toast('Save resource changes first — workspace inputs are not fully persisted');
+          toast('Save draft first — workspace inputs are not fully persisted');
           return;
         }
         try {
@@ -581,9 +582,17 @@ export function LiveProvider({
           toast(liveApiErrorMessage(e));
         }
       },
-      saveResourceChanges: async (work: WorkCopy) => {
+      saveWorkspaceDraft: async (work: WorkCopy, opts: { includeAdditionalCosts: boolean }) => {
         const caseId = ui.open?.id;
         if (!caseId) return;
+        const resourceDirty = liveResourcesDirty(work, uiRef.current.persistedResourceSig);
+        const acDirty =
+          opts.includeAdditionalCosts &&
+          liveAdditionalCostsDirty(work, uiRef.current.additionalDraft);
+        if (!resourceDirty && !acDirty) {
+          toast('No unsaved workspace changes');
+          return;
+        }
         const bundle = liveCaseBundleRef.current;
         const blocked = liveWorkspaceSaveBlockedReason(bundle?.draftStatus, {
           permitted: bundle?.reopenPermitted,
@@ -594,11 +603,6 @@ export function LiveProvider({
           return;
         }
         const stagedOdc = uiRef.current.additionalDraft ?? work.odc;
-        const c = uiRef.current.open ? findCase(dbRef.current, uiRef.current.open.id) : null;
-        const mappedUser = demoUserForSessionEmail(activeSessionEmail, sessionUserId);
-        const includeAdditionalCosts =
-          !!c &&
-          canEditLiveAdditionalCosts(c, mappedUser, uiRef.current.open?.v ?? null, dbRef.current, 'live', bundle);
         let draftRevised = false;
         try {
           const ensured = await ensureEditableWorkingDraft(caseId);
@@ -618,30 +622,67 @@ export function LiveProvider({
                 : b,
             );
           }
-          const result = await saveLiveWorkspace(caseId, work, stagedOdc, { includeAdditionalCosts });
-          if (!result.resourcesSaved) throw new Error('Resource save did not complete');
-          if (includeAdditionalCosts && !result.additionalCostsSaved) {
-            throw new LiveWorkspaceSaveError(
-              'Additional Costs could not be saved',
-              { resourcesSaved: true, additionalCostsSaved: false },
+          const result = await saveLiveWorkspaceDraft(caseId, work, stagedOdc, {
+            saveResources: resourceDirty,
+            saveAdditionalCosts: acDirty,
+          });
+          if (result.resourcesSaved) {
+            await openCaseHydrated(caseId);
+          } else if (result.additionalCostsSaved) {
+            const costsRaw = await fetchAdditionalCosts(caseId);
+            const rows = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];
+            const odc = mapAdditionalCosts(rows);
+            let workAfterOdc: WorkCopy | null = null;
+            setUi((prev) => {
+              if (!prev.work || prev.open?.id !== caseId) return prev;
+              const nextWork: WorkCopy = {
+                ...prev.work,
+                on: prev.work.on,
+                off: prev.work.off,
+                odc,
+              };
+              workAfterOdc = nextWork;
+              const dirty = liveResourcesDirty(nextWork, prev.persistedResourceSig);
+              return {
+                ...prev,
+                work: nextWork,
+                additionalDraft: null,
+                dirty,
+                persistedResourceSig: prev.persistedResourceSig,
+              };
+            });
+            if (workAfterOdc) {
+              const fin = await refreshWorkspaceFinancialPreview(
+                { postFinancialCalculate },
+                caseId,
+                workAfterOdc,
+              );
+              if (fin) {
+                setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
+              }
+            }
+          }
+          if (result.currentRevision) {
+            setLiveCaseBundle((b) =>
+              b ? { ...b, draftRevision: result.currentRevision ?? b.draftRevision } : b,
             );
           }
-          await openCaseHydrated(caseId);
           if (draftRevised) {
             toast('Working draft reopened and workspace saved');
-          } else if (!includeAdditionalCosts && result.resourcesSaved) {
-            toast('Resource changes saved');
           } else {
-            toast('Workspace saved');
+            toast('Draft saved');
           }
         } catch (e) {
-          if (e instanceof LiveWorkspaceSaveError && e.resourcesSaved && !e.additionalCostsSaved) {
+          if (e instanceof LiveWorkspaceSaveError) {
             toast(
-              `${liveApiErrorMessage(e)} — resource rows were saved; fix Additional Costs and use Save resource changes again`,
+              e.resourcesSaved
+                ? `${e.message} — Additional Costs were not saved`
+                : liveApiErrorMessage(e),
             );
-            return;
+            if (e.resourcesSaved) await openCaseHydrated(caseId);
+          } else {
+            toast(liveApiErrorMessage(e));
           }
-          toast(liveApiErrorMessage(e));
         }
       },
       saveAdditionalCosts: async (staged: OdcRow[]) => {
@@ -732,7 +773,7 @@ export function LiveProvider({
           uiRef.current.additionalDraft,
         );
         if (pending) {
-          toast('Save resource changes first — workspace inputs are not fully persisted');
+          toast('Save draft first — workspace inputs are not fully persisted');
           return;
         }
         try {
@@ -846,8 +887,19 @@ export function LiveProvider({
           /* Client totals remain authoritative for responsiveness */
         }
       },
-    }),
-    [
+      saveResourceChanges: async (_work: WorkCopy) => {
+        /* assigned below */
+      },
+    } as LiveCaseActions;
+    actions.saveResourceChanges = async (work: WorkCopy) => {
+      if (!liveResourcesDirty(work, uiRef.current.persistedResourceSig)) {
+        toast('No unsaved resource changes — use Save draft when Additional Costs are pending');
+        return;
+      }
+      await actions.saveWorkspaceDraft(work, { includeAdditionalCosts: false });
+    };
+    return actions;
+  }, [
       compareScenariosApi,
       db.cases,
       liveCaseBundle?.draftRevision,

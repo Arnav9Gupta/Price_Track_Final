@@ -119,6 +119,17 @@ const saveBlock = liveContextSource.slice(
   liveContextSource.indexOf('deleteResourceRow: async'),
 );
 assert.doesNotMatch(saveBlock, /syncResourceWork|openCaseHydrated|saveLiveWorkspace|saveResourceChanges/);
+const workspaceBlock = liveContextSource.slice(
+  liveContextSource.indexOf('saveWorkspaceDraft: async'),
+  liveContextSource.indexOf('saveAdditionalCosts: async'),
+);
+assert.match(workspaceBlock, /saveLiveWorkspaceDraft/);
+assert.match(workspaceBlock, /saveAdditionalCosts: acDirty/);
+const resourceDelegate = liveContextSource.slice(
+  liveContextSource.indexOf('actions.saveResourceChanges'),
+  liveContextSource.indexOf('return actions'),
+);
+assert.match(resourceDelegate, /includeAdditionalCosts: false/);
 assert.match(saveBlock, /refreshWorkspaceFinancialPreview/);
 assert.match(saveBlock, /persistedResourceSig/);
 assert.doesNotMatch(saveBlock, /savedFinancial|draftSavedAt/);

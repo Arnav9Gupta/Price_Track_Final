@@ -31,8 +31,14 @@ export type LiveCaseBundle = {
   renewalReview?: import('../live/liveRenewalReviewState').RenewalReviewApi | null;
 };
 
+export type LiveCaseWorkspaceSaveOpts = {
+  includeAdditionalCosts: boolean;
+};
+
 export type LiveCaseActions = {
   saveDraft: () => Promise<void>;
+  /** Main Live Save draft — persists dirty resources and/or Additional Costs (never the revision capture). */
+  saveWorkspaceDraft: (work: WorkCopy, opts: LiveCaseWorkspaceSaveOpts) => Promise<void>;
   saveResourceChanges: (work: WorkCopy) => Promise<void>;
   saveAdditionalCosts: (staged: OdcRow[]) => Promise<void>;
   deleteResourceRow: (resourceId: string) => Promise<void>;

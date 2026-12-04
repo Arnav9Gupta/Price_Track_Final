@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import traceback
 from contextlib import contextmanager
@@ -73,6 +74,13 @@ def log_sqlalchemy_failure(
     if _CONN_HINT.search(formatted):
         formatted = 'Traceback redacted (possible connection metadata)'
     logger.error('approval_sql_failure_trace operation=%s\n%s', operation, formatted)
+    if os.environ.get('PT_DEBUG_TRACE', '').strip() == '1':
+        print(
+            f'approval_sql_failure operation={operation} case_id={case_id} database={db_name} '
+            f'exc_type={details["exc_type"]} sqlstate={details["sqlstate"]!r} '
+            f'message={details["message"][:240]}',
+            flush=True,
+        )
 
 
 @contextmanager

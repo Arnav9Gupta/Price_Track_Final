@@ -18,7 +18,12 @@ from price_track.policies.governance_band import normalize_governance_bands
 from price_track.repositories.approval_writes import ApprovalWriteRepository
 from price_track.repositories.opportunities import OpportunityReader
 from price_track.security.dependencies import Principal
-from price_track.services.approval_submission import ApprovalSubmissionService, _preview_financial
+from price_track.services.approval_submission import (
+    ApprovalSubmissionService,
+    _financial_preview_dict_for_submit_preview,
+    _preview_financial,
+)
+from price_track.services.draft_saved_calculation import DraftSavedCalculationService
 from price_track.services.governance import select_band
 from price_track.services.scenarios import current_revision
 
@@ -108,8 +113,15 @@ def run_submit_preview_diagnostics(
     results: list[StageResult] = []
     halted = False
 
+    def skip(name: str, reason: str) -> None:
+        stage = StageResult(name, True, f'SKIPPED: {reason}', {'skipped': True})
+        results.append(stage)
+        out(f'[SKIP] {name} — {reason}')
+
     def record(stage: StageResult) -> None:
         results.append(stage)
+        if stage.extra and stage.extra.get('skipped'):
+            return
         mark = 'PASS' if stage.ok else 'FAIL'
         out(f'[{mark}] {stage.name}')
         if not stage.ok:
@@ -199,20 +211,17 @@ def run_submit_preview_diagnostics(
         record(stage)
         if not stage.ok:
             return results
-        if not version_row:
-            record(
-                StageResult(
-                    'captured_pricing_version_resolution',
-                    False,
-                    'No captured pricing_version for current saved revision',
-                    {'hint': 'Run Save draft to capture a revision before submit-preview'},
-                ),
+        has_captured_version = version_row is not None
+        if has_captured_version:
+            out(
+                f'  version_id={version_row["version_id"]} '
+                f'status={version_row.get("version_status")!r}',
             )
-            return results
-        out(
-            f'  version_id={version_row["version_id"]} '
-            f'status={version_row.get("version_status")!r}',
-        )
+        else:
+            out(
+                '  note: no pt.pricing_version row is expected before confirmed submission; '
+                'preview uses durable Saved Calculation',
+            )
 
         writes = ApprovalWriteRepository(session)
         stage, contract_ok = _run_stage(
@@ -226,14 +235,40 @@ def run_submit_preview_diagnostics(
 
         stage, _preview = _run_stage(
             'provisional_financial_snapshot',
-            lambda: svc._load_snapshot_preview(str(version_row['version_id'])),
-            sql_hint='SELECT preview_json FROM pt.version_provisional_result',
+            lambda: _financial_preview_dict_for_submit_preview(
+                session,
+                case_id,
+                draft_id,
+                state,
+                dict(version_row) if version_row else None,
+                opportunity_reader=reader,
+            ),
+            sql_hint='version_provisional_result OR case_event DraftRevisionSaved',
         )
         record(stage)
         if not stage.ok:
             halted = True
+        elif _preview is None:
+            record(
+                StageResult(
+                    'provisional_financial_snapshot',
+                    False,
+                    'No financial preview from captured version or Saved Calculation',
+                    None,
+                ),
+            )
+            halted = True
+        else:
+            calc = DraftSavedCalculationService(session, reader).resolve(
+                case_id,
+                UUID(str(draft_id)),
+                saved_revision=state['draft'].get('saved_revision'),
+                saved_at=state['draft'].get('saved_at'),
+            )
+            out(f'  financial_preview_source={calc.get("source")!r}')
 
         stage, gov_rows = _run_stage(
+
             'governance_effective_versions',
             lambda: svc.governance.effective_versions(),
             sql_hint='SELECT ... pt.governance_version (excludes placeholder 9001)',
@@ -241,15 +276,7 @@ def run_submit_preview_diagnostics(
         record(stage)
         if stage.ok:
             nums = [dict(r).get('version_number') for r in gov_rows]
-            target = [r for r in gov_rows if dict(r).get('version_number') == 9003]
-            record(
-                StageResult(
-                    'governance_effective_versions',
-                    True,
-                    f'effective_version_numbers={nums!r}',
-                    {'governance_9003_present': bool(target)},
-                ),
-            )
+            out(f'  effective_version_numbers={nums!r}')
             if len(gov_rows) != 1:
                 record(
                     StageResult(
@@ -260,7 +287,7 @@ def run_submit_preview_diagnostics(
                     ),
                 )
                 halted = True
-            elif not target:
+            elif not any(dict(r).get('version_number') == 9003 for r in gov_rows):
                 record(
                     StageResult(
                         'governance_9003_readiness',
@@ -273,16 +300,22 @@ def run_submit_preview_diagnostics(
             else:
                 record(StageResult('governance_9003_readiness', True, 'ok', None))
 
-        if not halted and gov_rows and len(gov_rows) == 1:
+        if halted or not gov_rows or len(gov_rows) != 1 or _preview is None:
+            skip('governance_band_catalog', 'upstream stage failed or financial preview missing')
+            skip('approval_band_selection', 'upstream stage failed or financial preview missing')
+            skip('reviewer_resolution', 'upstream stage failed or financial preview missing')
+        else:
             gid = UUID(str(dict(gov_rows[0])['governance_version_id']))
-
             stage, bands = _run_stage(
                 'governance_band_catalog',
                 lambda: svc.governance.bands(gid),
                 sql_hint='SELECT ... pt.governance_band (+ optional gm_*_inclusive)',
             )
             record(stage)
-            if stage.ok and _preview is not None:
+            if not stage.ok:
+                skip('approval_band_selection', 'governance_band_catalog failed')
+                skip('reviewer_resolution', 'governance_band_catalog failed')
+            else:
                 case_row = svc._case_header_row(case_id)
                 revenue = svc._opportunity_amount(case_row.get('opportunity_id') if case_row else None)
                 gm = _preview_financial(_preview).get('total_projected_gm_pct')
@@ -295,8 +328,10 @@ def run_submit_preview_diagnostics(
                     ),
                     sql_hint='in-memory select_band (governance 9003 bands)',
                 )
-                record(stage)
-                if stage_band.ok and band is not None:
+                record(stage_band)
+                if not stage_band.ok or band is None:
+                    skip('reviewer_resolution', 'approval_band_selection failed or no band')
+                else:
                     stage_appr, approvers = _run_stage(
                         'reviewer_resolution',
                         lambda: svc.governance.approvers(band['band_id']),
@@ -304,14 +339,7 @@ def run_submit_preview_diagnostics(
                     )
                     record(stage_appr)
                     if stage_appr.ok:
-                        record(
-                            StageResult(
-                                'reviewer_resolution',
-                                True,
-                                f'sequence_len={len(list(approvers))}',
-                                None,
-                            ),
-                        )
+                        out(f'  reviewer_sequence_len={len(list(approvers))}')
 
         stage, preview_payload = _run_stage(
             'submit_preview_service_preview',

@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 log = logging.getLogger('price_track.approval_submission')
 
@@ -30,6 +31,7 @@ from price_track.services.governance import select_band
 from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
 from price_track.services.draft_financial_context import resolve_draft_financial_context
+from price_track.services.draft_saved_calculation import DraftSavedCalculationService
 from price_track.services.snapshots import SnapshotPreparationService
 from price_track.services.approval_workflow_labels import workflow_status_for_active_step
 from price_track.services.approval_workflow_notify import ApprovalWorkflowNotifier
@@ -38,6 +40,41 @@ from price_track.diagnostics.approval_sql import (
     approval_sql_phase,
     log_unhandled_preview_failure,
 )
+
+
+def _financial_preview_dict_for_submit_preview(
+    session,
+    case_id: UUID,
+    draft_id,
+    state: dict,
+    version_row: dict | None,
+    *,
+    opportunity_reader=None,
+) -> dict | None:
+    """Authoritative preview inputs: captured pricing_version snapshot, else durable Saved Calculation."""
+    if version_row and version_row.get('version_id'):
+        raw = session.scalar(
+            text(
+                'SELECT preview_json FROM pt.version_provisional_result WHERE version_id=:v',
+            ),
+            {'v': str(version_row['version_id'])},
+        )
+        if not raw:
+            return None
+        return json.loads(raw)
+    draft = state.get('draft') or {}
+    saved_revision = draft.get('saved_revision')
+    saved_at = draft.get('saved_at')
+    if not saved_revision or not saved_at:
+        return None
+    resolved = DraftSavedCalculationService(session, opportunity_reader).resolve(
+        case_id,
+        UUID(str(draft_id)),
+        saved_revision=saved_revision,
+        saved_at=saved_at,
+    )
+    preview = resolved.get('financial_preview') if isinstance(resolved, dict) else None
+    return preview if isinstance(preview, dict) else None
 
 
 def _preview_financial(snapshot_preview: dict | None) -> dict:
@@ -415,18 +452,37 @@ class ApprovalSubmissionService:
                     dict(version_row) if version_row else None,
                 )
             blockers = assess_business_submission_blockers(sub_ctx)
-            if not version_row:
-                blockers.append('Save draft revision is required before submission')
+            with approval_sql_phase(log, 'provisional_snapshot', case_id, self.session):
+                preview_dict = _financial_preview_dict_for_submit_preview(
+                    self.session,
+                    case_id,
+                    draft_id,
+                    state,
+                    dict(version_row) if version_row else None,
+                    opportunity_reader=self.opportunity_reader,
+                )
+            if preview_dict is None:
+                if version_row:
+                    blockers.append('Submitted version provisional financial snapshot is unavailable')
+                else:
+                    blockers.append(
+                        'Durable Saved Calculation is required for submit preview '
+                        '(explicit Save Draft revision event)',
+                    )
+                case_row = None
+                with approval_sql_phase(log, 'case_header', case_id, self.session):
+                    case_row = self._case_header_row(case_id)
                 return {
                     'case_id': str(case_id),
+                    'case_display_id': case_row.get('case_display_id') if case_row else None,
+                    'proposal_number': case_row.get('proposal_number') if case_row else None,
+                    'version_id': str(version_row['version_id']) if version_row else None,
+                    'captured_pricing_version': bool(version_row),
                     'blockers': blockers,
                     'ready': False,
                     'route': None,
                 }
-            with approval_sql_phase(log, 'provisional_snapshot', case_id, self.session):
-                financial_preview = _preview_financial(
-                    self._load_snapshot_preview(str(version_row['version_id'])),
-                )
+            financial_preview = _preview_financial(preview_dict)
             with approval_sql_phase(log, 'case_header', case_id, self.session):
                 case_row = self._case_header_row(case_id)
             revenue = self._opportunity_amount(case_row['opportunity_id'] if case_row else None)
@@ -471,7 +527,8 @@ class ApprovalSubmissionService:
                 'case_id': str(case_id),
                 'case_display_id': case_row.get('case_display_id') if case_row else None,
                 'proposal_number': case_row.get('proposal_number') if case_row else None,
-                'version_id': str(version_row['version_id']),
+                'version_id': str(version_row['version_id']) if version_row else None,
+                'captured_pricing_version': bool(version_row),
                 'opportunity_amount': str(revenue) if revenue is not None else None,
                 'actual_overall_gm_pct': str(financial_preview['total_projected_gm_pct']),
                 'overall_cm_pct': str(

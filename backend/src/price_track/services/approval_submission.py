@@ -432,7 +432,7 @@ class ApprovalSubmissionService:
                 if not draft_row:
                     raise HTTPException(404, 'Working Draft not found')
                 draft_id = self.scope.scope(case_id, write=False)
-                state = self.scenarios.current_state(draft_id)
+                state = self.scenarios.current_state(draft_id, for_update=False)
             revision = current_revision(state)
             with approval_sql_phase(log, 'resolve_captured_version', case_id, self.session):
                 version_row = self.session.execute(

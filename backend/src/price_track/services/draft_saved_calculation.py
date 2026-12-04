@@ -142,7 +142,10 @@ class DraftSavedCalculationService:
                 SELECT TOP (1) details_json, occurred_at
                 FROM pt.case_event
                 WHERE case_id = :cid AND event_type = :etype
-                  AND JSON_VALUE(details_json, '$.saved_revision') = :rev
+                  AND JSON_VALUE(
+                      CASE WHEN ISJSON(details_json) = 1 THEN details_json ELSE N'{}' END,
+                      '$.saved_revision'
+                  ) = :rev
                 ORDER BY occurred_at DESC, event_id DESC
                 '''
             ),

@@ -309,6 +309,10 @@ def main() -> int:
         '\nTracing: set PT_DEBUG_TRACE=1 (or app_env=development) before uvicorn to emit '
         'request_trace / approval_sql_failure / [PT-submit-trace] lines on matching HTTP traffic.',
     )
+    print(
+        'In-process stages include isolated dependency-chain probes (fresh sessions). '
+        'SSMS read-only schema script: backend/docs/APPROVAL_WORKFLOW_SSMS_VERIFY.sql',
+    )
     return 0
 
 

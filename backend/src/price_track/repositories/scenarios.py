@@ -98,18 +98,47 @@ class ScenarioRepository:
             'SELECT '+','.join(cols)+' FROM pt.scenario_result WITH (HOLDLOCK) WHERE scenario_id=:s',
             {'s':str(scenario_id)},
         ).mappings().first()
-    def current_state(self,draft_id):
-        """Hold row and key-range locks through stale check and Apply commit.
-
-        Lock full resource/cost ranges as well as the draft so concurrent writers
-        cannot alter the tested input graph between its hash check and the DML.
-        """
-        params={'d':str(draft_id)}
-        draft=dict(self.execute('SELECT draft_id,case_id,draft_status,vertical,currency_code,hours_per_month,bench_loading_pct,discount_pct,calculation_revision,applied_scenario_id,saved_at,saved_by,saved_revision FROM pt.working_draft WITH (UPDLOCK,HOLDLOCK) WHERE draft_id=:d',params).mappings().one())
-        resources=[dict(r) for r in self.execute('SELECT '+','.join(DRAFT_RESOURCE_COLUMNS)+' FROM pt.draft_resource WITH (UPDLOCK,HOLDLOCK) WHERE draft_id=:d ORDER BY draft_resource_id',params).mappings()]
-        costs=[dict(r) for r in self.execute('SELECT * FROM pt.draft_additional_cost WITH (UPDLOCK,HOLDLOCK) WHERE draft_id=:d ORDER BY draft_cost_id',params).mappings()]
-        catalog=[dict(r) for r in self.execute('SELECT cost_type_id,cost_code,cost_item_name,fixed_notes,display_order,active FROM pt.additional_cost_type WITH (HOLDLOCK) ORDER BY cost_type_id',{}).mappings()]
-        return dict(draft=draft,resources=resources,costs=costs,catalog=catalog)
+    def current_state(self, draft_id, *, for_update: bool = True):
+        """Load draft workspace graph; writers use for_update=True to serialize Apply/Save."""
+        params = {'d': str(draft_id)}
+        draft_lock = ' WITH (UPDLOCK,HOLDLOCK)' if for_update else ''
+        child_lock = ' WITH (UPDLOCK,HOLDLOCK)' if for_update else ''
+        catalog_lock = ' WITH (HOLDLOCK)' if for_update else ''
+        draft = dict(
+            self.execute(
+                'SELECT draft_id,case_id,draft_status,vertical,currency_code,hours_per_month,'
+                'bench_loading_pct,discount_pct,calculation_revision,applied_scenario_id,'
+                'saved_at,saved_by,saved_revision FROM pt.working_draft'
+                f'{draft_lock} WHERE draft_id=:d',
+                params,
+            ).mappings().one(),
+        )
+        resources = [
+            dict(r)
+            for r in self.execute(
+                'SELECT ' + ','.join(DRAFT_RESOURCE_COLUMNS) + ' FROM pt.draft_resource'
+                f'{child_lock} WHERE draft_id=:d ORDER BY draft_resource_id',
+                params,
+            ).mappings()
+        ]
+        costs = [
+            dict(r)
+            for r in self.execute(
+                'SELECT * FROM pt.draft_additional_cost'
+                f'{child_lock} WHERE draft_id=:d ORDER BY draft_cost_id',
+                params,
+            ).mappings()
+        ]
+        catalog = [
+            dict(r)
+            for r in self.execute(
+                'SELECT cost_type_id,cost_code,cost_item_name,fixed_notes,display_order,active '
+                'FROM pt.additional_cost_type'
+                f'{catalog_lock} ORDER BY cost_type_id',
+                {},
+            ).mappings()
+        ]
+        return dict(draft=draft, resources=resources, costs=costs, catalog=catalog)
     def allowed_costs(self):
         return {coerce_uuid(x) for x in self.execute(
             "SELECT cost_type_id FROM pt.additional_cost_type WHERE active=1 AND cost_code IN ('PT5B_1','PT5B_2','PT5B_3','PT5B_4')",

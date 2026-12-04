@@ -253,6 +253,20 @@ export function liveApiErrorMessage(error: unknown): string {
     if (error.status >= 500) {
       const isDev = typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV);
       if (isDev) {
+        const structured = error.detail;
+        if (structured && typeof structured === 'object' && !Array.isArray(structured)) {
+          const phase = (structured as { phase?: string }).phase;
+          const sqlErr = (structured as { sql_error?: { exc_type?: string; native_error?: number } })
+            .sql_error;
+          const parts = [
+            (structured as { message?: string }).message || error.message,
+            phase ? `phase=${phase}` : '',
+            sqlErr?.exc_type ? `sql=${sqlErr.exc_type}` : '',
+            sqlErr?.native_error != null ? `err=${sqlErr.native_error}` : '',
+          ].filter(Boolean);
+          const brief = parts.join(' · ');
+          return `Server error (${error.status}): ${brief.length > 200 ? `${brief.slice(0, 200)}…` : brief}`;
+        }
         const brief =
           error.message.length > 160 ? `${error.message.slice(0, 160)}…` : error.message;
         return `Server error (${error.status}): ${brief}`;

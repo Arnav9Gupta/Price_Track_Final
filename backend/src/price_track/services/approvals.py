@@ -51,7 +51,7 @@ class ApprovalService:
 
     def _readiness(self, case_id):
         draft_id = self._scope(case_id)
-        state = self.scenarios.current_state(draft_id)
+        state = self.scenarios.current_state(draft_id, for_update=False)
         revision = current_revision(state)
         draft = state['draft']
         version = self.read.latest_version_for_draft(case_id, draft_id)

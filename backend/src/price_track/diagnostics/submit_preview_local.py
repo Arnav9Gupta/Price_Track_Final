@@ -1,6 +1,7 @@
 """Read-only local submit-preview staged diagnostics (no approval persistence)."""
 from __future__ import annotations
 
+import time
 import traceback
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -42,6 +43,7 @@ def _sql_error_report(exc: SQLAlchemyError, *, operation: str, sql_hint: str | N
         f'  operation: {operation}',
         f'  exc_type: {details["exc_type"]}',
         f'  sqlstate: {details["sqlstate"]!r}',
+        f'  native_error: {details.get("native_error")!r}',
         f'  message: {details["message"]}',
     ]
     if sql_hint:
@@ -52,36 +54,41 @@ def _sql_error_report(exc: SQLAlchemyError, *, operation: str, sql_hint: str | N
 
 
 def _run_stage(name: str, fn: Callable[[], Any], *, sql_hint: str | None = None) -> tuple[StageResult, Any]:
+    started = time.perf_counter()
     try:
         value = fn()
-        return StageResult(name, True, 'ok', None), value
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        return StageResult(name, True, 'ok', {'elapsed_ms': elapsed_ms}), value
     except HTTPException as exc:
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
         return (
             StageResult(
                 name,
                 False,
                 f'HTTP {exc.status_code}: {str(exc.detail)[:300]}',
-                {'layer': 'application', 'status_code': exc.status_code},
+                {'layer': 'application', 'status_code': exc.status_code, 'elapsed_ms': elapsed_ms},
             ),
             None,
         )
     except SQLAlchemyError as exc:
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
         return (
             StageResult(
                 name,
                 False,
                 _sql_error_report(exc, operation=name, sql_hint=sql_hint),
-                {'layer': 'database'},
+                {'layer': 'database', 'elapsed_ms': elapsed_ms},
             ),
             None,
         )
     except Exception as exc:
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
         return (
             StageResult(
                 name,
                 False,
                 f'exc_type={type(exc).__name__} message={exc!s}\n{traceback.format_exc()}',
-                {'layer': 'application'},
+                {'layer': 'application', 'elapsed_ms': elapsed_ms},
             ),
             None,
         )
@@ -130,7 +137,8 @@ def run_submit_preview_diagnostics(
             out(f'  {stage.detail}')
         if stage.extra:
             for key, value in stage.extra.items():
-                out(f'  {key}={value}')
+                if key != 'skipped':
+                    out(f'  {key}={value}')
 
     with price_sessions_factory() as session:
         stage, db_name = _run_stage(
@@ -183,8 +191,8 @@ def run_submit_preview_diagnostics(
 
         stage, state = _run_stage(
             'saved_revision_and_workspace_state',
-            lambda: svc.scenarios.current_state(draft_id),
-            sql_hint='scenario current_state aggregate',
+            lambda: svc.scenarios.current_state(draft_id, for_update=False),
+            sql_hint='ScenarioRepository.current_state(for_update=False)',
         )
         record(stage)
         if not stage.ok:
@@ -268,7 +276,6 @@ def run_submit_preview_diagnostics(
             out(f'  financial_preview_source={calc.get("source")!r}')
 
         stage, gov_rows = _run_stage(
-
             'governance_effective_versions',
             lambda: svc.governance.effective_versions(),
             sql_hint='SELECT ... pt.governance_version (excludes placeholder 9001)',
@@ -356,4 +363,22 @@ def run_submit_preview_diagnostics(
                     {'low_cm_warning': preview_payload.get('low_cm_warning')},
                 ),
             )
+
+        from price_track.diagnostics.submit_preview_chain import run_submit_preview_chain_diagnostics
+
+        out('\n--- Isolated dependency-chain probes (fresh sessions) ---')
+        chain_results = run_submit_preview_chain_diagnostics(
+            case_id=case_id,
+            draft_id=UUID(str(draft_id)),
+            saved_revision=state['draft'].get('saved_revision'),
+            price_sessions_factory=price_sessions_factory,
+            project_sessions_factory=project_sessions_factory,
+            emit=out,
+        )
+        results.extend(chain_results)
+        failed = [r for r in results if not r.ok and not (r.extra or {}).get('skipped')]
+        if failed:
+            out('\n--- Failed stage dependency summary ---')
+            for row in failed:
+                out(f'  {row.name}: {row.detail.split(chr(10), 1)[0][:200]}')
         return results

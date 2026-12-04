@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from price_track.db.dependencies import price_session
 from price_track.diagnostics.approval_sql import (
     active_database_name,
+    development_503_detail,
     log_sqlalchemy_failure,
     log_unhandled_preview_failure,
 )
@@ -79,18 +80,24 @@ def service(
     return svc
 
 
-def run(call, *args, session=None, case_id=None):
+def run(call, *args, session=None, case_id=None, development_detail=False):
+    operation = getattr(call, '__name__', str(call))
     try:
         return call(*args)
     except SQLAlchemyError as exc:
         log_sqlalchemy_failure(
             log,
-            operation=getattr(call, '__name__', str(call)),
+            operation=operation,
             case_id=case_id or (args[0] if args else None),
             session=session,
             exc=exc,
         )
-        raise HTTPException(503, 'Approval database unavailable') from None
+        detail: str | dict = (
+            development_503_detail(exc, operation=operation)
+            if development_detail
+            else 'Approval database unavailable'
+        )
+        raise HTTPException(503, detail) from None
 
 
 # --- Static path segments (must register before /{request_id:uuid}) ---
@@ -130,7 +137,13 @@ def submit_preview(
         active_db,
     )
     try:
-        out = run(svc.submit_preview, case_id, session=session, case_id=case_id)
+        out = run(
+            svc.submit_preview,
+            case_id,
+            session=session,
+            case_id=case_id,
+            development_detail=(app_env == 'development'),
+        )
         if isinstance(out, dict):
             log.info(
                 'submit_preview_http_ok case_id=%s ready=%s blockers=%s',

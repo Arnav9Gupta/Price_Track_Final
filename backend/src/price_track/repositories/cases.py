@@ -38,4 +38,46 @@ class CaseRepository:
     def insert_case(self, values):
         self.session.execute(text('INSERT INTO pt.pricing_case (case_id,opportunity_id,proposal_number,case_status,created_by,created_at) VALUES (:case_id,:opportunity_id,:proposal_number,:case_status,:created_by,:created_at)'),values)
     def insert_draft(self, values):
-        self.session.execute(text('INSERT INTO pt.working_draft (draft_id,case_id,draft_status,currency_code,hours_per_month,bench_loading_pct,updated_at) VALUES (:draft_id,:case_id,:draft_status,:currency_code,:hours_per_month,:bench_loading_pct,:updated_at)'),values)
+        has_calculation_revision = bool(
+            self.session.scalar(
+                text(
+                    "SELECT CASE WHEN COL_LENGTH(N'pt.working_draft', N'calculation_revision') IS NOT NULL "
+                    'THEN 1 ELSE 0 END',
+                ),
+            ),
+        )
+        if has_calculation_revision:
+            from price_track.calculations.approved_core import CALCULATION_REVISION_LABEL
+
+            row = dict(values)
+            row.setdefault('calculation_revision', CALCULATION_REVISION_LABEL)
+            cols = (
+                'draft_id',
+                'case_id',
+                'draft_status',
+                'currency_code',
+                'hours_per_month',
+                'bench_loading_pct',
+                'calculation_revision',
+                'updated_at',
+            )
+            self.session.execute(
+                text(
+                    'INSERT INTO pt.working_draft ('
+                    + ','.join(cols)
+                    + ') VALUES ('
+                    + ','.join(':' + col for col in cols)
+                    + ')',
+                ),
+                row,
+            )
+            return
+        self.session.execute(
+            text(
+                'INSERT INTO pt.working_draft (draft_id,case_id,draft_status,currency_code,'
+                'hours_per_month,bench_loading_pct,updated_at) VALUES '
+                '(:draft_id,:case_id,:draft_status,:currency_code,:hours_per_month,'
+                ':bench_loading_pct,:updated_at)',
+            ),
+            values,
+        )

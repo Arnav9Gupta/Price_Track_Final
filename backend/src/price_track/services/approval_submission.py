@@ -23,7 +23,8 @@ from price_track.policies.local_dev_nine_personas import (
 from price_track.repositories.approval_writes import ApprovalWriteRepository
 from price_track.repositories.governance import GovernanceRepository
 from price_track.repositories.notifications import NotificationRepository
-from price_track.repositories.scenarios import ScenarioRepository
+from price_track.repositories.scenarios import ASSUMPTIONS, ScenarioRepository
+from price_track.calculations.financial_assumptions import draft_assumption_blockers
 from price_track.services.approval_commands import SubmissionContext, assess_business_submission_blockers
 from price_track.services.case_access import CaseAccessContext, CaseAccessService
 from price_track.policies.governance_band import normalize_governance_bands
@@ -69,7 +70,8 @@ def _financial_preview_dict_for_submit_preview(
         normalized, _blockers = financial_snapshot_readiness(
             parsed if isinstance(parsed, dict) else None,
         )
-        return normalized
+        if normalized:
+            return normalized
     draft = state.get('draft') or {}
     saved_revision = draft.get('saved_revision')
     saved_at = draft.get('saved_at')
@@ -175,6 +177,21 @@ class ApprovalSubmissionService:
             provisional_promotion_blocked=not self.writes.contract_available(),
         )
 
+    def _provisional_preview_normalized(self, version_id: str) -> dict | None:
+        raw = self.session.scalar(
+            text(
+                'SELECT preview_json FROM pt.version_provisional_result WHERE version_id=:v',
+            ),
+            {'v': version_id},
+        )
+        if not raw:
+            return None
+        parsed = json.loads(raw)
+        normalized, _blockers = financial_snapshot_readiness(
+            parsed if isinstance(parsed, dict) else None,
+        )
+        return normalized
+
     def _ensure_provisional_version(self, case_id: UUID, draft_id: UUID, revision: str) -> dict:
         row = self.session.execute(
             text(
@@ -190,10 +207,39 @@ class ApprovalSubmissionService:
             },
         ).mappings().first()
         if row:
+            version_id = str(row['version_id'])
+            if not self._provisional_preview_normalized(version_id):
+                state = self.scenarios.current_state(draft_id)
+                saved_preview = _financial_preview_dict_for_submit_preview(
+                    self.session,
+                    case_id,
+                    draft_id,
+                    state,
+                    None,
+                    opportunity_reader=self.opportunity_reader,
+                )
+                if saved_preview:
+                    raise HTTPException(
+                        409,
+                        {
+                            'ready': False,
+                            'blockers': [
+                                'Provisional pricing version for this saved revision has an incomplete '
+                                'financial snapshot from a prior capture. Save Draft to advance the saved '
+                                'revision, then submit again.',
+                            ],
+                            'version_id': version_id,
+                            'phase': 'ensure_provisional_version',
+                        },
+                    )
             return dict(row)
-        snap = SnapshotPreparationService(self.session, self.principal)
-        candidate = snap.prepare(case_id, revision)
-        captured = snap.persist(candidate)
+        snap = SnapshotPreparationService(
+            self.session,
+            self.principal,
+            opportunity_reader=self.opportunity_reader,
+        )
+        candidate = snap.prepare(case_id, revision, use_nested_transaction=False)
+        captured = snap.persist(candidate, use_nested_transaction=False)
         return dict(captured)
 
     def _case_header_row(self, case_id: UUID) -> dict | None:
@@ -233,6 +279,36 @@ class ApprovalSubmissionService:
         except Exception:
             return None
 
+    def _submit_trace(self, phase: str, case_id: UUID, **fields) -> None:
+        settings = get_settings()
+        if settings.app_env != 'development' and not __import__('os').environ.get('PT_DEBUG_TRACE'):
+            return
+        parts = [f'phase={phase}', f'case_id={case_id}']
+        for key, value in fields.items():
+            parts.append(f'{key}={value}')
+        log.info('[PT-submit-trace] %s', ' '.join(parts))
+
+    def _authoritative_submit_financial(
+        self,
+        case_id: UUID,
+        draft_id,
+        state: dict,
+        version_row: dict,
+    ) -> dict:
+        normalized = self._provisional_preview_normalized(str(version_row['version_id']))
+        if not normalized:
+            normalized = _financial_preview_dict_for_submit_preview(
+                self.session,
+                case_id,
+                draft_id,
+                state,
+                version_row,
+                opportunity_reader=self.opportunity_reader,
+            )
+        if not normalized:
+            raise HTTPException(409, 'Submitted version financial snapshot unavailable')
+        return normalized
+
     def submit(self, case_id: UUID) -> dict:
         if not self.writes.contract_available():
             raise HTTPException(
@@ -248,6 +324,7 @@ class ApprovalSubmissionService:
             )
         settings = get_settings()
         with price_transaction(self.session):
+            self._submit_trace('transaction_begin', case_id)
             draft_row = self.scope.repo.draft(case_id)
             if not draft_row:
                 raise HTTPException(404, 'Working Draft not found')
@@ -264,9 +341,25 @@ class ApprovalSubmissionService:
             draft_id = self.scope.scope(case_id, write=True)
             state = self.scenarios.current_state(draft_id)
             revision = current_revision(state)
+            self._submit_trace(
+                'draft_locked',
+                case_id,
+                draft_id=draft_id,
+                revision=revision,
+                saved_revision=state['draft'].get('saved_revision'),
+            )
             version_row = self._ensure_provisional_version(case_id, UUID(str(draft_id)), revision)
+            self._submit_trace(
+                'provisional_version_resolved',
+                case_id,
+                version_id=version_row.get('version_id'),
+                version_status=version_row.get('version_status'),
+            )
             sub_ctx = self._submission_context(case_id, draft_id, state, version_row)
             blockers = assess_business_submission_blockers(sub_ctx)
+            blockers.extend(
+                draft_assumption_blockers({key: state['draft'].get(key) for key in ASSUMPTIONS}),
+            )
             fin_ctx = resolve_draft_financial_context(
                 self.session,
                 case_id,
@@ -281,11 +374,28 @@ class ApprovalSubmissionService:
                             or 'Regional COLA must be configured for this renewal region',
                         )
             if blockers:
-                raise HTTPException(409, {'ready': False, 'blockers': blockers})
+                self._submit_trace('business_blockers', case_id, blockers=len(blockers))
+                raise HTTPException(409, {'ready': False, 'blockers': blockers, 'phase': 'business_governance'})
 
-            preview = _preview_financial(self._load_snapshot_preview(str(version_row['version_id'])))
+            normalized_financial = self._authoritative_submit_financial(
+                case_id,
+                draft_id,
+                state,
+                version_row,
+            )
+            preview = _preview_financial(normalized_financial)
+            self._submit_trace(
+                'financial_snapshot_resolved',
+                case_id,
+                total_revenue=str(preview['total_revenue']),
+                total_cost=str(preview['total_cost']),
+            )
             if preview['total_cost'] <= 0 or preview['total_revenue'] <= 0:
-                raise HTTPException(409, 'Submitted financial snapshot is incomplete')
+                self._submit_trace('financial_incomplete', case_id)
+                raise HTTPException(
+                    409,
+                    {'ready': False, 'detail': 'Submitted financial snapshot is incomplete', 'phase': 'financial_validation'},
+                )
 
             gov_versions = self.governance.effective_versions()
             if len(gov_versions) != 1:
@@ -464,6 +574,9 @@ class ApprovalSubmissionService:
                     dict(version_row) if version_row else None,
                 )
             blockers = assess_business_submission_blockers(sub_ctx)
+            blockers.extend(
+                draft_assumption_blockers({key: state['draft'].get(key) for key in ASSUMPTIONS}),
+            )
             with approval_sql_phase(log, 'provisional_snapshot', case_id, self.session):
                 preview_dict = _financial_preview_dict_for_submit_preview(
                     self.session,

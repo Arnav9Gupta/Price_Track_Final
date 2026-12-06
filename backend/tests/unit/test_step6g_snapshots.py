@@ -51,7 +51,9 @@ def test_snap_01_preserves_resource_provenance_and_assumptions():
     assert c.resources[0]['rate_source_ref']=='source'
     assert c.assumptions['hours_per_month']==D(160)
     assert c.source_draft_id and len(c.source_revision)==64 and c.captured_by
-    assert c.financial_preview['status']=='blocked' and not c.persistable
+    assert c.financial_preview['provisional_total_revenue'] is not None
+    assert 'Final approved GM/quote methodology unavailable' not in c.blockers
+    assert not c.persistable
     with pytest.raises(TypeError): c.resources[0]['notes']='overwritten'
 
 

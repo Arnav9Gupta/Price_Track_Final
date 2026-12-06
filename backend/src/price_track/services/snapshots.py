@@ -1,5 +1,5 @@
 """Immutable snapshot preparation and guarded provisional capture."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import MappingProxyType
@@ -15,6 +15,8 @@ from price_track.services.scenarios import (ASSUMPTIONS, RESOURCE_KEYS, current_
 from price_track.services.resources import ResourceService
 from price_track.db.transactions import price_transaction
 from price_track.repositories.versions import VersionRepository
+from price_track.services.draft_saved_calculation import DraftSavedCalculationService
+from price_track.services.financial_snapshot import financial_snapshot_readiness
 
 
 def freeze(value):
@@ -96,45 +98,124 @@ def prepare_candidate(state, case_id, actor, *, expected_revision, version_numbe
         for row in resources if any(row.get(k) is None for k in
             ('original_cost_rate','original_price_rate','effective_cost_rate',
              'effective_price_rate','rate_source_ref','rate_currency'))]
-    blockers = tuple(dict.fromkeys([
-        'Final approved GM/quote methodology unavailable',
-        *resource_blockers,
-        *financial_blockers,
-    ]))
+    # Provisional capture uses contribution-margin totals (preview_inputs / FIN Contract V2).
+    # Official quote / actual GM gates live in FinancialPreview.quote_blockers, not snapshot blockers.
+    blockers = tuple(dict.fromkeys([*resource_blockers, *financial_blockers]))
     return SnapshotCandidate(str(case_id), str(draft['draft_id']), revision,
         version_number, captured_at or datetime.now(timezone.utc), str(actor),
         freeze(assumptions), freeze(resources), freeze(costs), financial, blockers)
 
 
+def _financial_preview_as_dict(financial_preview: object) -> dict | None:
+    if financial_preview is None:
+        return None
+    if isinstance(financial_preview, MappingProxyType):
+        return {key: financial_preview[key] for key in financial_preview}
+    if isinstance(financial_preview, dict):
+        return dict(financial_preview)
+    return None
+
+
+def enrich_candidate_financial_from_saved_calculation(
+    session,
+    case_id,
+    state: dict,
+    candidate: SnapshotCandidate,
+    *,
+    opportunity_reader=None,
+) -> SnapshotCandidate:
+    """Align provisional capture with the durable Saved Calculation when inline preview is incomplete."""
+    raw = _financial_preview_as_dict(candidate.financial_preview)
+    normalized, blockers = financial_snapshot_readiness(raw)
+    if normalized and not blockers:
+        if raw != normalized:
+            return replace(candidate, financial_preview=freeze(normalized), blockers=())
+        return candidate
+    draft = state.get('draft') or {}
+    saved_revision = draft.get('saved_revision')
+    saved_at = draft.get('saved_at')
+    if not saved_revision or not saved_at:
+        return candidate
+    resolved = DraftSavedCalculationService(session, opportunity_reader).resolve(
+        UUID(str(case_id)),
+        UUID(str(draft['draft_id'])),
+        saved_revision=saved_revision,
+        saved_at=saved_at,
+    )
+    preview = resolved.get('financial_preview') if isinstance(resolved, dict) else None
+    saved_normalized, saved_blockers = financial_snapshot_readiness(
+        preview if isinstance(preview, dict) else None,
+    )
+    if not saved_normalized or saved_blockers:
+        return candidate
+    return replace(
+        candidate,
+        financial_preview=freeze(saved_normalized),
+        blockers=(),
+    )
+
+
 class SnapshotPreparationService:
-    def __init__(self, session, principal, repository=None, scope_service=None, version_repository=None):
+    def __init__(
+        self,
+        session,
+        principal,
+        repository=None,
+        scope_service=None,
+        version_repository=None,
+        *,
+        opportunity_reader=None,
+    ):
         self.session = session
         self.principal = principal
         self.repository = repository or ScenarioRepository(session)
         self.scope_service = scope_service or ResourceService(session, principal)
         self.versions = version_repository or VersionRepository(session)
+        self.opportunity_reader = opportunity_reader
 
-    def prepare(self, case_id, expected_revision):
+    def prepare(self, case_id, expected_revision, *, use_nested_transaction: bool = True):
         """Lock and inspect one consistent Price Track input graph; no INSERTs."""
-        with price_transaction(self.session):
+
+        def _run():
             draft_id = self.scope_service.scope(case_id)
             state = self.repository.current_state(draft_id)
-            return prepare_candidate(state, case_id, self.principal.user_id,
-                                     expected_revision=expected_revision)
+            return prepare_candidate(
+                state,
+                case_id,
+                self.principal.user_id,
+                expected_revision=expected_revision,
+            )
 
-    def persist(self, candidate):
+        if use_nested_transaction:
+            with price_transaction(self.session):
+                return _run()
+        return _run()
+
+    def persist(self, candidate, *, use_nested_transaction: bool = True):
         """Capture only a fresh saved draft, after the additive SQL contract is verified."""
         if not isinstance(candidate, SnapshotCandidate):
             raise HTTPException(422, 'A prepared snapshot candidate is required')
         try:
-            with price_transaction(self.session):
+
+            def _run():
                 if not self.versions.provisional_contract():
                     raise HTTPException(409, 'Provisional pricing-version migration is not applied')
                 draft_id = self.scope_service.scope(candidate.case_id, write=True)
                 self.versions.lock_case(candidate.case_id)
                 state = self.repository.current_state(draft_id)
-                fresh = prepare_candidate(state, candidate.case_id, self.principal.user_id,
-                                          expected_revision=candidate.source_revision)
+                fresh = prepare_candidate(
+                    state,
+                    candidate.case_id,
+                    self.principal.user_id,
+                    expected_revision=candidate.source_revision,
+                )
+                fresh = enrich_candidate_financial_from_saved_calculation(
+                    self.session,
+                    candidate.case_id,
+                    state,
+                    fresh,
+                    opportunity_reader=self.opportunity_reader,
+                )
                 if (fresh.source_draft_id.lower() != candidate.source_draft_id.lower()
                         or fresh.captured_by.lower() != candidate.captured_by.lower()):
                     raise HTTPException(409, 'Snapshot source or actor changed')
@@ -154,5 +235,10 @@ class SnapshotPreparationService:
                     int(captured['version_number']),
                 )
                 return captured
+
+            if use_nested_transaction:
+                with price_transaction(self.session):
+                    return _run()
+            return _run()
         except IntegrityError:
             raise HTTPException(409, 'Concurrent pricing-version capture conflict') from None

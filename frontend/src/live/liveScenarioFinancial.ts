@@ -2,7 +2,7 @@
 export const APPROVED_BENCH_PCT_LABEL = '5% (Step 6E)';
 
 const BENCH_BLOCKER =
-  'Snapshot bench assumption differs from the approved Step 6E 5% calculation';
+  'Snapshot bench assumption differs from the approved Step 6E 5% calculation (FIN-03)';
 
 export function isProvisionalPreviewBlocked(blockers: string[] | null | undefined): boolean {
   return Boolean(blockers?.length);

@@ -1,7 +1,9 @@
 from decimal import Decimal
 from uuid import UUID
 from datetime import date, datetime
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+
+from price_track.calculations.approved_core import BENCH_RATE
 
 
 class Opportunity(BaseModel):
@@ -42,6 +44,15 @@ class CreateCase(BaseModel):
     currency_code: str = Field(pattern=r'^[A-Z]{3}$')
     hours_per_month: Decimal = Field(gt=0, le=744, decimal_places=2)
     bench_loading_pct: Decimal = Field(ge=0, le=1, decimal_places=4)
+
+    @field_validator('bench_loading_pct')
+    @classmethod
+    def bench_matches_fin03_policy(cls, value: Decimal) -> Decimal:
+        if value != BENCH_RATE:
+            raise ValueError(
+                'bench_loading_pct must be 0.05 (FIN-03 approved Step 6E fixed bench loading policy)',
+            )
+        return value
 
 class PricingCase(BaseModel):
     case_id: UUID

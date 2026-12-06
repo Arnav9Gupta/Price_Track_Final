@@ -12,9 +12,11 @@ from sqlalchemy import text
 from price_track.repositories.scenarios import ASSUMPTIONS, ScenarioRepository
 from price_track.repositories.versions import json_value
 from price_track.schemas.financial import FinancialPreview
-from price_track.services.scenarios import cost_total, provisional, saved_rows
+from price_track.services.financial_snapshot import financial_snapshot_available
+from price_track.services.scenarios import cost_total, current_revision, provisional, saved_rows
 
 DRAFT_REVISION_SAVED = 'DraftRevisionSaved'
+DRAFT_SAVED = 'DraftSaved'
 
 
 def _assumptions_from_draft(draft: dict) -> dict:
@@ -139,17 +141,26 @@ class DraftSavedCalculationService:
         row = self.session.execute(
             text(
                 '''
-                SELECT TOP (1) details_json, occurred_at
+                SELECT TOP (1) details_json, occurred_at, event_type
                 FROM pt.case_event
-                WHERE case_id = :cid AND event_type = :etype
+                WHERE case_id = :cid
+                  AND event_type IN (:etype_rev, :etype_saved)
                   AND JSON_VALUE(
                       CASE WHEN ISJSON(details_json) = 1 THEN details_json ELSE N'{}' END,
                       '$.saved_revision'
                   ) = :rev
-                ORDER BY occurred_at DESC, event_id DESC
+                ORDER BY
+                  CASE WHEN event_type = :etype_rev THEN 0 ELSE 1 END,
+                  occurred_at DESC,
+                  event_id DESC
                 '''
             ),
-            {'cid': str(case_id), 'etype': DRAFT_REVISION_SAVED, 'rev': saved_revision},
+            {
+                'cid': str(case_id),
+                'etype_rev': DRAFT_REVISION_SAVED,
+                'etype_saved': DRAFT_SAVED,
+                'rev': saved_revision,
+            },
         ).mappings().first()
         if not row:
             return None
@@ -252,11 +263,24 @@ class DraftSavedCalculationService:
                 source = 'version_provisional' if preview is not None else source
             if preview is None:
                 preview = self._base_scenario_preview(case_id, draft_id, saved_revision)
-                source = 'base_scenario' if preview is not None else 'unavailable'
+                source = 'base_scenario' if preview is not None else source
+            if preview is None or not financial_snapshot_available(preview):
+                state = self.scenarios.current_state(draft_id, for_update=False)
+                if current_revision(state) == saved_revision:
+                    recomputed = preview_for_persisted_state(
+                        self.session,
+                        case_id,
+                        draft_id,
+                        state,
+                        opportunity_reader=self.opportunity_reader,
+                    )
+                    if recomputed is not None:
+                        preview = json_value(recomputed.model_dump())
+                        source = 'persisted_draft_graph'
         except Exception:
             preview = None
             source = 'unavailable'
-        available = preview is not None
+        available = financial_snapshot_available(preview)
         return {
             'saved_revision': saved_revision,
             'saved_at': saved_at,

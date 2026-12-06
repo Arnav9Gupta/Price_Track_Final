@@ -1,4 +1,5 @@
 """Explicit Save Draft; save metadata is excluded from Step 6F's revision."""
+import logging
 from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
@@ -12,6 +13,8 @@ from price_track.services.scenarios import current_revision
 from price_track.services.working_draft_revise import WorkingDraftReviseService
 from price_track.services.draft_saved_calculation import DraftSavedCalculationService
 from price_track.schemas.drafts import SavedCalculationResult
+
+_log = logging.getLogger('price_track.draft_save')
 
 
 class DraftSaveService:
@@ -101,7 +104,7 @@ class DraftSaveService:
                     occurred_at=saved['saved_at'],
                 )
                 try:
-                    DraftSavedCalculationService(self.session, self.opportunity_reader).capture_on_save(
+                    captured = DraftSavedCalculationService(self.session, self.opportunity_reader).capture_on_save(
                         case_id,
                         UUID(str(draft_id)),
                         state,
@@ -109,8 +112,18 @@ class DraftSaveService:
                         saved_at=saved['saved_at'],
                         actor_id=UUID(str(self.principal.user_id)),
                     )
+                    if not captured:
+                        _log.warning(
+                            'DraftRevisionSaved capture skipped case_id=%s draft_id=%s',
+                            case_id,
+                            draft_id,
+                        )
                 except Exception:
-                    pass
+                    _log.exception(
+                        'DraftRevisionSaved capture failed case_id=%s draft_id=%s',
+                        case_id,
+                        draft_id,
+                    )
                 saved_calc = DraftSavedCalculationService(
                     self.session, self.opportunity_reader,
                 ).resolve(

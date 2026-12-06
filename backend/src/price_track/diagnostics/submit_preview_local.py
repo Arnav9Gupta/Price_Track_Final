@@ -364,7 +364,19 @@ def run_submit_preview_diagnostics(
                 ),
             )
 
+        from price_track.diagnostics.financial_snapshot_diagnostics import run_financial_snapshot_stages
         from price_track.diagnostics.submit_preview_chain import run_submit_preview_chain_diagnostics
+
+        out('\n--- Saved Calculation / financial snapshot ---')
+        for fin_stage in run_financial_snapshot_stages(
+            case_id=case_id,
+            draft_id=UUID(str(draft_id)),
+            saved_revision=state['draft'].get('saved_revision'),
+            saved_at=state['draft'].get('saved_at'),
+            session=session,
+            opportunity_reader=reader,
+        ):
+            record(fin_stage)
 
         out('\n--- Isolated dependency-chain probes (fresh sessions) ---')
         chain_results = run_submit_preview_chain_diagnostics(

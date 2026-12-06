@@ -9,8 +9,13 @@
 */
 SET XACT_ABORT ON;
 
-IF DB_NAME() <> N'PriceTrack_Dev'
-    THROW 59201, N'Wrong database for Step 6G-P3 abandon contract', 1;
+DECLARE @AllowDisposableIntegrationTarget bit = 0; /* TEST ONLY: allow PriceTrack_P3_Integration_Test */
+
+IF DB_NAME() = N'PriceTrack_Dev'
+   OR (@AllowDisposableIntegrationTarget = 1 AND DB_NAME() = N'PriceTrack_P3_Integration_Test')
+    /* allowed */
+ELSE
+    THROW 59201, N'Wrong database for Step 6G-P3 abandon contract (PriceTrack_Dev or integration copy only).', 1;
 
 DECLARE @CONFIRM_APPLY bit = 0;
 
@@ -45,9 +50,12 @@ BEGIN TRY
     RETURNS bit
     AS
     BEGIN
-        /* 1 = incomplete / abandon-eligible; 0 = complete (must not abandon). Mirrors financial_snapshot_readiness. */
-        IF @preview_json IS NULL OR ISJSON(@preview_json) <> 1
-            RETURN 1;
+        /*
+          1 = confirmed blocked / incomplete (abandon eligible).
+          0 = complete OR ambiguous / unsupported (do not abandon — fail closed).
+        */
+        IF @blockers_json IS NOT NULL AND ISJSON(@blockers_json) <> 1
+            RETURN 0;
 
         IF @blockers_json IS NOT NULL AND ISJSON(@blockers_json) = 1
         BEGIN
@@ -58,6 +66,26 @@ BEGIN TRY
             )
                 RETURN 1;
         END;
+
+        IF @preview_json IS NULL
+            RETURN 1;
+
+        IF ISJSON(@preview_json) <> 1
+            RETURN 1;
+
+        IF LOWER(ISNULL(JSON_VALUE(@preview_json, ''$.status''), N'''')) = N''blocked''
+            RETURN 1;
+
+        IF LOWER(ISNULL(JSON_VALUE(@preview_json, ''$.preview_available''), N'''')) = N''false''
+            RETURN 1;
+
+        IF ISJSON(JSON_QUERY(@preview_json, ''$.blockers'')) = 1
+           AND EXISTS (
+                SELECT 1
+                FROM OPENJSON(JSON_QUERY(@preview_json, ''$.blockers'')) AS pb
+                WHERE NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(max), pb.[value]))), N'''') IS NOT NULL
+           )
+            RETURN 1;
 
         DECLARE @rev nvarchar(128) = COALESCE(
             JSON_VALUE(@preview_json, ''$.provisional_total_revenue''),
@@ -72,8 +100,15 @@ BEGIN TRY
             JSON_VALUE(@preview_json, ''$.financial_preview.total_cost'')
         );
 
-        IF TRY_CONVERT(decimal(38, 10), @rev) IS NULL
-           OR TRY_CONVERT(decimal(38, 10), @cost) IS NULL
+        IF TRY_CONVERT(decimal(38, 10), @rev) IS NOT NULL
+           AND TRY_CONVERT(decimal(38, 10), @cost) IS NOT NULL
+            RETURN 0;
+
+        IF JSON_VALUE(@preview_json, ''$.provisional_total_revenue'') IS NOT NULL
+           OR JSON_VALUE(@preview_json, ''$.total_revenue'') IS NOT NULL
+           OR JSON_VALUE(@preview_json, ''$.financial_preview'') IS NOT NULL
+           OR JSON_VALUE(@preview_json, ''$.regions'') IS NOT NULL
+           OR JSON_VALUE(@preview_json, ''$.provisional_regions'') IS NOT NULL
             RETURN 1;
 
         RETURN 0;
@@ -215,6 +250,9 @@ BEGIN TRY
         IF pt.fn_p3_abandon_contract_active() <> 1
             THROW 59207, N''P3 abandon contract is not active'', 1;
 
+        IF @@TRANCOUNT = 0 OR XACT_STATE() <> 1
+            THROW 59208, N''Abandon procedure requires an active committable caller-owned transaction'', 1;
+
         IF NOT EXISTS (
             SELECT 1
             FROM pt.pricing_version AS pv WITH (UPDLOCK, HOLDLOCK)
@@ -230,6 +268,10 @@ BEGIN TRY
                   WHERE ar.version_id = pv.version_id
               )
               AND NOT EXISTS (SELECT 1 FROM pt.version_financial_result fr WHERE fr.version_id = pv.version_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM pt.pricing_version AS superseder
+                  WHERE superseder.supersedes_version_id = pv.version_id
+              )
         )
             THROW 59202, N''Abandon denied: version is not an unsubmitted provisional capture'', 1;
 
@@ -239,11 +281,16 @@ BEGIN TRY
             WHERE vpr.version_id = @version_id
               AND pt.fn_provisional_snapshot_incomplete(vpr.preview_json, vpr.blockers_json) = 1
         )
-            THROW 59203, N''Abandon denied: provisional snapshot is complete'', 1;
+            THROW 59203, N''Abandon denied: provisional snapshot is complete or requires manual review'', 1;
 
         IF OBJECT_ID(N''pt.notification_event'', N''U'') IS NOT NULL
            AND EXISTS (SELECT 1 FROM pt.notification_event ne WHERE ne.version_id = @version_id)
             THROW 59206, N''Abandon denied: downstream notification dependency exists'', 1;
+
+        IF OBJECT_ID(N''pt.case_event'', N''U'') IS NOT NULL
+           AND COL_LENGTH(N''pt.case_event'', N''version_id'') IS NOT NULL
+           AND EXISTS (SELECT 1 FROM pt.case_event ce WHERE ce.version_id = @version_id)
+            THROW 59209, N''Abandon denied: case_event rows reference this version_id'', 1;
 
         EXEC sp_set_session_context @key=N''pt_allow_provisional_abandon'', @value=1, @read_only=0;
 

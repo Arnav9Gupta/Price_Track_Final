@@ -8,6 +8,7 @@ def test_fin03_apply_defaults_to_dry_run():
     sql = (MIGRATIONS / 'local_dev_working_draft_fin03_assumptions_apply.sql').read_text(encoding='utf-8')
     assert '@Execute bit = 0' in sql
     assert 'db782c22-9dfd-5746-9a6b-ef1ed00ef714' in sql
+    assert '@AllowDisposableIntegrationTarget' in sql
 
 
 def test_fin03_dry_run_creates_no_objects_before_execute_gate():

@@ -141,7 +141,9 @@ def test_p2_t01_complete_provisional_capture():
     assert preview['status'] == 'blocked'
     assert preview['provisional_total_cost'] is not None
     assert str(preview['projected_onshore_gm_pct']) == '0.35'
-    assert json.loads(financial['blockers_json'])
+    blockers = json.loads(financial['blockers_json'])
+    assert isinstance(blockers, list)
+    assert 'Final approved GM/quote methodology unavailable' not in blockers
     assert 'version_financial_result' not in session.rows
     assert 'submitted_at' not in header and 'governance_version_id' not in header
 

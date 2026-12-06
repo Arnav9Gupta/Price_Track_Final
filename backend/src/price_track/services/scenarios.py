@@ -12,7 +12,11 @@ from price_track.repositories.scenarios import ScenarioRepository, ASSUMPTIONS, 
 from price_track.repositories.resources import COLUMNS as DRAFT_RESOURCE_COLUMNS
 from price_track.services.resources import ResourceService
 from price_track.services.financial import preview_inputs
-from price_track.calculations.approved_core import BENCH_RATE
+from price_track.calculations.approved_core import CALCULATION_REVISION_LABEL
+from price_track.calculations.financial_assumptions import (
+    calculation_revision_metadata_warning,
+    draft_assumption_blockers,
+)
 from price_track.calculations.saved_additional_costs import aggregate_saved_costs, APPROVED_COST_CODES
 from price_track.schemas.scenarios import ScenarioCost, ScenarioLine
 from price_track.uuid_canonical import coerce_uuid
@@ -145,17 +149,28 @@ def provisional(
         )
     except (ValueError,ValidationError,HTTPException):
         return None,['Invalid or incomplete snapshot financial inputs']
-    unsupported=[]
-    if assumptions['currency_code']!='USD':unsupported.append('Snapshot reporting currency requires an approved FX source')
-    if assumptions['bench_loading_pct']!=BENCH_RATE:unsupported.append('Snapshot bench assumption differs from the approved Step 6E 5% calculation')
+    unsupported = list(draft_assumption_blockers(assumptions))
     if unsupported:
         # Never let the fixed-policy engine silently ignore a saved assumption.
-        for field in ('provisional_regions','provisional_bench_cost','saved_additional_cost','saved_cost_items',
-            'provisional_total_cost','provisional_total_revenue','provisional_overall_cm_pct'):
-            setattr(preview,field,None)
+        for field in (
+            'provisional_regions',
+            'provisional_bench_cost',
+            'saved_additional_cost',
+            'saved_cost_items',
+            'provisional_total_cost',
+            'provisional_total_revenue',
+            'provisional_overall_cm_pct',
+        ):
+            setattr(preview, field, None)
         preview.blockers.extend(unsupported)
-    preview.warnings.append('Recalculated with the current Step 6E engine using saved inputs; no achieved GM or final quote is asserted')
-    return preview,preview.blockers
+    revision_warning = calculation_revision_metadata_warning(assumptions.get('calculation_revision'))
+    if revision_warning:
+        preview.warnings.append(revision_warning)
+    preview.warnings.append(
+        f'Recalculated with {CALCULATION_REVISION_LABEL} using saved inputs; '
+        'no achieved GM or final quote is asserted',
+    )
+    return preview, preview.blockers
 
 
 class ScenarioService:

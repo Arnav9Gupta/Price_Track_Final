@@ -9,7 +9,9 @@ from typing import Literal
 
 from price_track.calculations.workbook import EffortInputs, effort, require_decimal, contribution_margin
 
-BENCH_RATE = Decimal('0.05')  # FIN-03 confirmed
+BENCH_RATE = Decimal('0.05')  # FIN-03 confirmed Step 6E bench loading (fixed policy rate)
+# Label stored on new working drafts / captured versions; legacy PROVISIONAL-UNVERIFIED-* rows are metadata only.
+CALCULATION_REVISION_LABEL = 'STEP6E-APPROVED-CORE-FIN03'
 ONSHORE_GM_TARGET = Decimal('0.35')
 OFFSHORE_GM_TARGET = Decimal('0.40')
 ANNUAL_HOURS = Decimal('1920')  # 160 hours/month × 12 months

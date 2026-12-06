@@ -1,14 +1,20 @@
 import { fT, money } from '../domain/format';
 import { formatLiveCm, parseLiveFinancial } from './liveFinancial';
+import { describeSnapshotFinancialUnavailable } from './liveScenarioFinancial';
 
 export function formatLiveSavedCalculation(
   savedFinancial: Record<string, unknown> | null | undefined,
   draftSavedAt: string | null | undefined,
 ): string {
   if (!draftSavedAt) return 'No saved calculation yet.';
-  const fin = parseLiveFinancial(savedFinancial ?? null);
+  const raw = savedFinancial ?? null;
+  const blockerList = Array.isArray((raw as { blockers?: unknown })?.blockers)
+    ? ((raw as { blockers: string[] }).blockers ?? [])
+    : [];
+  const fin = parseLiveFinancial(raw);
   if (!fin || fin.provisionalRevenue == null) {
-    return `Saved draft revision on file · saved ${fT(draftSavedAt)} · financial snapshot unavailable`;
+    const detail = describeSnapshotFinancialUnavailable(blockerList.length ? blockerList : fin?.blockers);
+    return `Saved draft revision on file · saved ${fT(draftSavedAt)} · ${detail}`;
   }
   const rev = money(Math.round(fin.provisionalRevenue));
   const cm =

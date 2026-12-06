@@ -69,13 +69,33 @@ def missing_financial_fields(normalized: dict | None) -> list[str]:
     return missing
 
 
+def _collect_preview_blockers(raw: dict | None) -> list[str]:
+    if not raw or not isinstance(raw, dict):
+        return []
+    nested = raw.get('financial_preview')
+    sources = [raw]
+    if isinstance(nested, dict):
+        sources.append(nested)
+    blockers: list[str] = []
+    for item in sources:
+        values = item.get('blockers')
+        if isinstance(values, list):
+            blockers.extend(str(v) for v in values if v)
+    return list(dict.fromkeys(blockers))
+
+
 def financial_snapshot_readiness(raw: dict | None) -> tuple[dict | None, list[str]]:
     """Return normalized snapshot and human-readable blockers (empty if ready)."""
+    preview_blockers = _collect_preview_blockers(raw)
     normalized = normalize_financial_snapshot_dict(raw)
     if normalized is None:
+        if preview_blockers:
+            return None, preview_blockers
         return None, ['Financial snapshot unavailable for the saved draft revision']
     missing = missing_financial_fields(normalized)
     if missing:
+        if preview_blockers:
+            return None, preview_blockers
         return None, [
             'Saved Calculation financial snapshot is incomplete '
             f'(missing: {", ".join(missing)})',

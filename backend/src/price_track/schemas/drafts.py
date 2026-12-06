@@ -13,7 +13,13 @@ class SavedCalculationResult(BaseModel):
     saved_at: datetime | None = None
     financial_preview: dict[str, Any] | None = None
     available: bool = False
-    source: Literal['case_event', 'version_provisional', 'base_scenario', 'unavailable'] = 'unavailable'
+    source: Literal[
+        'case_event',
+        'version_provisional',
+        'base_scenario',
+        'persisted_draft_graph',
+        'unavailable',
+    ] = 'unavailable'
 
 
 class SaveDraftResult(BaseModel):

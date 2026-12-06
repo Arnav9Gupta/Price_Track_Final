@@ -187,7 +187,9 @@ def test_preview_blocker_when_saved_calculation_missing():
         payload = svc.preview(case_id)
 
     assert payload['ready'] is False
-    assert any('Saved Calculation' in b for b in payload['blockers'])
+    assert any(
+        'Saved Calculation' in b or 'Financial snapshot' in b for b in payload['blockers']
+    )
 
 
 def test_run_diagnostics_continues_without_captured_version(capsys):

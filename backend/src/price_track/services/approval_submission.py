@@ -32,6 +32,10 @@ from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
 from price_track.services.draft_financial_context import resolve_draft_financial_context
 from price_track.services.draft_saved_calculation import DraftSavedCalculationService
+from price_track.services.financial_snapshot import (
+    financial_snapshot_readiness,
+    normalize_financial_snapshot_dict,
+)
 from price_track.services.snapshots import SnapshotPreparationService
 from price_track.services.approval_workflow_labels import workflow_status_for_active_step
 from price_track.services.approval_workflow_notify import ApprovalWorkflowNotifier
@@ -61,7 +65,11 @@ def _financial_preview_dict_for_submit_preview(
         )
         if not raw:
             return None
-        return json.loads(raw)
+        parsed = json.loads(raw)
+        normalized, _blockers = financial_snapshot_readiness(
+            parsed if isinstance(parsed, dict) else None,
+        )
+        return normalized
     draft = state.get('draft') or {}
     saved_revision = draft.get('saved_revision')
     saved_at = draft.get('saved_at')
@@ -74,30 +82,34 @@ def _financial_preview_dict_for_submit_preview(
         saved_at=saved_at,
     )
     preview = resolved.get('financial_preview') if isinstance(resolved, dict) else None
-    return preview if isinstance(preview, dict) else None
+    if not isinstance(preview, dict):
+        return None
+    normalized, _blockers = financial_snapshot_readiness(preview)
+    return normalized
 
 
 def _preview_financial(snapshot_preview: dict | None) -> dict:
-    if not snapshot_preview:
+    normalized = normalize_financial_snapshot_dict(snapshot_preview)
+    if not normalized:
         raise HTTPException(409, 'Submitted version financial snapshot unavailable')
-    regions = snapshot_preview.get('provisional_regions') or {}
+    regions = normalized.get('provisional_regions') or {}
     on = regions.get('Onshore') or {}
     off = regions.get('Offshore') or {}
     return {
         'onshore_cost': Decimal(str(on.get('resource_cost', 0) or 0)),
         'offshore_cost': Decimal(str(off.get('resource_cost', 0) or 0)),
-        'bench_cost': Decimal(str(snapshot_preview.get('provisional_bench_cost', 0) or 0)),
-        'additional_cost': Decimal(str(snapshot_preview.get('saved_additional_cost', 0) or 0)),
-        'total_cost': Decimal(str(snapshot_preview.get('provisional_total_cost', 0) or 0)),
-        'total_revenue': Decimal(str(snapshot_preview.get('provisional_total_revenue', 0) or 0)),
+        'bench_cost': Decimal(str(normalized.get('provisional_bench_cost', 0) or 0)),
+        'additional_cost': Decimal(str(normalized.get('saved_additional_cost', 0) or 0)),
+        'total_cost': Decimal(str(normalized.get('provisional_total_cost', 0) or 0)),
+        'total_revenue': Decimal(str(normalized.get('provisional_total_revenue', 0) or 0)),
         'overall_cm_pct': (
-            Decimal(str(snapshot_preview['provisional_overall_cm_pct']))
-            if snapshot_preview.get('provisional_overall_cm_pct') is not None
+            Decimal(str(normalized['provisional_overall_cm_pct']))
+            if normalized.get('provisional_overall_cm_pct') is not None
             else None
         ),
         'total_projected_gm_pct': (
-            Decimal(str(snapshot_preview['actual_overall_gm_pct']))
-            if snapshot_preview.get('actual_overall_gm_pct') is not None
+            Decimal(str(normalized['actual_overall_gm_pct']))
+            if normalized.get('actual_overall_gm_pct') is not None
             else Decimal('0')
         ),
         'projected_onshore_gm_pct': Decimal('0.35'),
@@ -465,10 +477,25 @@ class ApprovalSubmissionService:
                 if version_row:
                     blockers.append('Submitted version provisional financial snapshot is unavailable')
                 else:
-                    blockers.append(
-                        'Durable Saved Calculation is required for submit preview '
-                        '(explicit Save Draft revision event)',
+                    resolved = DraftSavedCalculationService(
+                        self.session,
+                        self.opportunity_reader,
+                    ).resolve(
+                        case_id,
+                        UUID(str(draft_id)),
+                        saved_revision=state['draft'].get('saved_revision'),
+                        saved_at=state['draft'].get('saved_at'),
                     )
+                    _, fin_blockers = financial_snapshot_readiness(
+                        resolved.get('financial_preview') if isinstance(resolved, dict) else None,
+                    )
+                    if fin_blockers:
+                        blockers.extend(fin_blockers)
+                    else:
+                        blockers.append(
+                            'Durable Saved Calculation is required for submit preview '
+                            '(explicit Save draft revision with captured financial preview)',
+                        )
                 case_row = None
                 with approval_sql_phase(log, 'case_header', case_id, self.session):
                     case_row = self._case_header_row(case_id)
@@ -482,7 +509,21 @@ class ApprovalSubmissionService:
                     'ready': False,
                     'route': None,
                 }
-            financial_preview = _preview_financial(preview_dict)
+            normalized_preview, fin_blockers = financial_snapshot_readiness(preview_dict)
+            if fin_blockers:
+                blockers.extend(fin_blockers)
+                case_row = self._case_header_row(case_id)
+                return {
+                    'case_id': str(case_id),
+                    'case_display_id': case_row.get('case_display_id') if case_row else None,
+                    'proposal_number': case_row.get('proposal_number') if case_row else None,
+                    'version_id': str(version_row['version_id']) if version_row else None,
+                    'captured_pricing_version': bool(version_row),
+                    'blockers': blockers,
+                    'ready': False,
+                    'route': None,
+                }
+            financial_preview = _preview_financial(normalized_preview)
             with approval_sql_phase(log, 'case_header', case_id, self.session):
                 case_row = self._case_header_row(case_id)
             revenue = self._opportunity_amount(case_row['opportunity_id'] if case_row else None)

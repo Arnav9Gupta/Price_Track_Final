@@ -15,8 +15,13 @@
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
-IF DB_NAME() <> N'PriceTrack_Dev'
-    THROW 59111, N'This script must run on PriceTrack_Dev only.', 1;
+DECLARE @AllowDisposableIntegrationTarget bit = 0; /* TEST ONLY: allow PriceTrack_P3_Integration_Test */
+
+IF DB_NAME() = N'PriceTrack_Dev'
+   OR (@AllowDisposableIntegrationTarget = 1 AND DB_NAME() = N'PriceTrack_P3_Integration_Test')
+    /* allowed */
+ELSE
+    THROW 59111, N'This script must run on PriceTrack_Dev or the disposable integration copy only.', 1;
 
 IF OBJECT_ID(N'dbo.pt_fin03_assumption_backup', N'U') IS NULL
     THROW 59112, N'Backup table dbo.pt_fin03_assumption_backup does not exist.', 1;

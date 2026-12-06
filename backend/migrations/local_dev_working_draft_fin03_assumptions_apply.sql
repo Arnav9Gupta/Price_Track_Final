@@ -10,8 +10,13 @@
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
-IF DB_NAME() <> N'PriceTrack_Dev'
-    THROW 59101, N'This script must run on PriceTrack_Dev only.', 1;
+DECLARE @AllowDisposableIntegrationTarget bit = 0; /* TEST ONLY: allow PriceTrack_P3_Integration_Test */
+
+IF DB_NAME() = N'PriceTrack_Dev'
+   OR (@AllowDisposableIntegrationTarget = 1 AND DB_NAME() = N'PriceTrack_P3_Integration_Test')
+    /* allowed */
+ELSE
+    THROW 59101, N'This script must run on PriceTrack_Dev or the disposable integration copy only.', 1;
 
 /* --- Parameters (edit in SSMS) --- */
 DECLARE @CaseId uniqueidentifier = 'db782c22-9dfd-5746-9a6b-ef1ed00ef714';

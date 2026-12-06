@@ -42,9 +42,27 @@ def test_p3_contract_function_requires_sp_and_enabled_triggers():
 
 
 def test_p3_incomplete_allows_zero_decimal_revenue_cost():
-    assert '<= 0' not in P3_APPLY.split('fn_provisional_snapshot_incomplete')[1].split('fn_p3_abandon_contract_active')[0]
-    assert 'total_revenue' in P3_APPLY
-    assert 'provisional_total_cost' in P3_APPLY
+    fn_body = P3_APPLY.split('fn_provisional_snapshot_incomplete')[1].split('fn_p3_abandon_contract_active')[0]
+    assert '<= 0' not in fn_body
+    assert 'ambiguous' in fn_body.lower() or 'fail closed' in fn_body.lower()
+    assert 'preview_available' in fn_body
+
+
+def test_p3_sp_requires_caller_transaction():
+    assert '59208' in P3_APPLY
+    assert 'XACT_STATE()' in P3_APPLY
+    assert '@@TRANCOUNT = 0' in P3_APPLY
+
+
+def test_p3_allow_disposable_integration_target():
+    assert '@AllowDisposableIntegrationTarget' in P3_APPLY
+    assert 'PriceTrack_P3_Integration_Test' in P3_APPLY
+
+
+def test_p3_sp_checks_case_event_and_supersedes():
+    assert '59209' in P3_APPLY
+    assert 'case_event' in P3_APPLY
+    assert 'supersedes_version_id' in P3_APPLY
 
 
 def test_p3_preview_is_read_only_inspection():

@@ -1,31 +1,33 @@
 import { useMemo, useState } from 'react';
-import { money, pc, esc, fT } from '../../domain/format';
+import { money, esc } from '../../domain/format';
 import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
 import { isRenewal } from '../../domain/deckHelpers';
 import { latest } from '../../domain/permissions';
-import { valueRoleLabel as vaRoleLabel } from '../../domain/valueApproval';
 import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../../domain/types';
 import type { AppDataMode, LiveCaseBundle } from '../../context/AppDataContext';
 import type { VersionApprovalDetail } from '../../live/liveApprovalByVersion';
 import { routeForVersionDetail } from '../../live/liveApprovalByVersion';
 import { liveMyApprovalStep, pendingRequestId } from '../../live/liveApprovalRoute';
+import { caseUserLabel } from '../../domain/caseDisplay';
 import { FinancialSummary } from '../case/FinancialSummary';
 import { RenewalWorkspace } from '../case/RenewalWorkspace';
 import { CollapsibleSection } from './CollapsibleSection';
-import { OpportunityDetailShell } from './OpportunityDetailShell';
+import { OpportunityDetailShell, RoleKpiMetric } from './OpportunityDetailShell';
 import { WorkflowStatusTracker } from './WorkflowStatusTracker';
+import { RoleCaseSummary } from './RoleCaseSummary';
+import { approvalWorkflowStages, formatDeviationLine, pricingDeviationRows } from './roleWorkspaceHelpers';
 
 function pickReviewVersion(
   c: PricingCase,
   detailsByVersion: Record<number, VersionApprovalDetail | null> | null | undefined,
 ): Version {
   const ordered = [...c.vs].sort((a, b) => b.n - a.n);
-  for (const v of ordered) {
-    const d = detailsByVersion?.[v.n];
+  for (const ver of ordered) {
+    const d = detailsByVersion?.[ver.n];
     if (d?.request && ['Pending', 'Approved', 'ChangesRequested'].includes(String(d.request.status ?? ''))) {
-      return v;
+      return ver;
     }
-    if (v.state === 'Submitted' || v.state === 'Approved' || v.state === 'Returned') return v;
+    if (ver.state === 'Submitted' || ver.state === 'Approved' || ver.state === 'Returned') return ver;
   }
   return latest(c);
 }
@@ -40,6 +42,7 @@ export function PricingApprovalReviewPage({
   liveCaseBundle,
   sessionUserId,
   onBack,
+  onClose,
   onDecide,
 }: {
   c: PricingCase;
@@ -51,6 +54,7 @@ export function PricingApprovalReviewPage({
   liveCaseBundle: LiveCaseBundle | null;
   sessionUserId: string | null | undefined;
   onBack: () => void;
+  onClose: () => void;
   onDecide: (d: 'Approved' | 'Returned' | 'Rejected', reason: string) => void;
 }) {
   const detailsByVersion =
@@ -60,10 +64,7 @@ export function PricingApprovalReviewPage({
   const route = routeForVersionDetail(detail, reviewV.n) ?? reviewV.approvalSnapshot ?? c.route;
   const approvalDetail = detail as Parameters<typeof liveMyApprovalStep>[0];
   const myStep = mode === 'live' ? liveMyApprovalStep(approvalDetail, sessionUserId) : null;
-  const canAct =
-    mode === 'live'
-      ? Boolean(myStep && pendingRequestId(approvalDetail))
-      : false;
+  const canAct = mode === 'live' ? Boolean(myStep && pendingRequestId(approvalDetail)) : false;
   const [comments, setComments] = useState('');
   const renewal = isRenewal(c);
 
@@ -77,52 +78,92 @@ export function PricingApprovalReviewPage({
   const cost = fin?.total_cost != null ? Number(fin.total_cost) : null;
   const cm = fin?.contribution_margin_pct != null ? Number(fin.contribution_margin_pct) : null;
 
-  const statusLabel =
-    detail?.request?.status === 'Pending'
-      ? `V${reviewV.n} · Pending approval`
-      : detail?.request?.status
-        ? `V${reviewV.n} · ${detail.request.status}`
-        : `V${reviewV.n} · ${reviewV.state}`;
+  const reviewSubmitted =
+    reviewV.state !== 'Draft' || Boolean(detail?.request?.status && detail.request.status !== 'Draft');
+  const activeRouteStep = route?.steps?.find((s) => !s.dec);
+  const assignedReviewer =
+    activeRouteStep?.who && String(activeRouteStep.who).trim() && activeRouteStep.who !== 'Assigned reviewer'
+      ? String(activeRouteStep.who)
+      : null;
+
+  const deviations = pricingDeviationRows(c, reviewV.n);
+  const workflowSteps = approvalWorkflowStages(c, route, reviewSubmitted, assignedReviewer);
+
+  const summaryExtra = [
+    ...(reviewSubmitted && reviewV.by
+      ? [{ label: 'Submitted by', value: esc(reviewV.by) }]
+      : []),
+    ...(assignedReviewer ? [{ label: 'Assigned reviewer', value: esc(assignedReviewer) }] : []),
+  ];
+
+  const readOnlyBanner = !canAct
+    ? 'No active approval action is assigned to you for this opportunity.'
+    : null;
 
   return (
-    <OpportunityDetailShell title="Pricing Approval Review" statusLabel={statusLabel} onBack={onBack}>
-      <div className="role-opp-meta-grid">
-        <MetaField label="Proposal number" value={c.prop || '—'} />
-        <MetaField label="Submitted by" value={reviewV.by || c.est || '—'} />
-        <MetaField
-          label="Assigned reviewer"
-          value={route?.steps?.find((s) => !s.dec)?.who ?? (myStep ? user.name : '—')}
-        />
-      </div>
-
-      <div className="role-opp-summary-row">
-        <SummaryCard title="Revenue" value={revenue != null && Number.isFinite(revenue) ? displayMoney(revenue) : '—'} />
-        <SummaryCard title="Cost" value={cost != null && Number.isFinite(cost) ? displayMoney(cost) : '—'} />
-        <SummaryCard title="CM %" value={cm != null && Number.isFinite(cm) ? displayPcFraction(cm) : '—'} />
-      </div>
+    <OpportunityDetailShell
+      pageTitle="Pricing Approval Review"
+      c={c}
+      v={v}
+      displayVersion={reviewV}
+      headerMode="approval"
+      ariaLabel="Pricing approval review"
+      onBack={onBack}
+      onClose={onClose}
+      onHistory={() => document.getElementById('sec-rev')?.scrollIntoView({ block: 'start' })}
+      kpiStrip={
+        <>
+          <RoleKpiMetric label="Case reference" value={caseUserLabel(c, mode)} />
+          <RoleKpiMetric
+            label="Revenue"
+            value={revenue != null && Number.isFinite(revenue) ? displayMoney(revenue, mode) : '—'}
+          />
+          <RoleKpiMetric
+            label="Cost"
+            value={cost != null && Number.isFinite(cost) ? displayMoney(cost, mode) : '—'}
+          />
+          <RoleKpiMetric
+            label="CM %"
+            value={cm != null && Number.isFinite(cm) ? displayPcFraction(cm, mode) : '—'}
+          />
+          <span className="sp" />
+        </>
+      }
+      readOnlyBanner={readOnlyBanner}
+      footerStatus={
+        canAct
+          ? 'You are the assigned reviewer for the current approval stage.'
+          : 'Read-only — no approval action assigned to you.'
+      }
+      footerActions={
+        <>
+          <button type="button" className="btn er" disabled={!canAct} onClick={() => onDecide('Rejected', comments)}>
+            Reject
+          </button>
+          <button type="button" className="btn wa" disabled={!canAct} onClick={() => onDecide('Returned', comments)}>
+            Return for rework
+          </button>
+          <button type="button" className="btn p" disabled={!canAct} onClick={() => onDecide('Approved', comments)}>
+            Approve
+          </button>
+        </>
+      }
+    >
+      <RoleCaseSummary c={c} v={reviewV} user={user} mode={mode} variant="approval" extra={summaryExtra} />
 
       {route ? (
-        <div className="card in2 role-opp-route">
+        <div className="path-panel role-opp-route-panel">
           <b>Approval route</b>
-          <p className="mut">{esc(route.snap || route.pol || 'Governance route')}</p>
-          <WorkflowStatusTracker
-            steps={route.steps.map((s, i) => ({
-              key: `${s.role}-${i}`,
-              label: `${vaRoleLabel(s.role)} · ${esc(s.who)}${s.dec ? ` · ${s.dec.d}` : ''}`,
-              done: Boolean(s.dec),
-              current: !s.dec && route.steps.slice(0, i).every((x) => x.dec),
-            }))}
-          />
+          <p className="mut">{esc(route.snap || route.pol || 'Governance-driven route')}</p>
+          <WorkflowStatusTracker steps={workflowSteps} />
         </div>
-      ) : null}
-
-      {!canAct ? (
-        <p className="note i role-opp-readonly-banner">No active approval action is assigned to you for this opportunity.</p>
-      ) : null}
+      ) : (
+        <WorkflowStatusTracker steps={workflowSteps} />
+      )}
 
       {renewal ? (
         <>
-          <CollapsibleSection title="Regional COLA" id="sec-cola">
+          <CollapsibleSection title="Regional COLA" id="sec-cola" iconKey="cola" defaultOpen={false}>
             <RenewalWorkspace
               c={c}
               v={reviewV}
@@ -136,9 +177,10 @@ export function PricingApprovalReviewPage({
               onToast={() => undefined}
               showColaSection
               showUtilizationSection={false}
+              mode={mode === 'live' ? 'live' : 'preview'}
             />
           </CollapsibleSection>
-          <CollapsibleSection title="Utilized vs Prior SOW" id="sec-util">
+          <CollapsibleSection title="Utilized vs Prior SOW" id="sec-util" iconKey="util" defaultOpen={false}>
             <RenewalWorkspace
               c={c}
               v={reviewV}
@@ -152,12 +194,13 @@ export function PricingApprovalReviewPage({
               onToast={() => undefined}
               showColaSection={false}
               showUtilizationSection
+              mode={mode === 'live' ? 'live' : 'preview'}
             />
           </CollapsibleSection>
         </>
       ) : null}
 
-      <CollapsibleSection title="Financial Snapshot" id="sec-fin">
+      <CollapsibleSection title="Financial Snapshot" id="sec-fin" iconKey="fin" defaultOpen={false}>
         <FinancialSummary
           c={c}
           v={reviewV}
@@ -175,23 +218,27 @@ export function PricingApprovalReviewPage({
         />
       </CollapsibleSection>
 
-      <CollapsibleSection title="Resource Estimation" id="sec-eff">
+      <CollapsibleSection title="Resource Estimation" id="sec-eff" iconKey="eff" defaultOpen={false}>
         <ResourceReadOnly work={work} region={c.region ?? undefined} />
       </CollapsibleSection>
 
-      <CollapsibleSection title="Additional Costs" id="sec-odc">
+      <CollapsibleSection title="Additional Costs" id="sec-odc" iconKey="odc" defaultOpen={false}>
         <AdditionalCostsReadOnly work={work} />
       </CollapsibleSection>
 
-      <CollapsibleSection title="Pricing Deviations" id="sec-dev">
-        <p className="mut">
-          {c.ev?.length
-            ? c.ev.slice(-5).map((e) => `${fT(e.ts)} · ${esc(e.type)}: ${esc(e.txt)}`).join('\n')
-            : 'No recorded deviations for this version.'}
-        </p>
+      <CollapsibleSection title="Pricing Deviations" id="sec-dev" iconKey="dev" defaultOpen={false}>
+        {deviations.length ? (
+          <ul className="role-opp-deviation-list">
+            {deviations.map((e, i) => (
+              <li key={i}>{formatDeviationLine(e)}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mut">No pricing deviations recorded for this version.</p>
+        )}
       </CollapsibleSection>
 
-      <CollapsibleSection title="Previous Versions" defaultOpen={false} id="sec-rev">
+      <CollapsibleSection title="Previous Versions" id="sec-rev" iconKey="rev" defaultOpen={false}>
         <ul className="role-opp-version-list">
           {c.vs.map((row) => (
             <li key={row.n}>
@@ -201,56 +248,22 @@ export function PricingApprovalReviewPage({
         </ul>
       </CollapsibleSection>
 
-      <div className="role-opp-actions card in2">
-        <label className="role-opp-comments">
-          Reviewer comments
+      <section className="sec role-opp-comments-sec">
+        <div className="cardh">
+          <b>Reviewer comments</b>
+        </div>
+        <div className="in2">
           <textarea
-            className="in2"
+            className="in2 role-opp-comments-input"
             rows={3}
             value={comments}
             disabled={!canAct}
             onChange={(e) => setComments(e.target.value)}
             placeholder={canAct ? 'Comments required when returning for rework' : 'Read-only'}
           />
-        </label>
-        <div className="role-opp-action-row">
-          <button type="button" className="btn er" disabled={!canAct} onClick={() => onDecide('Rejected', comments)}>
-            Reject
-          </button>
-          <button
-            type="button"
-            className="btn wa"
-            disabled={!canAct}
-            onClick={() => onDecide('Returned', comments)}
-          >
-            Return for rework
-          </button>
-          <button type="button" className="btn p" disabled={!canAct} onClick={() => onDecide('Approved', comments)}>
-            Approve
-          </button>
         </div>
-      </div>
+      </section>
     </OpportunityDetailShell>
-  );
-}
-
-function MetaField({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <span className="mut">{label}</span>
-      <div>
-        <b>{esc(value)}</b>
-      </div>
-    </div>
-  );
-}
-
-function SummaryCard({ title, value }: { title: string; value: string }) {
-  return (
-    <div className="role-opp-summary-card">
-      <span className="mut">{title}</span>
-      <b>{value}</b>
-    </div>
   );
 }
 

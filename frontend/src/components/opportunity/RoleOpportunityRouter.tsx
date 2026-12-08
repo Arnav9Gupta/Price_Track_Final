@@ -45,6 +45,7 @@ export function RoleOpportunityRouter() {
         db={db}
         mode={mode}
         onBack={onBack}
+        onClose={closeCase}
         persist={persistFn}
       />
     );
@@ -62,6 +63,7 @@ export function RoleOpportunityRouter() {
         liveCaseBundle={liveCaseBundle ?? null}
         sessionUserId={liveSessionUserId ?? null}
         onBack={onBack}
+        onClose={closeCase}
         onDecide={(decision, reason) => {
           if (mode === 'live') {
             const details =

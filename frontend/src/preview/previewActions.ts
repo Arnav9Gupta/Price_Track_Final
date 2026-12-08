@@ -573,6 +573,7 @@ export function requestHrPrice(
   if (!r?.cat || !r.role || !r.exp) return 'Select category, role and experience first.';
   c.hrRequests = c.hrRequests ?? [];
   if (c.hrRequests.some((q) => q.rowId === r.id && q.version === v.n)) return 'Already requested';
+  const prior = c.hrRequests?.length ?? 0;
   const q = {
     id: newRowId(),
     rowId: r.id,
@@ -586,6 +587,7 @@ export function requestHrPrice(
     by: who,
     ts: new Date().toISOString(),
     responses: {},
+    assignedTo: prior % 2 === 0 ? 'HR SPOC 1' : 'HR SPOC 2',
   };
   c.hrRequests.push(q);
   c.hr ??= {

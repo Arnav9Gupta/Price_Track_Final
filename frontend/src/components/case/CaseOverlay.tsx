@@ -70,6 +70,8 @@ import { RenewalWorkspace } from './RenewalWorkspace';
 import { valueRoleLabel } from '../../domain/valueApproval';
 import { isPersistedResourceId } from '../../live/liveResourcePayload';
 import { caseUserLabel } from '../../domain/caseDisplay';
+import { opportunityViewForUser, usesDedicatedOpportunityPage } from '../../live/roleOpportunityView';
+import { RoleOpportunityRouter } from '../opportunity/RoleOpportunityRouter';
 
 export function CaseOverlay() {
   const {
@@ -157,6 +159,13 @@ export function CaseOverlay() {
       );
     }
     return null;
+  }
+  if (usesDedicatedOpportunityPage(opportunityViewForUser(user))) {
+    return (
+      <div id="ov" className="on" role="dialog" aria-modal="true" aria-label="Opportunity detail">
+        <RoleOpportunityRouter />
+      </div>
+    );
   }
   const { case: c, version: v } = open;
   const workingN = latest(c).n;

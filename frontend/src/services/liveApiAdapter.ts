@@ -406,13 +406,15 @@ export async function postApprovalSubmit(caseId: string) {
 export async function postApprovalDecision(
   caseId: string,
   requestId: string,
-  kind: 'approve' | 'request-changes',
+  kind: 'approve' | 'request-changes' | 'reject',
   comments?: string,
 ) {
   const path =
     kind === 'approve'
       ? `/pricing-cases/${caseId}/approvals/${encodeURIComponent(requestId)}/approve`
-      : `/pricing-cases/${caseId}/approvals/${encodeURIComponent(requestId)}/request-changes`;
+      : kind === 'reject'
+        ? `/pricing-cases/${caseId}/approvals/${encodeURIComponent(requestId)}/reject`
+        : `/pricing-cases/${caseId}/approvals/${encodeURIComponent(requestId)}/request-changes`;
   return api(path, {
     method: 'POST',
     body: JSON.stringify(comments ? { comments } : {}),
@@ -460,6 +462,42 @@ export async function deleteScenario(caseId: string, scenarioId: string, expecte
 export async function compareScenarios(caseId: string, left: string, right: string) {
   const q = new URLSearchParams({ left, right });
   return api(`/pricing-cases/${caseId}/scenarios/compare?${q.toString()}`);
+}
+
+export type HrEmployeeCostWorkspace = {
+  schema_ok?: boolean;
+  has_active_request?: boolean;
+  can_edit?: boolean;
+  request?: {
+    request_id?: string;
+    status?: string;
+    proposal_number?: string;
+    requested_by?: string;
+    assigned_hr_spoc?: string;
+    assigned_hr_user_id?: string;
+    employees?: Record<string, unknown>[];
+    hr_comments?: string;
+  } | null;
+  summary?: { requested_employees: number; details_provided: number; pending_details: number };
+  history?: { request_id?: string; status?: string; updated_at?: string; submitted_at?: string }[];
+};
+
+export async function fetchHrEmployeeCostWorkspace(caseId: string): Promise<HrEmployeeCostWorkspace> {
+  return api(`/pricing-cases/${caseId}/hr-employee-cost`) as Promise<HrEmployeeCostWorkspace>;
+}
+
+export async function postHrEmployeeCostSaveDraft(
+  caseId: string,
+  body: { employees: unknown[]; hr_comments?: string; documents?: unknown[] },
+) {
+  return api(`/pricing-cases/${caseId}/hr-employee-cost/save-draft`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+export async function postHrEmployeeCostSubmit(
+  caseId: string,
+  body: { employees: unknown[]; hr_comments?: string; documents?: unknown[] },
+) {
+  return api(`/pricing-cases/${caseId}/hr-employee-cost/submit`, { method: 'POST', body: JSON.stringify(body) });
 }
 
 export function formatApiError(error: unknown): string {

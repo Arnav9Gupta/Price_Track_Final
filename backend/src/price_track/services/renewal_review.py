@@ -89,11 +89,16 @@ class RenewalReviewService:
         }
 
     def get_workspace(self, case_id: UUID) -> dict:
-        """Read-only renewal review payload (no snapshot side effects on GET)."""
         self._scope(case_id)
         is_renewal, opportunity = self._is_renewal(case_id)
         if not is_renewal:
             raise HTTPException(404, 'Renewal review applies only to Renewal opportunities')
+        if self.snapshots.working_draft_editable(case_id):
+            self.snapshots.capture_eligible_if_missing(
+                case_id,
+                notify_cp=True,
+                actor_id=self.principal.user_id,
+            )
         version_number = self.snapshots.working_version_number(case_id)
         region = opportunity.get('region') if opportunity else None
         master = self._master_cola(region)
@@ -134,11 +139,18 @@ class RenewalReviewService:
         is_renewal, _ = self._is_renewal(case_id)
         if not is_renewal:
             raise HTTPException(404, 'Renewal COLA capture applies only to Renewal opportunities')
-        created = self.snapshots.capture_if_missing(case_id, notify_cp=True, actor_id=self.principal.user_id)
         vn = self.snapshots.working_version_number(case_id)
+        had_snapshot = self.snapshots._snapshot_defines_cola(self.snapshots.draft_snapshot(case_id, vn))
+        stage = self.snapshots.capture_eligible_if_missing(
+            case_id,
+            notify_cp=True,
+            actor_id=self.principal.user_id,
+        )
         snap = self.snapshots.draft_snapshot(case_id, vn) or {}
+        has_snapshot = self.snapshots._snapshot_defines_cola(snap)
         return {
-            'created': created,
+            'created': has_snapshot and not had_snapshot,
+            'capture_stage': stage,
             'version_number': vn,
             'version_cola_pct': snap.get('cola_pct'),
         }

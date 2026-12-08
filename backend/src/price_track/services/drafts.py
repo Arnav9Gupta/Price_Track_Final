@@ -38,6 +38,14 @@ class DraftSaveService:
                     draft_status=draft_row['draft_status'],
                 )
                 self.scope.case_access.authorize(ctx,write=False)
+                if self.opportunity_reader is not None:
+                    from price_track.services.renewal_cola_snapshot import RenewalColaSnapshotService
+
+                    RenewalColaSnapshotService(
+                        self.session,
+                        opportunity_reader=self.opportunity_reader,
+                        actor_id=self.principal.user_id,
+                    ).capture_eligible_if_missing(case_id)
                 draft_id=draft_row['draft_id']
                 state = self.repo.current_state(draft_id)
                 payload = {
@@ -79,6 +87,14 @@ class DraftSaveService:
                 saved=self.repo.save_draft(case_id,draft_id,self.principal.user_id,revision)
                 if not saved:
                     raise HTTPException(409,'Working Draft is no longer editable')
+                if self.opportunity_reader is not None:
+                    from price_track.services.renewal_cola_snapshot import RenewalColaSnapshotService
+
+                    RenewalColaSnapshotService(
+                        self.session,
+                        opportunity_reader=self.opportunity_reader,
+                        actor_id=self.principal.user_id,
+                    ).capture_eligible_if_missing(case_id)
                 state=self.repo.current_state(draft_id)
                 try:
                     case_row=CaseRepository(self.session).get(case_id)

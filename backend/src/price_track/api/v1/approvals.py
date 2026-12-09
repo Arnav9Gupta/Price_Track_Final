@@ -112,13 +112,13 @@ def submit_preview(
     case_id: UUID,
     request: Request,
     svc=Depends(service),
-    session=Depends(price_session),
 ):
     settings = getattr(request.app.state, 'settings', None)
     app_env = getattr(settings, 'app_env', None) if settings else None
     request_id = getattr(request.state, 'request_id', None)
     configured_db = getattr(settings, 'price_track_database', None)
-    active_db = active_database_name(session)
+    preview_session = getattr(svc, 'session', None)
+    active_db = active_database_name(preview_session) if preview_session is not None else None
     if trace_enabled(app_env):
         trace_event(
             event='submit_preview_handler_enter',
@@ -140,7 +140,7 @@ def submit_preview(
         out = run(
             svc.submit_preview,
             case_id,
-            session=session,
+            session=preview_session,
             case_id=case_id,
             development_detail=(app_env == 'development'),
         )
@@ -167,7 +167,7 @@ def submit_preview(
         )
         raise
     except Exception as exc:
-        log_unhandled_preview_failure(log, case_id=case_id, session=session, exc=exc)
+        log_unhandled_preview_failure(log, case_id=case_id, session=preview_session, exc=exc)
         raise
 
 

@@ -42,7 +42,11 @@ export function runCaseChecks(
   if (isRenewal(c)) {
     if (v.mandatoryCola) {
       if (!validRegionalPct(v.colaSnapshot?.pct)) {
-        out.push([false, `Regional COLA for ${c.region} must be configured by Admin or EVP`, 'sec-eff']);
+        out.push([
+          false,
+          `Working-draft Regional COLA snapshot missing for ${c.region}; reload the case or save draft to capture the active master`,
+          'sec-eff',
+        ]);
       }
     } else if (v.colaSnapshot?.pct == null) {
       out.push([false, 'COLA awaits Finance definition', 'sec-eff']);

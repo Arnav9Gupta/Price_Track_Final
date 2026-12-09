@@ -59,6 +59,8 @@ class _Session:
                     first=lambda: {'opportunity_id': self.meta.get('opportunity_id')},
                 ),
             )
+        if 'draft_status' in sql and 'working_draft' in sql:
+            return SimpleNamespace(scalar=lambda: 'Editable')
         if 'FROM pt.working_draft' in sql:
             return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: self.meta))
         if 'FROM pt.vertical_gm_ratio' in sql:

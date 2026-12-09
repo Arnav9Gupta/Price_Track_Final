@@ -325,3 +325,36 @@ body.pt-live-app .nav.pt-live-hostnav,body.pt-live-app .nav{left:24px;right:24px
 @media(max-width:760px){body.pt-live-app .nav.pt-live-hostnav,body.pt-live-app .nav{left:10px;right:8px}}
 body.pt-live-app #hd .brand strong{border-left:0;padding-left:0}
 
+/* Role-specific opportunity pages — full-width overlay (scoped under .win.role-opp-win) */
+#ov .win.role-opp-win{width:100%;max-width:none;height:100%}
+.win.role-opp-win .wb{flex:1;min-height:0;display:flex}
+.win.role-opp-win .role-opp-cs{flex:1;overflow-y:auto;overflow-x:hidden;padding:0 12px 16px;width:100%;max-width:none}
+.win.role-opp-win .mini-metrics.role-opp-kpis{margin:0;border-bottom:1px solid var(--bd);grid-template-columns:repeat(4,minmax(118px,1fr)) minmax(48px,.5fr)!important}
+.win.role-opp-win .mini-metrics.role-opp-kpis>div small{display:block;text-transform:uppercase;letter-spacing:.4px;font-size:10px;margin-bottom:4px}
+.win.role-opp-win .mini-metrics.role-opp-kpis>div b{font-size:20px;font-weight:700;display:block}
+.win.role-opp-win #cs.role-opp-cs{padding:10px 12px 16px!important;max-width:none!important}
+.win.role-opp-win .role-opp-lock-banner{display:flex;align-items:flex-start;gap:10px;margin:12px 0;padding:10px 12px;font-size:13px}
+.win.role-opp-win .role-opp-lock-icon{flex:none;opacity:.75;color:var(--pu2)}
+.win.role-opp-win .role-opp-workflow{margin:12px 0}
+.win.role-opp-win .role-opp-workflow-title{display:block;margin-bottom:8px;font-size:13px}
+.win.role-opp-win .role-opp-stepper{align-items:center}
+.win.role-opp-win .role-opp-step-arrow{margin:0 4px;color:var(--mu);font-weight:400}
+.win.role-opp-win .role-opp-route-panel{margin:12px 0}
+.win.role-opp-win .role-opp-sec{margin:10px 0;background:#fff;border:1px solid var(--bd);border-radius:8px}
+.win.role-opp-win .role-opp-sec-toggle{width:100%;border:0;background:transparent;cursor:pointer;text-align:left}
+.win.role-opp-win .role-opp-sec-icon{margin-right:8px;opacity:.7;font-size:12px}
+.win.role-opp-win .role-opp-sec-body{padding-top:4px}
+.win.role-opp-win .role-opp-chevron{display:inline-block;transition:transform .15s;color:var(--mu)}
+.win.role-opp-win .role-opp-chevron[data-open='0']{transform:rotate(-90deg)}
+.win.role-opp-win .role-opp-comments-sec{margin:12px 0 20px}
+.win.role-opp-win .role-opp-comments-input{width:100%;min-height:72px;margin-top:4px}
+.win.role-opp-win .role-opp-version-list{margin:0;padding-left:18px}
+.win.role-opp-win .role-opp-deviation-list{margin:0;padding-left:18px;font-size:13px;line-height:1.5}
+.win.role-opp-win .role-opp-summary.is-collapsed .summary-grid{display:none}
+.win.role-opp-win .ab.role-opp-ab{flex-wrap:nowrap}
+.win.role-opp-win .role-opp-footer-status{max-width:48%;font-size:12px;line-height:1.4}
+.win.role-opp-win .role-opp-footer-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+@media(max-width:1100px){
+.win.role-opp-win .mini-metrics.role-opp-kpis{grid-template-columns:repeat(2,minmax(118px,1fr))!important}
+}
+

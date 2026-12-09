@@ -183,13 +183,13 @@ class AdministrationEditService(AdministrationService):
                 regions_touched.append(str(row['region']))
             updated.append({**row, **delta})
         initialized_total = 0
-        if regions_touched and opportunity_reader is not None:
+        if opportunity_reader is not None:
             snap = RenewalColaSnapshotService(
                 self.session,
                 opportunity_reader=opportunity_reader,
                 actor_id=actor,
             )
-            for region in dict.fromkeys(regions_touched):
+            for region in dict.fromkeys(str(row['region']) for row in rules):
                 result = snap.initialize_region_after_master_save(region, actor_id=actor)
                 initialized_total += int(result.get('initialized') or 0)
         return {'updated': updated, 'draft_cola_initialized': initialized_total}

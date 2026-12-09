@@ -94,13 +94,72 @@ class RenewalColaSnapshotService:
         except (ValueError, ArithmeticError):
             return None
 
+    def working_draft_editable(self, case_id: UUID) -> bool:
+        row = self._scalar(
+            'SELECT draft_status FROM pt.working_draft WHERE case_id = :cid',
+            {'cid': str(case_id)},
+        )
+        return str(row or '').strip() == 'Editable'
+
+    def _snapshot_defines_cola(self, snap: dict | None) -> bool:
+        if not snap or 'cola_pct' not in snap:
+            return False
+        pct = snap.get('cola_pct')
+        if pct is None:
+            return False
+        try:
+            display_percent_to_storage(Decimal(str(pct)))
+        except (ValueError, ArithmeticError):
+            return False
+        return True
+
+    def capture_eligible_if_missing(
+        self,
+        case_id: UUID,
+        *,
+        notify_cp: bool = True,
+        actor_id: UUID | None = None,
+    ) -> str | None:
+        if not self.renewal.events_ok():
+            return 'pt.case_event table is unavailable'
+        if not self.opportunity_reader:
+            return 'opportunity catalog reader not configured'
+        is_renewal, opportunity = self.is_renewal_case(case_id)
+        if not is_renewal:
+            return 'not a Renewal opportunity'
+        if not self.working_draft_editable(case_id):
+            return 'working draft is not Editable'
+        vn = self.working_version_number(case_id)
+        snap = self.draft_snapshot(case_id, vn)
+        if self._snapshot_defines_cola(snap):
+            return None
+        wrote = self.capture_if_missing(case_id, notify_cp=notify_cp, actor_id=actor_id)
+        snap = self.draft_snapshot(case_id, vn)
+        if self._snapshot_defines_cola(snap):
+            return None
+        region = opportunity.get('region') if opportunity else None
+        ref = self.cola.resolve_region_ref(region)
+        if not ref:
+            return f'opportunity region {region!r} does not map to pt.cola_rule.region_ref'
+        rule = self.cola.active_rule(ref)
+        if not rule or rule.get('cola_pct') is None:
+            return f'no active COLA master for region_ref {ref!r}'
+        _, _, invalid, reason = interpret_stored_cola_pct(rule.get('cola_pct'))
+        if invalid:
+            return f'active COLA master invalid: {reason}'
+        if not wrote:
+            return 'COLA snapshot insert did not persist (check transaction commit and pt.case_event permissions)'
+        return 'working-draft COLA snapshot missing after capture attempt'
+
     def capture_if_missing(self, case_id: UUID, *, notify_cp: bool = True, actor_id: UUID | None = None) -> bool:
-        """Idempotent per (case_id, working version_number). Returns True when a new snapshot was written."""
+        """Idempotent per (case_id, working version_number). Returns True when a new snapshot row was written."""
+        if not self.renewal.events_ok():
+            return False
         is_renewal, opportunity = self.is_renewal_case(case_id)
         if not is_renewal:
             return False
         vn = self.working_version_number(case_id)
-        if self.draft_snapshot(case_id, vn):
+        if self._snapshot_defines_cola(self.draft_snapshot(case_id, vn)):
             return False
         actor = actor_id or self.actor_id
         region = opportunity.get('region') if opportunity else None

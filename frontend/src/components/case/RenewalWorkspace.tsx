@@ -32,6 +32,8 @@ export function RenewalWorkspace({
   mode = 'preview',
   renewalApi,
   onRenewalRefresh,
+  showColaSection = true,
+  showUtilizationSection = true,
 }: {
   c: PricingCase;
   v: Version;
@@ -47,6 +49,8 @@ export function RenewalWorkspace({
   mode?: 'preview' | 'live';
   renewalApi?: RenewalReviewApi | null;
   onRenewalRefresh?: () => void;
+  showColaSection?: boolean;
+  showUtilizationSection?: boolean;
 }) {
   const live = mode === 'live';
   if (live && hideRenewalReviewForUser(user)) return null;
@@ -122,6 +126,7 @@ export function RenewalWorkspace({
         </span>
       </div>
       <div className="renewal-tables">
+        {showColaSection ? (
         <section className="renewal-table-card automatic-cola">
           <div className="cardh">
             <b>Regional COLA</b>
@@ -220,6 +225,8 @@ export function RenewalWorkspace({
             </tbody>
           </table>
         </section>
+        ) : null}
+        {showUtilizationSection ? (
         <section className="renewal-table-card">
           <div className="cardh">
             <b>Utilization vs prior SOW</b>
@@ -277,6 +284,7 @@ export function RenewalWorkspace({
             </tbody>
           </table>
         </section>
+        ) : null}
       </div>
       {!live ? (
         <div className="renewal-financial-snapshot" style={{ display: 'flex', gap: 16, flexWrap: 'wrap', padding: '8px 2px' }}>

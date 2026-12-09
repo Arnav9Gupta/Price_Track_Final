@@ -170,6 +170,8 @@ export type HrPriceRequest = {
   ts: string;
   responses: Record<string, { cost: number; price?: number | null; note: string; ts: string }>;
   validation?: { by: string; responseBy: string; ts: string };
+  /** Assigned HR SPOC display name (Preview); Live uses backend assigned_hr_user_id. */
+  assignedTo?: string;
 };
 
 export type ApprovalRoute = {

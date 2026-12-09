@@ -11,6 +11,7 @@ from price_track.calculations.approved_core import (
     OFFSHORE_GM_TARGET,
     calculate_resource,
 )
+from price_track.db.transactions import price_transaction
 from price_track.schemas.financial import FinancialPreview
 from price_track.repositories.additional_costs import AdditionalCostRepository
 from price_track.calculations.saved_additional_costs import aggregate_saved_costs
@@ -29,7 +30,7 @@ class FinancialService:
 
         guard = FinancialGuard(self.session, self.principal)
         # Read-only transaction; SQL Server snapshot consistency is not assumed.
-        with self.session.begin():
+        with price_transaction(self.session):
             draft_id = self.resources.scope(case_id)
             hours = self.session.scalar(text(
                 'SELECT hours_per_month FROM pt.working_draft WHERE draft_id=:id'
@@ -64,7 +65,7 @@ class FinancialService:
         from price_track.security.financial_guard import FinancialGuard
 
         guard = FinancialGuard(self.session, self.principal)
-        with self.session.begin():
+        with price_transaction(self.session):
             draft_id = self.resources.scope(case_id)
             if hours_per_month is None:
                 hours_per_month = self.session.scalar(

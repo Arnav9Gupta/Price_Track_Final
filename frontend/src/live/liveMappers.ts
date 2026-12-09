@@ -1,5 +1,5 @@
 import { odcDefaults } from '../domain/odc';
-import { liveOdcDefaults } from './liveOdc';
+import { mapAdditionalCostsWithCatalog } from './liveAdditionalCostCatalog';
 import { assemblePricingVersions } from './liveVersionLifecycle';
 import { normalizeLiveExperience } from './liveResourceOptions';
 import { mapSalesforceOpportunityTypeToRateCard } from './liveRateCardType';
@@ -77,25 +77,8 @@ export function mapResourceRow(row: ApiResource): ResourceRow {
   };
 }
 
-const PT5B_ODC_ORDER = ['PT5B_1', 'PT5B_2', 'PT5B_3', 'PT5B_4'] as const;
-
 export function mapAdditionalCosts(rows: ApiAdditionalCost[]): OdcRow[] {
-  const defaults = liveOdcDefaults();
-  const byCode = new Map(rows.map((r) => [r.cost_code, r]));
-  return defaults.map((d, index) => {
-    const row = byCode.get(PT5B_ODC_ORDER[index] ?? '') ?? byCode.get(d.category ?? '');
-    if (!row) return { ...d };
-    return {
-      ...d,
-      item: row.cost_item_name ?? d.item,
-      category: row.cost_code,
-      costTypeId: row.cost_type_id,
-      quantity: row.quantity != null && row.quantity !== '' ? String(row.quantity) : '',
-      unitCost: row.unit_cost != null && row.unit_cost !== '' ? String(row.unit_cost) : '',
-      months: row.months != null && row.months !== '' ? String(row.months) : '',
-      notes: row.fixed_notes ?? d.notes,
-    };
-  });
+  return mapAdditionalCostsWithCatalog(rows);
 }
 
 

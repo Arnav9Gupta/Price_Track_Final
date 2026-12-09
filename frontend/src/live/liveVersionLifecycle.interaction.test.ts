@@ -71,4 +71,29 @@ describe('pricing version lifecycle', () => {
     expect(mapCapturedVersionState('Submitted')).toBe('Submitted');
     expect(mapCapturedVersionState('Provisional')).toBe('Draft');
   });
+
+  it('hydrates working-draft resources onto in-progress Provisional V1', () => {
+    const versions = [
+      {
+        version_id: 'v1',
+        version_number: 1,
+        version_status: 'Provisional',
+        approved_at: null,
+        source_draft_id: null,
+        captured_draft_revision: null,
+      },
+    ] as ApiPricingVersion[];
+    const vs = assemblePricingVersions({
+      versions,
+      draftStatus: 'Editable',
+      on: [{ id: 'r1', cat: 'A', role: 'B', exp: '3–5 yrs', ppl: '1', mo: '1', bill: '100', covered: 'No', notes: '' }],
+      off: [],
+      costs: [],
+      financial: null,
+    });
+    expect(vs).toHaveLength(1);
+    expect(vs[0].n).toBe(1);
+    expect(vs[0].on).toHaveLength(1);
+    expect(vs[0].state).toBe('Draft');
+  });
 });

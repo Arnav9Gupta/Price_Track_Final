@@ -1,5 +1,7 @@
 import type { WorkCopy } from '../domain/types';
 import type { OdcRow } from '../domain/types';
+import type { ApiAdditionalCost } from './apiTypes';
+import { attachPt5bCostTypeIds } from './liveAdditionalCostCatalog';
 import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
 import { syncResourceWork } from './liveResourceSync';
 import { fetchDraftRevision, postDraftReopen, putAdditionalCosts } from '../services/liveApiAdapter';
@@ -97,6 +99,7 @@ export async function saveLiveWorkspaceDraft(
   work: WorkCopy,
   stagedOdc: OdcRow[],
   options: LiveWorkspaceDraftSaveOptions,
+  additionalCostCatalog: ApiAdditionalCost[] = [],
 ): Promise<LiveWorkspaceSaveResult> {
   if (!options.saveResources && !options.saveAdditionalCosts) {
     throw new Error('No workspace domains selected for save');
@@ -126,7 +129,8 @@ export async function saveLiveWorkspaceDraft(
     };
   }
 
-  const { costs, error } = validateAndBuildAdditionalCosts(stagedOdc);
+  const stagedWithIds = attachPt5bCostTypeIds(stagedOdc, additionalCostCatalog);
+  const { costs, error } = validateAndBuildAdditionalCosts(stagedWithIds);
   if (error) {
     throw new LiveWorkspaceSaveError(error, { resourcesSaved, additionalCostsSaved: false });
   }
@@ -163,11 +167,12 @@ export async function saveLiveWorkspace(
   work: WorkCopy,
   stagedOdc: OdcRow[],
   options: LiveWorkspaceSaveOptions,
+  additionalCostCatalog: ApiAdditionalCost[] = [],
 ): Promise<LiveWorkspaceSaveResult> {
   return saveLiveWorkspaceDraft(caseId, work, stagedOdc, {
     saveResources: true,
     saveAdditionalCosts: options.includeAdditionalCosts,
-  });
+  }, additionalCostCatalog);
 }
 
 export function liveWorkspaceSaveBlockedReason(

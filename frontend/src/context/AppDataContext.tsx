@@ -36,6 +36,8 @@ export type LiveCaseBundle = {
   versions: unknown[];
   scenarios: LiveScenarioState | null;
   renewalReview?: import('../live/liveRenewalReviewState').RenewalReviewApi | null;
+  /** PT5B catalog rows from GET /draft/additional-costs (includes cost_type_id per line). */
+  additionalCostCatalog?: import('../live/apiTypes').ApiAdditionalCost[] | null;
 };
 
 export type LiveCaseWorkspaceSaveOpts = {

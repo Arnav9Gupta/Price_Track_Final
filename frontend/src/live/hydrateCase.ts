@@ -255,6 +255,7 @@ export async function hydratePricingCase(
       versions,
       scenarios: null,
       renewalReview,
+      additionalCostCatalog: costs,
     },
   };
 }

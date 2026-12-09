@@ -1,4 +1,6 @@
 import type { OdcRow } from '../domain/types';
+import type { ApiAdditionalCost } from './apiTypes';
+import { attachPt5bCostTypeIds } from './liveAdditionalCostCatalog';
 import type { AdditionalCostsPutBody } from './liveAdditionalCostPayload';
 import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
 import type { AdditionalCostsSaveResponse } from '../services/liveApiAdapter';
@@ -14,8 +16,10 @@ export async function saveAdditionalCostsOnly(
   caseId: string,
   expectedRevision: string,
   staged: OdcRow[],
+  catalog: ApiAdditionalCost[] = [],
 ): Promise<{ result: AdditionalCostsSaveResponse; costsRaw: unknown }> {
-  const { costs, error } = validateAndBuildAdditionalCosts(staged);
+  const normalized = attachPt5bCostTypeIds(staged, catalog);
+  const { costs, error } = validateAndBuildAdditionalCosts(normalized);
   if (error) throw new Error(error);
   const result = await deps.putAdditionalCosts(caseId, { expected_revision: expectedRevision, costs });
   const costsRaw = await deps.fetchAdditionalCosts(caseId);

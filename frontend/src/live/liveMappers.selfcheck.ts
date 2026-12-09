@@ -47,17 +47,18 @@ const enriched = enrichCaseFromWorkspace(base, {
   on: [onshore],
   off: [offshore],
   costs: [],
-  versions: [{ version_id: 'v1', version_number: 1, version_status: 'Approved', approved_at: null, source_draft_id: null, captured_draft_revision: null }],
+  versions: [{ version_id: 'v1', version_number: 1, version_status: 'Provisional', approved_at: null, source_draft_id: null, captured_draft_revision: null }],
   financial: null,
+  draftStatus: 'Editable',
 });
 
-assert.equal(enriched.vs.length, 2, 'historical V1 stub + working draft V2');
+assert.equal(enriched.vs.length, 1, 'in-progress Provisional V1 carries working-draft resources');
 const v = latest(enriched);
-assert.equal(v.n, 2, 'working draft is max(version)+1');
+assert.equal(v.n, 1);
 assert.equal(v.on.length, 1);
 assert.equal(v.off.length, 1);
 assert.equal(v.on[0].role, 'Fictional Data Science');
-assert.equal(v.state, 'Working Draft');
+assert.equal(v.state, 'Draft');
 
 const withCosts = enrichCaseFromWorkspace(base, {
   on: [onshore],

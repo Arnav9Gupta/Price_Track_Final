@@ -797,10 +797,21 @@ export function LiveProvider({
                 : b,
             );
           }
-          const result = await saveLiveWorkspaceDraft(caseId, work, stagedOdc, {
-            saveResources: resourceDirty,
-            saveAdditionalCosts: acDirty,
-          });
+          let catalog = liveCaseBundleRef.current?.additionalCostCatalog ?? [];
+          if (acDirty && !catalog.length) {
+            const catalogRaw = await fetchAdditionalCosts(caseId);
+            catalog = Array.isArray(catalogRaw) ? (catalogRaw as ApiAdditionalCost[]) : [];
+          }
+          const result = await saveLiveWorkspaceDraft(
+            caseId,
+            work,
+            stagedOdc,
+            {
+              saveResources: resourceDirty,
+              saveAdditionalCosts: acDirty,
+            },
+            catalog,
+          );
           if (result.resourcesSaved) {
             await openCaseHydrated(caseId);
           } else if (result.additionalCostsSaved) {
@@ -866,11 +877,17 @@ export function LiveProvider({
         if (additionalSaveInFlight.current) return;
         additionalSaveInFlight.current = true;
         try {
+          let catalog = liveCaseBundleRef.current?.additionalCostCatalog ?? [];
+          if (!catalog.length) {
+            const catalogRaw = await fetchAdditionalCosts(caseId);
+            catalog = Array.isArray(catalogRaw) ? (catalogRaw as ApiAdditionalCost[]) : [];
+          }
           const { result, costsRaw } = await saveAdditionalCostsOnly(
             { putAdditionalCosts, fetchAdditionalCosts },
             caseId,
             rev,
             staged,
+            catalog,
           );
           const rows = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];
           const odc = mapAdditionalCosts(rows);
@@ -903,6 +920,7 @@ export function LiveProvider({
               ? {
                   ...b,
                   draftRevision: result.current_revision ?? b.draftRevision,
+                  additionalCostCatalog: rows,
                 }
               : b,
           );

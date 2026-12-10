@@ -88,6 +88,24 @@ class OfflineVersions(VersionRepository):
                         self.session.rows.get('pricing_version', [])
                         if row['case_id'] == case_id), default=0)
 
+    def has_promoted_business_version(self, case_id):
+        promoted = {'Submitted', 'Approved', 'Returned'}
+        return any(
+            row.get('case_id') == str(case_id)
+            and row.get('version_status') in promoted
+            for row in self.session.rows.get('pricing_version', [])
+        )
+
+    def allocate_capture_version_number(self, case_id):
+        if self.has_promoted_business_version(case_id):
+            return self.next_number(case_id)
+        occupied = max(
+            (row['version_number'] for row in self.session.rows.get('pricing_version', [])
+             if row['case_id'] == str(case_id)),
+            default=0,
+        )
+        return 1 if occupied == 0 else self.next_number(case_id)
+
 
 def harness():
     state = fixture_state()

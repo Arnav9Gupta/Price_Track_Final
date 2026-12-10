@@ -9,7 +9,10 @@ from sqlalchemy import text
 
 
 def _events_ok(session) -> bool:
-    return bool(session.scalar(text("SELECT OBJECT_ID(N'pt.case_event', N'U')")))
+    probe = getattr(session, 'scalar', None)
+    if not callable(probe):
+        return False
+    return bool(probe(text("SELECT OBJECT_ID(N'pt.case_event', N'U')")))
 
 
 def record_case_event(

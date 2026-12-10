@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -37,7 +38,14 @@ from price_track.services.financial_snapshot import (
     financial_snapshot_readiness,
     normalize_financial_snapshot_dict,
 )
+from price_track.repositories.versions import VersionRepository
+from price_track.services.case_event_write import record_case_event
 from price_track.services.snapshots import SnapshotPreparationService
+from price_track.services.version_abandon import (
+    abandon_provisional_contract,
+    abandon_unsubmitted_provisional,
+    find_abandonable_provisional_rows,
+)
 from price_track.services.approval_workflow_labels import workflow_status_for_active_step
 from price_track.services.approval_workflow_notify import ApprovalWorkflowNotifier
 from price_track.diagnostics.approval_sql import (
@@ -177,6 +185,79 @@ class ApprovalSubmissionService:
             provisional_promotion_blocked=not self.writes.contract_available(),
         )
 
+    def _pre_capture_financial(self, case_id: UUID, draft_id, state: dict) -> dict:
+        preview = _financial_preview_dict_for_submit_preview(
+            self.session,
+            case_id,
+            draft_id,
+            state,
+            None,
+            opportunity_reader=self.opportunity_reader,
+        )
+        if not preview:
+            raise HTTPException(
+                409,
+                {
+                    'ready': False,
+                    'blockers': [
+                        'Durable saved financial preview is required before version capture '
+                        '(explicit Save Draft with captured financial preview)',
+                    ],
+                    'phase': 'pre_capture_financial',
+                },
+            )
+        normalized, blockers = financial_snapshot_readiness(preview)
+        if blockers or normalized is None:
+            raise HTTPException(
+                409,
+                {
+                    'ready': False,
+                    'blockers': blockers
+                    or ['Financial snapshot is incomplete for submission capture'],
+                    'phase': 'pre_capture_financial',
+                },
+            )
+        return normalized
+
+    def _record_provisional_capture_abandoned(self, case_id: UUID, audit: dict) -> None:
+        record_case_event(
+            self.session,
+            case_id=case_id,
+            actor_user_id=self.principal.user_id,
+            event_type='ProvisionalCaptureAbandoned',
+            details=audit,
+        )
+
+    def _abandon_eligible_incomplete_provisionals(self, case_id: UUID, draft_id: UUID) -> None:
+        rows = find_abandonable_provisional_rows(
+            self.session,
+            case_id=case_id,
+            draft_id=draft_id,
+        )
+        if not rows:
+            return
+        if not abandon_provisional_contract(self.session):
+            raise HTTPException(
+                409,
+                {
+                    'ready': False,
+                    'blockers': [
+                        'Blocked provisional pricing version requires P3 recovery '
+                        '(step6g_p3_abandon_unsubmitted_provisional_apply.sql) before resubmit',
+                    ],
+                    'phase': 'provisional_recovery',
+                },
+            )
+        for row in rows:
+            version_id = str(row['version_id'])
+            audit = abandon_unsubmitted_provisional(
+                self.session,
+                case_id=case_id,
+                draft_id=draft_id,
+                version_id=version_id,
+            )
+            self._record_provisional_capture_abandoned(case_id, audit)
+
     def _provisional_preview_normalized(self, version_id: str) -> dict | None:
         raw = self.session.scalar(
             text(
@@ -192,7 +273,13 @@ class ApprovalSubmissionService:
         )
         return normalized
 
-    def _ensure_provisional_version(self, case_id: UUID, draft_id: UUID, revision: str) -> dict:
+    def _ensure_provisional_version(
+        self,
+        case_id: UUID,
+        draft_id: UUID,
+        revision: str,
+        state: dict | None = None,
+    ) -> dict:
         row = self.session.execute(
             text(
                 '''SELECT TOP (1) version_id, version_number, version_status, captured_draft_revision
@@ -208,37 +295,54 @@ class ApprovalSubmissionService:
         ).mappings().first()
         if row:
             version_id = str(row['version_id'])
-            if not self._provisional_preview_normalized(version_id):
-                state = self.scenarios.current_state(draft_id)
-                saved_preview = _financial_preview_dict_for_submit_preview(
-                    self.session,
-                    case_id,
-                    draft_id,
-                    state,
-                    None,
-                    opportunity_reader=self.opportunity_reader,
-                )
-                if saved_preview:
-                    raise HTTPException(
-                        409,
-                        {
-                            'ready': False,
-                            'blockers': [
-                                'Provisional pricing version for this saved revision has an incomplete '
-                                'financial snapshot from a prior capture. Save Draft to advance the saved '
-                                'revision, then submit again.',
-                            ],
-                            'version_id': version_id,
-                            'phase': 'ensure_provisional_version',
-                        },
-                    )
-            return dict(row)
+            if self._provisional_preview_normalized(version_id):
+                return dict(row)
+            self._abandon_eligible_incomplete_provisionals(case_id, draft_id)
+            row = self.session.execute(
+                text(
+                    '''SELECT TOP (1) version_id, version_number, version_status, captured_draft_revision
+                       FROM pt.pricing_version
+                       WHERE case_id=:c AND source_draft_id=:d AND captured_draft_revision=:r
+                       ORDER BY version_number DESC''',
+                ),
+                {'c': str(case_id), 'd': str(draft_id), 'r': revision},
+            ).mappings().first()
+            if row and self._provisional_preview_normalized(str(row['version_id'])):
+                return dict(row)
+            raise HTTPException(
+                409,
+                {
+                    'ready': False,
+                    'blockers': [
+                        'Provisional pricing version for this saved revision remains incomplete '
+                        'after recovery. Save Draft to advance the saved revision, then submit again.',
+                    ],
+                    'version_id': version_id,
+                    'phase': 'ensure_provisional_version',
+                },
+            )
+
+        self._abandon_eligible_incomplete_provisionals(case_id, draft_id)
+
         snap = SnapshotPreparationService(
             self.session,
             self.principal,
             opportunity_reader=self.opportunity_reader,
         )
         candidate = snap.prepare(case_id, revision, use_nested_transaction=False)
+        versions = VersionRepository(self.session)
+        try:
+            version_number = versions.allocate_capture_version_number(case_id)
+        except ValueError as err:
+            raise HTTPException(
+                409,
+                {
+                    'ready': False,
+                    'blockers': [str(err)],
+                    'phase': 'version_number_allocation',
+                },
+            ) from err
+        candidate = replace(candidate, version_number=version_number)
         captured = snap.persist(candidate, use_nested_transaction=False)
         return dict(captured)
 
@@ -348,7 +452,13 @@ class ApprovalSubmissionService:
                 revision=revision,
                 saved_revision=state['draft'].get('saved_revision'),
             )
-            version_row = self._ensure_provisional_version(case_id, UUID(str(draft_id)), revision)
+            self._pre_capture_financial(case_id, draft_id, state)
+            version_row = self._ensure_provisional_version(
+                case_id,
+                UUID(str(draft_id)),
+                revision,
+                state,
+            )
             self._submit_trace(
                 'provisional_version_resolved',
                 case_id,

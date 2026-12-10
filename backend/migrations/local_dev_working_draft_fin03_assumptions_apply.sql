@@ -3,7 +3,7 @@
   SINGLE-CASE FIN-03 data correction with dry-run default (@Execute = 0, fully read-only).
 
   Target: PriceTrack_Dev only.
-  Initial scope: PT5A-2026-0007 / db782c22-9dfd-5746-9a6b-ef1ed00ef714
+  Initial scope: PT5A-2026-0003 (no captured pricing versions — resolve @CaseId from preview.sql)
 
   Cursor does not execute this script.
 */
@@ -19,8 +19,8 @@ ELSE
     THROW 59101, N'This script must run on PriceTrack_Dev or the disposable integration copy only.', 1;
 
 /* --- Parameters (edit in SSMS) --- */
-DECLARE @CaseId uniqueidentifier = 'db782c22-9dfd-5746-9a6b-ef1ed00ef714';
-DECLARE @ProposalExpected nvarchar(64) = N'PT5A-2026-0007';
+DECLARE @CaseId uniqueidentifier = NULL; /* paste case_id for PT5A-2026-0003 from preview.sql */
+DECLARE @ProposalExpected nvarchar(64) = N'PT5A-2026-0003';
 DECLARE @Execute bit = 0; /* 0 = dry-run (default, no writes); 1 = commit */
 DECLARE @Fin03Bench decimal(7, 4) = CAST(0.05 AS decimal(7, 4));
 DECLARE @Fin03Revision nvarchar(64) = N'STEP6E-APPROVED-CORE-FIN03';

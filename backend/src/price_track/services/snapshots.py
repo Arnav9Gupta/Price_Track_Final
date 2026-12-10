@@ -224,7 +224,20 @@ class SnapshotPreparationService:
                 case = self.versions.case(candidate.case_id)
                 if case is None:
                     raise HTTPException(404, 'Pricing Case not found')
-                number = self.versions.next_number(candidate.case_id)
+                if candidate.version_number is not None:
+                    number = int(candidate.version_number)
+                else:
+                    try:
+                        number = self.versions.allocate_capture_version_number(candidate.case_id)
+                    except ValueError as err:
+                        raise HTTPException(
+                            409,
+                            {
+                                'ready': False,
+                                'blockers': [str(err)],
+                                'phase': 'version_number_allocation',
+                            },
+                        ) from err
                 captured = self.versions.insert_provisional(fresh, state['draft'], case, number)
                 from price_track.services.renewal_cola_snapshot import RenewalColaSnapshotService
                 from uuid import UUID

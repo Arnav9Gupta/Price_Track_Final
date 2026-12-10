@@ -61,7 +61,7 @@ def _payload(opportunity_id='006TEST'):
         opportunity_id=opportunity_id,
         currency_code='USD',
         hours_per_month=160,
-        bench_loading_pct=0,
+        bench_loading_pct=0.05,
     )
 
 

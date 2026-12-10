@@ -3,9 +3,11 @@ import logging
 from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
+from price_track.config import get_settings
 from price_track.db.transactions import price_transaction
 from price_track.repositories.cases import CaseRepository
 from price_track.repositories.scenarios import ScenarioRepository
+from price_track.diagnostics.approval_sql import development_503_detail, log_sqlalchemy_failure, workspace_sql_phase
 from price_track.services.base_scenario_capture import try_capture_base_scenario
 from price_track.services.case_access import CaseAccessContext
 from price_track.services.resources import ResourceService
@@ -17,6 +19,38 @@ from price_track.schemas.drafts import SavedCalculationResult
 _log = logging.getLogger('price_track.draft_save')
 
 
+def _workspace_sql_503(
+    exc: SQLAlchemyError,
+    *,
+    operation: str,
+    case_id,
+    session,
+    request_id=None,
+    user_message: str,
+) -> None:
+    log_sqlalchemy_failure(
+        _log,
+        operation=operation,
+        case_id=case_id,
+        session=session,
+        exc=exc,
+        request_id=request_id,
+    )
+    if get_settings().app_env == 'development':
+        raise HTTPException(
+            status_code=503,
+            detail=development_503_detail(
+                exc,
+                operation=operation,
+                request_id=request_id,
+                case_id=case_id,
+                session=session,
+                user_message=user_message,
+            ),
+        ) from exc
+    raise HTTPException(status_code=503, detail=user_message) from exc
+
+
 class DraftSaveService:
     def __init__(self,session,principal,repository=None,scope_service=None):
         self.session=session
@@ -25,29 +59,32 @@ class DraftSaveService:
         self.scope=scope_service or ResourceService(session,principal)
         self.opportunity_reader = None
 
-    def revision(self,case_id):
+    def revision(self,case_id,*,request_id=None):
         try:
             with price_transaction(self.session):
-                draft_row=self.scope.repo.draft(case_id)
-                if not draft_row:
-                    raise HTTPException(404,'Working Draft not found')
-                ctx=CaseAccessContext(
-                    case_id=UUID(str(case_id)),
-                    created_by=UUID(str(draft_row['created_by'])),
-                    draft_id=UUID(str(draft_row['draft_id'])),
-                    draft_status=draft_row['draft_status'],
-                )
-                self.scope.case_access.authorize(ctx,write=False)
+                with workspace_sql_phase(_log, 'draft_scope_load', case_id, self.session):
+                    draft_row=self.scope.repo.draft(case_id)
+                    if not draft_row:
+                        raise HTTPException(404,'Working Draft not found')
+                    ctx=CaseAccessContext(
+                        case_id=UUID(str(case_id)),
+                        created_by=UUID(str(draft_row['created_by'])),
+                        draft_id=UUID(str(draft_row['draft_id'])),
+                        draft_status=draft_row['draft_status'],
+                    )
+                    self.scope.case_access.authorize(ctx,write=False)
                 if self.opportunity_reader is not None:
                     from price_track.services.renewal_cola_snapshot import RenewalColaSnapshotService
 
-                    RenewalColaSnapshotService(
-                        self.session,
-                        opportunity_reader=self.opportunity_reader,
-                        actor_id=self.principal.user_id,
-                    ).capture_eligible_if_missing(case_id)
+                    with workspace_sql_phase(_log, 'renewal_cola_capture', case_id, self.session):
+                        RenewalColaSnapshotService(
+                            self.session,
+                            opportunity_reader=self.opportunity_reader,
+                            actor_id=self.principal.user_id,
+                        ).capture_eligible_if_missing(case_id)
                 draft_id=draft_row['draft_id']
-                state = self.repo.current_state(draft_id)
+                with workspace_sql_phase(_log, 'current_state', case_id, self.session):
+                    state = self.repo.current_state(draft_id, for_update=False)
                 payload = {
                     'draft_id': str(draft_id),
                     'current_revision': current_revision(state),
@@ -57,22 +94,31 @@ class DraftSaveService:
                     'draft_saved_at': state['draft'].get('saved_at'),
                     'saved_revision': state['draft'].get('saved_revision'),
                 }
-                saved_calc = DraftSavedCalculationService(
-                    self.session, self.opportunity_reader,
-                ).resolve(
-                    case_id,
-                    UUID(str(draft_id)),
-                    saved_revision=state['draft'].get('saved_revision'),
-                    saved_at=state['draft'].get('saved_at'),
-                )
-                payload['saved_calculation'] = SavedCalculationResult.model_validate(saved_calc)
-                return WorkingDraftReviseService(self.session, self.principal, self.repo, self.scope).enrich_revision(
-                    case_id, draft_row, payload,
-                )
-        except SQLAlchemyError:
-            raise HTTPException(503,'Working Draft revision is unavailable') from None
+                with workspace_sql_phase(_log, 'saved_calculation_resolve', case_id, self.session):
+                    saved_calc = DraftSavedCalculationService(
+                        self.session, self.opportunity_reader,
+                    ).resolve(
+                        case_id,
+                        UUID(str(draft_id)),
+                        saved_revision=state['draft'].get('saved_revision'),
+                        saved_at=state['draft'].get('saved_at'),
+                    )
+                    payload['saved_calculation'] = SavedCalculationResult.model_validate(saved_calc)
+                with workspace_sql_phase(_log, 'revision_enrich', case_id, self.session):
+                    return WorkingDraftReviseService(self.session, self.principal, self.repo, self.scope).enrich_revision(
+                        case_id, draft_row, payload,
+                    )
+        except SQLAlchemyError as exc:
+            _workspace_sql_503(
+                exc,
+                operation='draft_revision',
+                case_id=case_id,
+                session=self.session,
+                request_id=request_id,
+                user_message='Working Draft revision is unavailable',
+            )
 
-    def save(self,case_id,expected_revision):
+    def save(self,case_id,expected_revision,*,request_id=None):
         if not isinstance(expected_revision,str) or len(expected_revision)!=64:
             raise HTTPException(422,'A valid expected draft revision is required')
         try:
@@ -166,5 +212,12 @@ class DraftSaveService:
                     'base_scenario_captured': base_captured,
                     'saved_calculation': SavedCalculationResult.model_validate(saved_calc),
                 }
-        except SQLAlchemyError:
-            raise HTTPException(503,'Save Draft database operation failed') from None
+        except SQLAlchemyError as exc:
+            _workspace_sql_503(
+                exc,
+                operation='draft_save',
+                case_id=case_id,
+                session=self.session,
+                request_id=request_id,
+                user_message='Save Draft database operation failed',
+            )

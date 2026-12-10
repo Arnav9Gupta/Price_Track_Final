@@ -37,7 +37,7 @@ def draft_revision(case_id: UUID,request: Request,principal: Principal=Depends(a
                    session=Depends(price_session)):
     svc = DraftSaveService(session, principal)
     svc.opportunity_reader = OpportunityReader(request.app.state.databases.project_sessions)
-    result = svc.revision(case_id)
+    result = svc.revision(case_id, request_id=getattr(request.state, 'request_id', None))
     from price_track.security.financial_guard import FinancialGuard
 
     guard = FinancialGuard(session, principal)
@@ -55,7 +55,11 @@ def save_draft(case_id: UUID,payload: SaveDraftRequest,request: Request,
                principal: Principal=Depends(authenticated_principal),session=Depends(price_session)):
     svc = DraftSaveService(session, principal)
     svc.opportunity_reader = OpportunityReader(request.app.state.databases.project_sessions)
-    return svc.save(case_id, payload.expected_revision)
+    return svc.save(
+        case_id,
+        payload.expected_revision,
+        request_id=getattr(request.state, 'request_id', None),
+    )
 
 @router.post('/pricing-cases/{case_id}/draft/reopen', response_model=WorkingDraftReopenResult)
 def reopen_working_draft(

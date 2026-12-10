@@ -1,7 +1,12 @@
 """Read-only financial preview; never represents incomplete costs as a quote."""
+import logging
 from decimal import Decimal, localcontext
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from price_track.config import get_settings
+from price_track.diagnostics.approval_sql import development_503_detail, log_sqlalchemy_failure, workspace_sql_phase
 from price_track.services.resources import ResourceService
 from price_track.calculations.workbook import EffortInputs, effort
 from price_track.calculations.approved_core import (
@@ -17,6 +22,39 @@ from price_track.repositories.additional_costs import AdditionalCostRepository
 from price_track.calculations.saved_additional_costs import aggregate_saved_costs
 from price_track.calculations.workbook import contribution_margin
 
+_log = logging.getLogger('price_track.financial')
+
+
+def _financial_sql_503(
+    exc: SQLAlchemyError,
+    *,
+    operation: str,
+    case_id,
+    session,
+    request_id=None,
+) -> None:
+    log_sqlalchemy_failure(
+        _log,
+        operation=operation,
+        case_id=case_id,
+        session=session,
+        exc=exc,
+        request_id=request_id,
+    )
+    if get_settings().app_env == 'development':
+        raise HTTPException(
+            status_code=503,
+            detail=development_503_detail(
+                exc,
+                operation=operation,
+                request_id=request_id,
+                case_id=case_id,
+                session=session,
+                user_message='Financial data unavailable',
+            ),
+        ) from exc
+    raise HTTPException(status_code=503, detail='Financial data unavailable') from exc
+
 
 class FinancialService:
     def __init__(self, session, principal, *, opportunity_reader=None):
@@ -25,74 +63,95 @@ class FinancialService:
         self.opportunity_reader = opportunity_reader
         self.resources = ResourceService(session, principal)
 
-    def preview(self, case_id):
+    def preview(self, case_id, *, request_id=None):
         from price_track.security.financial_guard import FinancialGuard
 
         guard = FinancialGuard(self.session, self.principal)
-        # Read-only transaction; SQL Server snapshot consistency is not assumed.
-        with price_transaction(self.session):
-            draft_id = self.resources.scope(case_id)
-            hours = self.session.scalar(text(
-                'SELECT hours_per_month FROM pt.working_draft WHERE draft_id=:id'
-            ), {'id': str(draft_id)})
-            rows = self.resources.repo.list(draft_id)
-            committed = AdditionalCostRepository(self.session).rows_for_draft(draft_id)
-            try:
-                saved_total, saved_count = aggregate_saved_costs(committed)
-            except ValueError:
+        try:
+            with price_transaction(self.session):
+                with workspace_sql_phase(_log, 'financial_summary_scope', case_id, self.session):
+                    draft_id = self.resources.scope(case_id)
+                with workspace_sql_phase(_log, 'financial_summary_load', case_id, self.session):
+                    hours = self.session.scalar(text(
+                        'SELECT hours_per_month FROM pt.working_draft WHERE draft_id=:id'
+                    ), {'id': str(draft_id)})
+                    rows = self.resources.repo.list(draft_id)
+                    committed = AdditionalCostRepository(self.session).rows_for_draft(draft_id)
+                try:
+                    saved_total, saved_count = aggregate_saved_costs(committed)
+                except ValueError:
+                    payload = self._preview_from_rows(
+                        case_id, draft_id, hours, rows, saved_cost_error=True
+                    )
+                    if not guard.can_view_costs():
+                        redacted = guard.redact_financial_preview(payload.model_dump())
+                        return FinancialPreview.model_validate(redacted)
+                    return payload
                 payload = self._preview_from_rows(
-                    case_id, draft_id, hours, rows, saved_cost_error=True
+                    case_id,
+                    draft_id,
+                    hours,
+                    rows,
+                    saved_additional_cost=saved_total,
+                    saved_cost_items=saved_count,
                 )
                 if not guard.can_view_costs():
                     redacted = guard.redact_financial_preview(payload.model_dump())
                     return FinancialPreview.model_validate(redacted)
                 return payload
-            payload = self._preview_from_rows(
-                case_id,
-                draft_id,
-                hours,
-                rows,
-                saved_additional_cost=saved_total,
-                saved_cost_items=saved_count,
+        except SQLAlchemyError as exc:
+            _financial_sql_503(
+                exc,
+                operation='financial_summary',
+                case_id=case_id,
+                session=self.session,
+                request_id=request_id,
             )
-            if not guard.can_view_costs():
-                redacted = guard.redact_financial_preview(payload.model_dump())
-                return FinancialPreview.model_validate(redacted)
-            return payload
 
-    def calculate_staged(self, case_id, *, hours_per_month, resource_lines):
+    def calculate_staged(self, case_id, *, hours_per_month, resource_lines, request_id=None):
         """Non-persisting preview for staged resource inputs; committed Additional Costs only."""
         from price_track.security.financial_guard import FinancialGuard
 
         guard = FinancialGuard(self.session, self.principal)
-        with price_transaction(self.session):
-            draft_id = self.resources.scope(case_id)
-            if hours_per_month is None:
-                hours_per_month = self.session.scalar(
-                    text('SELECT hours_per_month FROM pt.working_draft WHERE draft_id=:id'),
-                    {'id': str(draft_id)},
-                )
-            rows = [dict(line) for line in resource_lines]
-            committed = AdditionalCostRepository(self.session).rows_for_draft(draft_id)
-            try:
-                saved_total, saved_count = aggregate_saved_costs(committed)
-            except ValueError:
-                payload = self._preview_from_rows(
-                    case_id, draft_id, hours_per_month, rows, saved_cost_error=True
-                )
-            else:
-                payload = self._preview_from_rows(
-                    case_id,
-                    draft_id,
-                    hours_per_month,
-                    rows,
-                    saved_additional_cost=saved_total,
-                    saved_cost_items=saved_count,
-                )
-            if not guard.can_view_costs():
-                redacted = guard.redact_financial_preview(payload.model_dump())
-                return FinancialPreview.model_validate(redacted)
-            return payload
+        try:
+            with price_transaction(self.session):
+                with workspace_sql_phase(_log, 'financial_calculate_scope', case_id, self.session):
+                    draft_id = self.resources.scope(case_id)
+                with workspace_sql_phase(_log, 'financial_calculate_load', case_id, self.session):
+                    if hours_per_month is None:
+                        hours_per_month = self.session.scalar(
+                            text('SELECT hours_per_month FROM pt.working_draft WHERE draft_id=:id'),
+                            {'id': str(draft_id)},
+                        )
+                    rows = [dict(line) for line in resource_lines]
+                    committed = AdditionalCostRepository(self.session).rows_for_draft(draft_id)
+                try:
+                    saved_total, saved_count = aggregate_saved_costs(committed)
+                except ValueError:
+                    payload = self._preview_from_rows(
+                        case_id, draft_id, hours_per_month, rows, saved_cost_error=True
+                    )
+                else:
+                    payload = self._preview_from_rows(
+                        case_id,
+                        draft_id,
+                        hours_per_month,
+                        rows,
+                        saved_additional_cost=saved_total,
+                        saved_cost_items=saved_count,
+                    )
+                if not guard.can_view_costs():
+                    redacted = guard.redact_financial_preview(payload.model_dump())
+                    return FinancialPreview.model_validate(redacted)
+                return payload
+        except SQLAlchemyError as exc:
+            _financial_sql_503(
+                exc,
+                operation='financial_calculate',
+                case_id=case_id,
+                session=self.session,
+                request_id=request_id,
+            )
 
     def _preview_from_rows(
         self,
@@ -105,12 +164,13 @@ class FinancialService:
         saved_cost_items=None,
         saved_cost_error=False,
     ):
-        ctx = _draft_context(
-            self.session,
-            case_id,
-            draft_id,
-            opportunity_reader=self.opportunity_reader,
-        )
+        with workspace_sql_phase(_log, 'draft_financial_context', case_id, self.session):
+            ctx = _draft_context(
+                self.session,
+                case_id,
+                draft_id,
+                opportunity_reader=self.opportunity_reader,
+            )
         payload = preview_inputs(
             case_id,
             hours,

@@ -11,10 +11,17 @@ def test_integration_script_blocks_price_track_dev():
     assert 'NEVER RUN ON PriceTrack_Dev' in SQL or 'must not run on PriceTrack_Dev' in SQL
 
 
-def test_mandatory_opportunity_07_fixture():
-    assert 'db782c22-9dfd-5746-9a6b-ef1ed00ef714' in SQL
-    assert '3BE140B0-3F04-48D7-BEAA-74BCA3849BEB' in SQL
-    assert '@ExpResource int = 2' in SQL
+def test_mandatory_opportunity_01_and_02_fixtures_resolved_from_db():
+    assert 'PT5A-2026-0001' in SQL
+    assert 'PT5A-2026-0002' in SQL
+    assert '@ReviewedFixtures' in SQL
+    assert 'db782c22-9dfd-5746-9a6b-ef1ed00ef714' not in SQL
+    assert '3BE140B0-3F04-48D7-BEAA-74BCA3849BEB' not in SQL
+
+
+def test_complete_snapshot_uses_real_row_not_synthetic_uuid():
+    assert '00000000-0000-0000-0000-000000000099' not in SQL
+    assert 'complete_provisional_sp_denied_59203' in SQL
 
 
 def test_abandon_removed_before_rollback_assertion():

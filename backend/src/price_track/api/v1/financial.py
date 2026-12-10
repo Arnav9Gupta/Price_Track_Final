@@ -2,7 +2,6 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
-from sqlalchemy.exc import SQLAlchemyError
 
 from price_track.db.dependencies import price_session
 from price_track.repositories.opportunities import OpportunityReader
@@ -26,9 +25,10 @@ def financial_summary(
     session=Depends(price_session),
 ):
     try:
-        return _financial_service(request, session, principal).preview(case_id)
-    except SQLAlchemyError:
-        raise HTTPException(503, 'Financial data unavailable') from None
+        return _financial_service(request, session, principal).preview(
+            case_id,
+            request_id=getattr(request.state, 'request_id', None),
+        )
     except ValidationError:
         raise HTTPException(422, 'Invalid financial draft inputs') from None
 
@@ -51,8 +51,7 @@ def financial_calculate_staged(
             case_id,
             hours_per_month=body.hours_per_month,
             resource_lines=lines,
+            request_id=getattr(request.state, 'request_id', None),
         )
-    except SQLAlchemyError:
-        raise HTTPException(503, 'Financial data unavailable') from None
     except ValidationError:
         raise HTTPException(422, 'Invalid staged financial inputs') from None

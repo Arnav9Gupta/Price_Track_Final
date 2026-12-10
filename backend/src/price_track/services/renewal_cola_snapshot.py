@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from price_track.domain.cola_pct import display_percent_to_storage, interpret_stored_cola_pct
 from price_track.domain.opportunity_rate_card import is_renewal_rate_card, map_salesforce_opportunity_type_to_rate_card
@@ -16,6 +18,7 @@ from price_track.repositories.renewal_review import RENEWAL_COLA_REVIEWED, RENEW
 from price_track.repositories.opportunities import OpportunityReader
 
 SYSTEM_ACTOR = UUID('00000000-0000-0000-0000-000000000001')
+_log = logging.getLogger('price_track.renewal_cola_snapshot')
 
 
 def _json_version(details_json: str | None, key: str, default=None):
@@ -198,9 +201,18 @@ class RenewalColaSnapshotService:
             },
         )
         if defined and notify_cp:
-            cp_uid = self.renewal.assigned_client_partner_user_id(case_id)
-            if cp_uid and self.notifications.schema_ok():
-                self._notify_cp_auto(case_id, cp_uid, vn)
+            try:
+                cp_uid = self.renewal.assigned_client_partner_user_id(case_id)
+                if cp_uid and self.notifications.schema_ok():
+                    self._notify_cp_auto(case_id, cp_uid, vn)
+            except SQLAlchemyError as exc:
+                _log.warning(
+                    'renewal_cola_cp_notify_failed case_id=%s version=%s exc_type=%s message=%s',
+                    case_id,
+                    vn,
+                    type(exc).__name__,
+                    str(exc)[:240],
+                )
         return True
 
     def _scalar(self, sql, params=None):
@@ -326,16 +338,21 @@ class RenewalColaSnapshotService:
     def _owner_label(self, configured_by) -> str:
         if not configured_by:
             return 'Finance / Admin'
-        row = self.session.execute(
-            text(
+        if not self.session.scalar(text("SELECT OBJECT_ID(N'dbo.auth_users', N'U')")):
+            return 'Finance / Admin'
+        try:
+            row = self.session.execute(
+                text(
+                    '''
+                SELECT TOP (1) display_name, email
+                FROM dbo.auth_users
+                WHERE id = :uid AND status = N'active'
                 '''
-            SELECT TOP (1) display_name, email
-            FROM dbo.auth_users
-            WHERE id = :uid AND status = N'active'
-            '''
-            ),
-            {'uid': str(configured_by)},
-        ).mappings().first()
+                ),
+                {'uid': str(configured_by)},
+            ).mappings().first()
+        except SQLAlchemyError:
+            return 'Finance / Admin'
         if not row:
             return 'Finance / Admin'
         name = (row.get('display_name') or row.get('email') or '').strip()

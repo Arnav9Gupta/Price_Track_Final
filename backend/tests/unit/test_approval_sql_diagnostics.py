@@ -35,8 +35,8 @@ def test_log_sqlalchemy_failure_emits_trace(caplog):
         exc=exc,
     )
     joined = caplog.text
-    assert 'approval_sql_failure' in joined
+    assert 'workspace_sql_failure' in joined
     assert 'sqlstate=207' in joined
     assert 'database=PriceTrack_Dev' in joined
-    assert 'approval_sql_failure_trace' in joined
+    assert 'workspace_sql_failure_trace' in joined
     assert 'Invalid column' in joined

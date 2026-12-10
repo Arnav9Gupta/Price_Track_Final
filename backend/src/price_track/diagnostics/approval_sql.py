@@ -83,6 +83,24 @@ def sqlalchemy_error_details(exc: SQLAlchemyError) -> dict[str, Any]:
     }
 
 
+def _price_tx_depth(session) -> int | None:
+    if session is None:
+        return None
+    info = getattr(session, 'info', None)
+    if isinstance(info, dict) and 'price_tx_depth' in info:
+        try:
+            return int(info.get('price_tx_depth') or 0)
+        except (TypeError, ValueError):
+            return None
+    bag = getattr(session, '_price_tx_info', None)
+    if isinstance(bag, dict) and 'price_tx_depth' in bag:
+        try:
+            return int(bag.get('price_tx_depth') or 0)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def log_sqlalchemy_failure(
     logger: logging.Logger,
     *,
@@ -90,20 +108,27 @@ def log_sqlalchemy_failure(
     case_id: Any,
     session,
     exc: SQLAlchemyError,
+    request_id: Any = None,
+    stage: str | None = None,
 ) -> None:
     details = sqlalchemy_error_details(exc)
     db_name = active_database_name(session)
     txn = session_transaction_state(session) if session is not None else {}
+    tx_depth = _price_tx_depth(session)
+    phase = stage or current_approval_sql_phase()
     logger.error(
-        'approval_sql_failure operation=%s case_id=%s database=%s exc_type=%s sqlstate=%s '
-        'native_error=%s in_transaction=%s message=%s',
+        'workspace_sql_failure operation=%s stage=%s case_id=%s request_id=%s database=%s '
+        'exc_type=%s sqlstate=%s native_error=%s in_transaction=%s price_tx_depth=%s message=%s',
         operation,
+        phase,
         case_id,
+        request_id,
         db_name,
         details['exc_type'],
         details['sqlstate'],
         details.get('native_error'),
         txn.get('in_transaction'),
+        tx_depth,
         details['message'],
     )
     formatted = ''.join(
@@ -111,24 +136,40 @@ def log_sqlalchemy_failure(
     )
     if _CONN_HINT.search(formatted):
         formatted = 'Traceback redacted (possible connection metadata)'
-    logger.error('approval_sql_failure_trace operation=%s\n%s', operation, formatted)
+    logger.error('workspace_sql_failure_trace operation=%s request_id=%s\n%s', operation, request_id, formatted)
     if os.environ.get('PT_DEBUG_TRACE', '').strip() == '1':
         print(
-            f'approval_sql_failure operation={operation} case_id={case_id} database={db_name} '
+            f'workspace_sql_failure operation={operation} stage={phase} case_id={case_id} '
+            f'request_id={request_id} database={db_name} '
             f'exc_type={details["exc_type"]} sqlstate={details["sqlstate"]!r} '
+            f'native_error={details.get("native_error")} price_tx_depth={tx_depth} '
             f'message={details["message"][:240]}',
             flush=True,
         )
 
 
-def development_503_detail(exc: SQLAlchemyError, *, operation: str) -> dict[str, Any]:
-    payload: dict[str, Any] = {'operation': operation}
+def development_503_detail(
+    exc: SQLAlchemyError,
+    *,
+    operation: str,
+    request_id: Any = None,
+    case_id: Any = None,
+    session=None,
+    user_message: str = 'Approval database unavailable',
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {'operation': operation, 'message': user_message}
     phase = current_approval_sql_phase()
     if phase:
-        payload['phase'] = phase
-    sql_details = sqlalchemy_error_details(exc)
-    payload['sql_error'] = sql_details
-    payload['message'] = 'Approval database unavailable'
+        payload['stage'] = phase
+    if request_id is not None:
+        payload['request_id'] = str(request_id)
+    if case_id is not None:
+        payload['case_id'] = str(case_id)
+    payload['sql_error'] = sqlalchemy_error_details(exc)
+    payload['transaction'] = session_transaction_state(session) if session is not None else {}
+    depth = _price_tx_depth(session)
+    if depth is not None:
+        payload['transaction']['price_tx_depth'] = depth
     return payload
 
 
@@ -138,10 +179,20 @@ def approval_sql_phase(logger: logging.Logger, phase: str, case_id: Any, session
     try:
         yield
     except SQLAlchemyError as exc:
-        log_sqlalchemy_failure(logger, operation=phase, case_id=case_id, session=session, exc=exc)
+        log_sqlalchemy_failure(
+            logger,
+            operation=phase,
+            case_id=case_id,
+            session=session,
+            exc=exc,
+            stage=phase,
+        )
         raise
     finally:
         _approval_sql_phase.reset(token)
+
+
+workspace_sql_phase = approval_sql_phase
 
 
 def log_unhandled_preview_failure(logger: logging.Logger, *, case_id: Any, session, exc: Exception) -> None:

@@ -99,6 +99,38 @@ class VersionRepository:
             FROM pt.pricing_version WITH (UPDLOCK,HOLDLOCK) WHERE case_id=:case_id''',
             {'case_id': str(case_id)}).scalar_one()
 
+    def has_promoted_business_version(self, case_id) -> bool:
+        """True when the case has a Submitted, Approved, or Returned pricing version."""
+        return bool(
+            self.execute(
+                '''SELECT TOP (1) 1 FROM pt.pricing_version WITH (UPDLOCK,HOLDLOCK)
+                   WHERE case_id=:case_id
+                     AND version_status IN (N'Submitted', N'Approved', N'Returned')''',
+                {'case_id': str(case_id)},
+            ).scalar(),
+        )
+
+    def allocate_capture_version_number(self, case_id) -> int:
+        """
+        Allocate the next capture version_number.
+
+        First business capture stays physical V1 when no promoted version exists and
+        the version_number space is free. After a promoted row exists, use MAX+1.
+        """
+        if self.has_promoted_business_version(case_id):
+            return int(self.next_number(case_id))
+        occupied = int(
+            self.execute(
+                '''SELECT COALESCE(MAX(version_number), 0)
+                   FROM pt.pricing_version WITH (UPDLOCK,HOLDLOCK)
+                   WHERE case_id=:case_id''',
+                {'case_id': str(case_id)},
+            ).scalar_one(),
+        )
+        if occupied == 0:
+            return 1
+        return int(self.next_number(case_id))
+
     def insert_provisional(self, candidate, draft, case, number):
         version_id = str(uuid4())
         captured_at = candidate.captured_at.astimezone(timezone.utc).replace(tzinfo=None)

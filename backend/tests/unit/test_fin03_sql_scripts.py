@@ -7,7 +7,10 @@ MIGRATIONS = Path(__file__).resolve().parents[2] / 'migrations'
 def test_fin03_apply_defaults_to_dry_run():
     sql = (MIGRATIONS / 'local_dev_working_draft_fin03_assumptions_apply.sql').read_text(encoding='utf-8')
     assert '@Execute bit = 0' in sql
-    assert 'PT5A-2026-0003' in sql
+    assert 'PT5A-2026-0001' in sql
+    assert 'fin03_provisional_guard' in sql
+    assert '59120' in sql
+    assert '/* allowed */' not in sql
     assert '@AllowDisposableIntegrationTarget' in sql
 
 

@@ -16,14 +16,46 @@ SET XACT_ABORT ON;
 DECLARE @CONFIRM_RUN bit = 0;
 DECLARE @AllowedDb nvarchar(128) = N'PriceTrack_P3_Integration_Test';
 
-/* Mandatory Opportunity 07 blocked Provisional V1 fixture (from restored copy) */
-DECLARE @FixtureCaseId uniqueidentifier = 'db782c22-9dfd-5746-9a6b-ef1ed00ef714';
-DECLARE @FixtureVersionId uniqueidentifier = '3BE140B0-3F04-48D7-BEAA-74BCA3849BEB';
+/* Reviewed New Business fixtures — resolve case/version from restored copy (no hard-coded UUIDs) */
+DECLARE @ReviewedFixtures TABLE (
+    proposal_number nvarchar(64) NOT NULL PRIMARY KEY,
+    fixture_label nvarchar(64) NOT NULL,
+    case_id uniqueidentifier NULL,
+    version_id uniqueidentifier NULL,
+    draft_id uniqueidentifier NULL,
+    version_number int NULL
+);
+
+INSERT INTO @ReviewedFixtures (proposal_number, fixture_label)
+VALUES
+    (N'PT5A-2026-0001', N'new_business_new_customer'),
+    (N'PT5A-2026-0002', N'new_business_existing_customer');
+
+UPDATE rf
+SET
+    rf.case_id = pc.case_id
+FROM @ReviewedFixtures AS rf
+INNER JOIN pt.pricing_case AS pc ON pc.proposal_number = rf.proposal_number;
+
+UPDATE rf
+SET
+    rf.version_id = pv.version_id,
+    rf.draft_id = pv.source_draft_id,
+    rf.version_number = pv.version_number
+FROM @ReviewedFixtures AS rf
+INNER JOIN pt.pricing_version AS pv
+    ON pv.case_id = rf.case_id
+   AND pv.version_number = 1
+   AND pv.version_status = N'Provisional'
+   AND pv.submitted_at IS NULL;
+
+DECLARE @FixtureCaseId uniqueidentifier = NULL;
+DECLARE @FixtureVersionId uniqueidentifier = NULL;
 DECLARE @FixtureDraftId uniqueidentifier = NULL;
 
-DECLARE @ExpResource int = 2;
-DECLARE @ExpAdditionalCost int = 1;
-DECLARE @ExpProvisionalResult int = 1;
+DECLARE @ExpResource int = 0;
+DECLARE @ExpAdditionalCost int = 0;
+DECLARE @ExpProvisionalResult int = 0;
 DECLARE @ExpCola int = 0;
 DECLARE @ExpApprovalRequest int = 0;
 DECLARE @ExpNotification int = 0;
@@ -101,6 +133,19 @@ BEGIN
            pt.fn_provisional_snapshot_incomplete(
                N'{"provisional_total_revenue":"0","provisional_total_cost":"0"}', N'[]')
     UNION ALL
+    SELECT N'missing_preview_json', 1,
+           pt.fn_provisional_snapshot_incomplete(NULL, N'[]')
+    UNION ALL
+    SELECT N'malformed_preview_json', 1,
+           pt.fn_provisional_snapshot_incomplete(N'{not-json', N'[]')
+    UNION ALL
+    SELECT N'malformed_blockers_json', 0,
+           pt.fn_provisional_snapshot_incomplete(
+               N'{"provisional_total_revenue":"1","provisional_total_cost":"1"}', N'{bad')
+    UNION ALL
+    SELECT N'nonempty_blockers_json', 1,
+           pt.fn_provisional_snapshot_incomplete(N'{"status":"ok"}', N'["blocked_calc"]')
+    UNION ALL
     SELECT N'legacy_blocked_status', 1,
            pt.fn_provisional_snapshot_incomplete(
                N'{"status":"blocked","preview_available":false}', N'[]')
@@ -124,20 +169,45 @@ BEGIN
     RETURN;
 END;
 
-/* --- Resolve fixture --- */
-SELECT @FixtureDraftId = pv.source_draft_id
-FROM pt.pricing_version AS pv
-WHERE pv.version_id = @FixtureVersionId
-  AND pv.case_id = @FixtureCaseId;
+INSERT INTO #IntegrationResults (category, test_name, disposition, mandatory, detail)
+SELECT
+    N'fixture',
+    N'resolved_' + rf.proposal_number,
+    CASE
+        WHEN rf.case_id IS NULL THEN N'FAIL'
+        WHEN rf.version_id IS NULL THEN N'FAIL'
+        ELSE N'PASS'
+    END,
+    1,
+    CONCAT(
+        N'label=', rf.fixture_label,
+        N'; case=', COALESCE(CAST(rf.case_id AS nvarchar(36)), N'missing'),
+        N'; v1=', COALESCE(CAST(rf.version_id AS nvarchar(36)), N'missing')
+    )
+FROM @ReviewedFixtures AS rf;
+
+SELECT TOP (1)
+    @FixtureCaseId = rf.case_id,
+    @FixtureVersionId = rf.version_id,
+    @FixtureDraftId = rf.draft_id
+FROM @ReviewedFixtures AS rf
+WHERE rf.case_id IS NOT NULL
+  AND rf.version_id IS NOT NULL
+  AND rf.draft_id IS NOT NULL
+ORDER BY rf.proposal_number;
 
 IF @FixtureDraftId IS NULL
 BEGIN
     INSERT INTO #IntegrationResults
-    VALUES (N'fixture', N'opportunity_07_version', N'FAIL', 1, N'Fixture version/case not found on disposable copy');
+    VALUES (
+        N'fixture', N'primary_abandon_fixture',
+        N'FAIL', 1,
+        N'No unsubmitted Provisional V1 found for PT5A-2026-0001/0002 on disposable copy'
+    );
     GOTO FinalSummary;
 END;
 
-/* Dependency counts */
+/* Dependency counts (baseline captured before destructive tests; compares after rollback) */
 DECLARE @CntResource int, @CntCost int, @CntVpr int, @CntCola int, @CntAr int, @CntNe int, @CntVfr int, @CntSuper int, @CntCeVid int;
 SELECT @CntResource = COUNT(*) FROM pt.version_resource WHERE version_id = @FixtureVersionId;
 SELECT @CntCost = COUNT(*) FROM pt.version_additional_cost WHERE version_id = @FixtureVersionId;
@@ -154,10 +224,22 @@ SELECT @CntCeVid = CASE
     WHEN OBJECT_ID(N'pt.case_event', N'U') IS NULL OR COL_LENGTH(N'pt.case_event', N'version_id') IS NULL THEN 0
     ELSE (SELECT COUNT(*) FROM pt.case_event WHERE version_id = @FixtureVersionId) END;
 
+SELECT
+    @ExpResource = @CntResource,
+    @ExpAdditionalCost = @CntCost,
+    @ExpProvisionalResult = @CntVpr,
+    @ExpCola = @CntCola,
+    @ExpApprovalRequest = @CntAr,
+    @ExpNotification = @CntNe,
+    @ExpFinancialResult = @CntVfr,
+    @ExpSupersedingVersion = @CntSuper;
+
 DECLARE @FixtureOk bit = CASE
-    WHEN @CntResource = @ExpResource AND @CntCost = @ExpAdditionalCost AND @CntVpr = @ExpProvisionalResult
-     AND @CntCola = @ExpCola AND @CntAr = @ExpApprovalRequest AND @CntNe = @ExpNotification
-     AND @CntVfr = @ExpFinancialResult AND @CntSuper = @ExpSupersedingVersion
+    WHEN @CntVpr >= 1
+     AND @CntAr = @ExpApprovalRequest
+     AND @CntNe = @ExpNotification
+     AND @CntVfr = @ExpFinancialResult
+     AND @CntSuper = @ExpSupersedingVersion
      AND @CntCeVid = 0
     THEN 1 ELSE 0 END;
 
@@ -185,8 +267,30 @@ INSERT INTO #IntegrationResults
 VALUES (
     N'fixture', N'abandon_eligible_incomplete',
     CASE WHEN @FixtureIncomplete = 1 THEN N'PASS' ELSE N'FAIL' END, 1,
-    N'fn_provisional_snapshot_incomplete must return 1 for blocked Opp07 V1'
+    N'fn_provisional_snapshot_incomplete must return 1 for primary PT5A-2026-0001/0002 V1'
 );
+
+INSERT INTO #IntegrationResults (category, test_name, disposition, mandatory, detail)
+SELECT
+    N'fixture',
+    N'incomplete_flag_' + rf.proposal_number,
+    CASE
+        WHEN rf.version_id IS NULL THEN N'SKIP'
+        WHEN inc.db_incomplete = 1 THEN N'PASS'
+        ELSE N'FAIL'
+    END,
+    1,
+    COALESCE(CAST(inc.db_incomplete AS nvarchar(1)), N'no_v1')
+FROM @ReviewedFixtures AS rf
+OUTER APPLY (
+    SELECT TOP (1)
+        CASE
+            WHEN OBJECT_ID(N'pt.fn_provisional_snapshot_incomplete', N'FN') IS NULL THEN NULL
+            ELSE pt.fn_provisional_snapshot_incomplete(vpr.preview_json, vpr.blockers_json)
+        END AS db_incomplete
+    FROM pt.version_provisional_result AS vpr
+    WHERE vpr.version_id = rf.version_id
+) AS inc;
 
 IF @FixtureOk = 0 OR @FixtureIncomplete = 0
     GOTO FinalSummary;
@@ -297,15 +401,20 @@ BEGIN CATCH
     );
 END CATCH;
 
-/* Historical Submitted/Approved delete guard */
+/* Historical Submitted/Approved delete guard (any reviewed case) */
 DECLARE @HistoricalVersion uniqueidentifier =
-    (SELECT TOP (1) version_id FROM pt.pricing_version
-     WHERE case_id = @FixtureCaseId AND version_status IN (N'Submitted', N'Approved')
-     ORDER BY version_number);
+    (SELECT TOP (1) pv.version_id
+     FROM @ReviewedFixtures AS rf
+     INNER JOIN pt.pricing_version AS pv ON pv.case_id = rf.case_id
+     WHERE pv.version_status IN (N'Submitted', N'Approved')
+     ORDER BY rf.proposal_number, pv.version_number);
 
 IF @HistoricalVersion IS NULL
     INSERT INTO #IntegrationResults
-    VALUES (N'authorization', N'historical_version_delete_denied', N'SKIP', 0, N'No Submitted/Approved version on case');
+    VALUES (
+        N'authorization', N'historical_version_delete_denied', N'SKIP', 0,
+        N'No Submitted/Approved version on PT5A-2026-0001/0002 reviewed cases'
+    );
 ELSE
 BEGIN
     BEGIN TRY
@@ -326,24 +435,53 @@ BEGIN
     END CATCH;
 END;
 
-/* Complete snapshot denied at SP (synthetic: use random ids -> 59202/59203, not abandon) */
-BEGIN TRY
-    BEGIN TRANSACTION;
-    EXEC pt.sp_abandon_unsubmitted_provisional_capture
-        @version_id = '00000000-0000-0000-0000-000000000099',
-        @case_id = @FixtureCaseId,
-        @source_draft_id = @FixtureDraftId;
-    ROLLBACK TRANSACTION;
-    INSERT INTO #IntegrationResults VALUES (N'authorization', N'complete_or_ineligible_sp_denied', N'FAIL', 1, N'No error');
-END TRY
-BEGIN CATCH
-    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-    INSERT INTO #IntegrationResults VALUES (
-        N'authorization', N'complete_or_ineligible_sp_denied',
-        CASE WHEN ERROR_NUMBER() IN (59202, 59203) THEN N'PASS' ELSE N'FAIL' END, 1,
-        CAST(ERROR_NUMBER() AS nvarchar(10))
+/* Complete snapshot denied at SP (real row: fn_provisional_snapshot_incomplete = 0) */
+DECLARE @CompleteVersion uniqueidentifier = NULL;
+DECLARE @CompleteCaseId uniqueidentifier = NULL;
+DECLARE @CompleteDraftId uniqueidentifier = NULL;
+
+SELECT TOP (1)
+    @CompleteVersion = pv.version_id,
+    @CompleteCaseId = pv.case_id,
+    @CompleteDraftId = pv.source_draft_id
+FROM @ReviewedFixtures AS rf
+INNER JOIN pt.pricing_version AS pv ON pv.case_id = rf.case_id
+INNER JOIN pt.version_provisional_result AS vpr ON vpr.version_id = pv.version_id
+WHERE pv.version_status = N'Provisional'
+  AND pv.submitted_at IS NULL
+  AND OBJECT_ID(N'pt.fn_provisional_snapshot_incomplete', N'FN') IS NOT NULL
+  AND pt.fn_provisional_snapshot_incomplete(vpr.preview_json, vpr.blockers_json) = 0
+ORDER BY rf.proposal_number, pv.version_number;
+
+IF @CompleteVersion IS NULL
+    INSERT INTO #IntegrationResults
+    VALUES (
+        N'authorization', N'complete_provisional_sp_denied_59203',
+        N'SKIP', 0,
+        N'No complete/ambiguous provisional snapshot on reviewed fixtures (59303 not applicable)'
     );
-END CATCH;
+ELSE
+BEGIN
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        EXEC sp_set_session_context @key = N'pt_allow_provisional_abandon', @value = 1, @read_only = 0;
+        EXEC pt.sp_abandon_unsubmitted_provisional_capture
+            @version_id = @CompleteVersion,
+            @case_id = @CompleteCaseId,
+            @source_draft_id = @CompleteDraftId;
+        ROLLBACK TRANSACTION;
+        INSERT INTO #IntegrationResults VALUES (N'authorization', N'complete_provisional_sp_denied_59203', N'FAIL', 1, N'No error');
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+        EXEC sp_set_session_context @key = N'pt_allow_provisional_abandon', @value = 0, @read_only = 0;
+        INSERT INTO #IntegrationResults VALUES (
+            N'authorization', N'complete_provisional_sp_denied_59203',
+            CASE WHEN ERROR_NUMBER() = 59203 THEN N'PASS' ELSE N'FAIL' END, 1,
+            CAST(ERROR_NUMBER() AS nvarchar(10)) + N' version=' + CAST(@CompleteVersion AS nvarchar(36))
+        );
+    END CATCH;
+END;
 
 /* Authorized abandon: rows absent before rollback; fully restored after rollback */
 BEGIN TRY

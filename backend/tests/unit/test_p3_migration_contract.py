@@ -68,3 +68,29 @@ def test_p3_sp_checks_case_event_and_supersedes():
 def test_p3_preview_is_read_only_inspection():
     assert 'PriceTrack_Dev' in P3_PREVIEW
     assert '@CONFIRM_APPLY' not in P3_PREVIEW
+
+
+def test_p3_preview_covers_opportunities_01_and_02():
+    assert 'PT5A-2026-0001' in P3_PREVIEW
+    assert 'PT5A-2026-0002' in P3_PREVIEW
+    assert 'manual_review_incomplete_fn_missing' in P3_PREVIEW
+    assert 'p3_abandon_eligible_incomplete' in P3_PREVIEW
+
+
+def test_p3_preview_never_auto_eligible_when_fn_missing():
+    assert 'manual_review_incomplete_fn_missing' in P3_PREVIEW
+    assert 'inc.fn_available = 0' in P3_PREVIEW
+    assert 'p3_abandon_eligible_incomplete' in P3_PREVIEW
+    eligible_pos = P3_PREVIEW.index('p3_abandon_eligible_incomplete')
+    fn_missing_pos = P3_PREVIEW.index('manual_review_incomplete_fn_missing')
+    assert fn_missing_pos < eligible_pos
+
+
+def test_p3_preview_uses_dynamic_sql_for_contract_fn():
+    assert 'sp_executesql' in P3_PREVIEW
+    assert 'fn_p3_abandon_contract_active' in P3_PREVIEW
+
+
+def test_p3_apply_database_guard_has_begin_end():
+    assert '/* allowed */' not in P3_APPLY
+    assert 'IF NOT (' in P3_APPLY

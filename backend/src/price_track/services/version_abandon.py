@@ -69,6 +69,74 @@ def _scalar_incomplete_from_db(session, raw_preview, raw_blockers) -> bool | Non
     return bool(result)
 
 
+def provisional_snapshot_incomplete_python(
+    raw_preview: str | None,
+    raw_blockers: str | None,
+) -> bool:
+    """
+    Parity fallback for pt.fn_provisional_snapshot_incomplete when the function is not deployed.
+    True = confirmed incomplete (abandon-eligible). False = complete or ambiguous (manual review).
+    """
+    if raw_blockers is not None:
+        try:
+            parsed_blockers = json.loads(raw_blockers)
+        except ValueError:
+            return False
+        if isinstance(parsed_blockers, list) and any(str(v).strip() for v in parsed_blockers if v):
+            return True
+
+    if not raw_preview:
+        return True
+
+    try:
+        parsed = json.loads(raw_preview)
+    except ValueError:
+        return True
+
+    if not isinstance(parsed, dict):
+        return True
+
+    if str(parsed.get('status') or '').lower() == 'blocked':
+        return True
+    if str(parsed.get('preview_available') or '').lower() == 'false':
+        return True
+
+    preview_blockers = _collect_preview_blockers_from_dict(parsed)
+    if preview_blockers:
+        return True
+
+    normalized, readiness_blockers = financial_snapshot_readiness(parsed)
+    if normalized is not None:
+        return bool(readiness_blockers)
+
+    partial_shape = any(
+        parsed.get(key) is not None
+        for key in (
+            'provisional_total_revenue',
+            'total_revenue',
+            'financial_preview',
+            'regions',
+            'provisional_regions',
+        )
+    )
+    if partial_shape:
+        return True
+    return False
+
+
+def _collect_preview_blockers_from_dict(parsed: dict) -> list[str]:
+    blockers: list[str] = []
+    nested = parsed.get('financial_preview')
+    sources = [parsed]
+    if isinstance(nested, dict):
+        sources.append(nested)
+    for item in sources:
+        values = item.get('blockers')
+        if isinstance(values, list):
+            blockers.extend(str(v) for v in values if v)
+    return list(dict.fromkeys(blockers))
+
+
 def provisional_capture_incomplete(session, version_id: str) -> bool:
     raw_preview = session.scalar(
         text('SELECT preview_json FROM pt.version_provisional_result WHERE version_id=:v'),
@@ -81,21 +149,7 @@ def provisional_capture_incomplete(session, version_id: str) -> bool:
     db_flag = _scalar_incomplete_from_db(session, raw_preview, raw_blockers)
     if db_flag is not None:
         return db_flag
-
-    if not raw_preview:
-        return True
-    try:
-        parsed = json.loads(raw_preview)
-    except ValueError:
-        return True
-    normalized, blockers = financial_snapshot_readiness(
-        parsed if isinstance(parsed, dict) else None,
-    )
-    if normalized is None:
-        return True
-    if blockers:
-        return True
-    return False
+    return provisional_snapshot_incomplete_python(raw_preview, raw_blockers)
 
 
 def _parse_blockers(raw_blockers: str | None) -> list[str]:

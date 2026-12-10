@@ -11,11 +11,16 @@ SET XACT_ABORT ON;
 
 DECLARE @AllowDisposableIntegrationTarget bit = 0; /* TEST ONLY: allow PriceTrack_P3_Integration_Test */
 
-IF DB_NAME() = N'PriceTrack_Dev'
-   OR (@AllowDisposableIntegrationTarget = 1 AND DB_NAME() = N'PriceTrack_P3_Integration_Test')
-    /* allowed */
-ELSE
+IF NOT (
+    DB_NAME() = N'PriceTrack_Dev'
+    OR (
+        @AllowDisposableIntegrationTarget = 1
+        AND DB_NAME() = N'PriceTrack_P3_Integration_Test'
+    )
+)
+BEGIN
     THROW 59201, N'Wrong database for Step 6G-P3 abandon contract (PriceTrack_Dev or integration copy only).', 1;
+END;
 
 DECLARE @CONFIRM_APPLY bit = 0;
 
@@ -314,8 +319,14 @@ BEGIN TRY
 
     COMMIT TRANSACTION;
 
-    SELECT N'P3 abandon contract applied.' AS status,
-           pt.fn_p3_abandon_contract_active() AS contract_active;
+    DECLARE @ContractActiveAfterApply bit = 0;
+    IF OBJECT_ID(N'pt.fn_p3_abandon_contract_active', N'FN') IS NOT NULL
+        EXEC sys.sp_executesql
+            N'SELECT @a = pt.fn_p3_abandon_contract_active()',
+            N'@a bit OUTPUT',
+            @a = @ContractActiveAfterApply OUTPUT;
+
+    SELECT N'P3 abandon contract applied.' AS status, @ContractActiveAfterApply AS contract_active;
 END TRY
 BEGIN CATCH
     IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;

@@ -449,43 +449,59 @@ font-size:14px;
 .win.role-opp-reviewer-chrome .role-opp-resource-table tbody tr:nth-child(even){background:#faf9fc}
 .win.role-opp-reviewer-chrome .role-opp-additional-costs-wrap{
 display:block;
-width:100%;
+width:min(600px,100%);
 max-width:100%;
+margin:0;
 }
-.win.role-opp-reviewer-chrome .role-opp-additional-costs-table{
-font-size:14px;
-width:auto;
-min-width:min(100%,420px);
-max-width:min(560px,100%);
-table-layout:auto;
-border-collapse:collapse;
+.win.role-opp-reviewer-chrome .role-opp-sec-body .role-opp-additional-costs-wrap{
+align-self:flex-start;
 }
-.win.role-opp-reviewer-chrome .role-opp-additional-costs-table th,
-.win.role-opp-reviewer-chrome .role-opp-additional-costs-table td{
-padding:9px 12px;
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table{
+box-sizing:border-box;
+width:100%!important;
+max-width:600px;
+min-width:0!important;
+table-layout:fixed!important;
+border-collapse:separate;
+border-spacing:0;
+border:1px solid var(--bd);
+border-radius:4px;
+background:#fff;
 font-size:14px;
+}
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table col.col-description{width:70%}
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table col.col-amount{width:30%}
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table th,
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table td{
+padding:8px 10px;
+font-size:14px;
+line-height:1.35;
 vertical-align:middle;
 }
-.win.role-opp-reviewer-chrome .role-opp-additional-costs-table th{
-font-size:13px;
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table th{
+font-size:14px;
 font-weight:600;
 color:var(--mu);
 background:#f4f3f8;
 }
-.win.role-opp-reviewer-chrome .role-opp-additional-costs-table th.col-description{font-weight:700;color:var(--tx)}
-.win.role-opp-reviewer-chrome .role-opp-additional-costs-table th.col-amount{text-align:right}
-.win.role-opp-reviewer-chrome .role-opp-additional-costs-table td.col-description{
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table th.col-description{font-weight:700;color:var(--tx)}
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table th.col-amount{text-align:right;font-weight:700;color:var(--tx)}
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table td.col-description{
 font-weight:700;
 white-space:normal;
-padding-right:16px;
+word-break:break-word;
+padding-right:10px;
 }
-.win.role-opp-reviewer-chrome .role-opp-additional-costs-table td.col-amount{
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table td.col-amount{
 text-align:right;
 white-space:nowrap;
-width:1%;
-padding-left:8px;
+padding-left:6px;
 }
-.win.role-opp-reviewer-chrome .role-opp-additional-costs-table tbody tr:nth-child(even){background:#faf9fc}
+.win.role-opp-reviewer-chrome table.role-opp-additional-costs-table tbody tr:nth-child(even){background:#faf9fc}
+.win.role-opp-win #cs .role-opp-additional-costs-wrap table.role-opp-additional-costs-table{
+width:100%!important;
+max-width:600px;
+}
 
 /* --- Financial snapshot grid (all identities with financial access) --- */
 .fin-hero-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:stretch;margin-bottom:14px}

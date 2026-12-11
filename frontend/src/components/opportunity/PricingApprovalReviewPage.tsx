@@ -328,7 +328,11 @@ function AdditionalCostsReadOnly({
   if (!rows.length) return <p className="mut">No additional costs.</p>;
   return (
     <div className={compactTable ? 'role-opp-additional-costs-wrap' : undefined}>
-    <table className={`tw${compactTable ? ' role-opp-additional-costs-table' : ''}`}>
+      <table className={compactTable ? 'role-opp-additional-costs-table' : 'tw'}>
+      <colgroup>
+        <col className="col-description" />
+        <col className="col-amount" />
+      </colgroup>
       <thead>
         <tr>
           <th className="col-description">Description</th>

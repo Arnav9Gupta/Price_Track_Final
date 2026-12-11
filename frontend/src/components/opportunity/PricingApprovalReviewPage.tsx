@@ -17,7 +17,7 @@ import { WorkflowStatusTracker } from './WorkflowStatusTracker';
 import { RoleCaseSummary } from './RoleCaseSummary';
 import { approvalWorkflowStages, formatDeviationLine, pricingDeviationRows } from './roleWorkspaceHelpers';
 import { usesReviewerWorkspaceChrome } from './roleWorkspaceUi';
-import { decodeDisplayText } from '../../domain/displayText';
+import { displayCatalogItemName } from '../../domain/displayText';
 import { SOURCE_BADGE_ASSIGNMENT } from './caseSummaryBadges';
 
 function pickReviewVersion(
@@ -231,7 +231,7 @@ export function PricingApprovalReviewPage({
       </CollapsibleSection>
 
       <CollapsibleSection title="Additional Costs" id="sec-odc" iconKey="odc" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
-        <AdditionalCostsReadOnly work={work} reviewerChrome={reviewerChrome} />
+        <AdditionalCostsReadOnly work={work} compactTable={reviewerChrome} />
       </CollapsibleSection>
 
       <CollapsibleSection title="Pricing Deviations" id="sec-dev" iconKey="dev" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
@@ -319,15 +319,16 @@ function ResourceReadOnly({
 
 function AdditionalCostsReadOnly({
   work,
-  reviewerChrome,
+  compactTable,
 }: {
   work: WorkCopy;
-  reviewerChrome: boolean;
+  compactTable: boolean;
 }) {
   const rows = work.odc ?? [];
   if (!rows.length) return <p className="mut">No additional costs.</p>;
   return (
-    <table className={`tw${reviewerChrome ? ' role-opp-additional-costs-table' : ''}`}>
+    <div className={compactTable ? 'role-opp-additional-costs-wrap' : undefined}>
+    <table className={`tw${compactTable ? ' role-opp-additional-costs-table' : ''}`}>
       <thead>
         <tr>
           <th className="col-description">Description</th>
@@ -337,11 +338,12 @@ function AdditionalCostsReadOnly({
       <tbody>
         {rows.map((r, i) => (
           <tr key={`${r.item}-${i}`}>
-            <td className="col-description">{esc(decodeDisplayText(r.item))}</td>
+            <td className="col-description">{displayCatalogItemName(r.item)}</td>
             <td className="r col-amount">{money(Number(r.quantity) * Number(r.unitCost) * Number(r.months || 1))}</td>
           </tr>
         ))}
       </tbody>
     </table>
+    </div>
   );
 }

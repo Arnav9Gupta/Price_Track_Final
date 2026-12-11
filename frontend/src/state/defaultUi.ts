@@ -41,6 +41,7 @@ export const defaultUiState = (): UiState => ({
   scenarioCompare: null,
   appliedScenario: null,
   summaryCollapsed: false,
+  financialSummaryCollapsed: false,
   checksCollapsed: false,
   filterOpen: {},
   navStack: [],

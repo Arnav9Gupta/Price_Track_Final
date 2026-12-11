@@ -299,6 +299,7 @@ export type UiState = {
   scenarioCompare: null | { caseId: string; version: number; from: string; to: string };
   appliedScenario: null | { caseId: string; version: number; id: string | number };
   summaryCollapsed: boolean;
+  financialSummaryCollapsed: boolean;
   checksCollapsed: boolean;
   filterOpen: Record<string, boolean>;
   navStack: NavEntry[];

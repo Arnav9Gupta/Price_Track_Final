@@ -7,3 +7,11 @@ export function decodeDisplayText(raw: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'");
 }
+
+/**
+ * Presentation label for stored catalog strings. Decode entities only — do not pass through esc()
+ * (esc would re-encode "&" to "&amp;" in the rendered text node).
+ */
+export function displayCatalogItemName(raw: string): string {
+  return decodeDisplayText(raw);
+}

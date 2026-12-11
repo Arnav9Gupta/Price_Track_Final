@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { esc } from '../../domain/format';
 import { displayMoney } from '../../live/liveDisplay';
 import { revOk } from '../../domain/permissions';
 import { mapCapturedVersionState } from '../../live/liveVersionLifecycle';
 import type { AppDataMode } from '../../context/AppDataContext';
 import type { DemoUser, PricingCase, Version } from '../../domain/types';
+import { SOURCE_BADGE_MAPPING, SOURCE_BADGE_SF } from './caseSummaryBadges';
 
-type Cell = { label: string; value: React.ReactNode };
+type Cell = { label: string; value: ReactNode; tag?: ReactNode };
 
 export function RoleCaseSummary({
   c,
@@ -25,13 +26,11 @@ export function RoleCaseSummary({
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const val = (x: unknown) => (x == null || x === '' ? <span className="mut">Not supplied</span> : esc(String(x)));
-  const source = <span className="src">Salesforce</span>;
-  const mapping = <span className="src">Mapping</span>;
 
   const base: Cell[] = [
-    { label: 'Opportunity', value: val(c.opp) },
-    { label: 'Proposal number', value: val(c.prop) },
-    { label: 'Account', value: val(c.acc) },
+    { label: 'Opportunity', value: val(c.opp), tag: SOURCE_BADGE_SF },
+    { label: 'Proposal number', value: val(c.prop), tag: SOURCE_BADGE_SF },
+    { label: 'Account', value: val(c.acc), tag: SOURCE_BADGE_SF },
     {
       label: 'Opportunity amount',
       value: revOk(user)
@@ -39,24 +38,28 @@ export function RoleCaseSummary({
           ? displayMoney(c.src, mode)
           : '—'
         : 'Restricted',
+      tag: SOURCE_BADGE_SF,
     },
-    { label: 'Opportunity type', value: val(c.oppType) },
-    { label: 'Region', value: val(c.region) },
-    { label: 'Current version', value: `V${v.n} · ${esc(mapCapturedVersionState(v.state))}` },
+    { label: 'Opportunity type', value: val(c.oppType), tag: SOURCE_BADGE_SF },
+    { label: 'Region', value: val(c.region), tag: SOURCE_BADGE_SF },
+    {
+      label: 'Current version',
+      value: `V${v.n} · ${esc(mapCapturedVersionState(v.state))}`,
+    },
   ];
 
   if (variant === 'approval') {
     base.push(
       { label: 'Case status', value: val(c.status) },
-      { label: 'Tech COE estimator', value: val(c.est) },
-      { label: 'BU Head', value: val(c.bur) },
+      { label: 'Tech COE estimator', value: val(c.est), tag: SOURCE_BADGE_MAPPING },
+      { label: 'BU Head', value: val(c.bur), tag: SOURCE_BADGE_MAPPING },
     );
   }
 
   const cells = [...base, ...extra];
 
   return (
-    <section className={`sec compact-summary role-opp-summary ${collapsed ? 'is-collapsed' : ''}`} id="sec-sum">
+    <section className={`sec compact-summary role-opp-summary engagement-summary ${collapsed ? 'is-collapsed' : ''}`} id="sec-sum">
       <div className="cardh">
         <b>Case Summary</b>
         <div className="summary-heading-tools">
@@ -71,12 +74,13 @@ export function RoleCaseSummary({
           </button>
         </div>
       </div>
-      <div className="summary-grid" id="summary-grid">
+      <div className="summary-grid engagement-overview" id="summary-grid">
         {cells.map((cell, i) => (
           <div key={i} className="summary-cell">
             <div className="summary-field">
               <span className="lb">
-                {cell.label} {'tag' in cell ? (cell as Cell & { tag?: React.ReactNode }).tag : source}
+                {cell.label}
+                {cell.tag ? <> {cell.tag}</> : null}
               </span>
               <span className="v">{cell.value}</span>
             </div>

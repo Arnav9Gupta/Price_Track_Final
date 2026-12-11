@@ -1,4 +1,5 @@
 import { money } from '../../domain/format';
+import { decodeDisplayText } from '../../domain/displayText';
 import { displayMoney } from '../../live/liveDisplay';
 import { additionalNote, odcNumber, odcResult, rHasInput } from '../../domain/odc';
 import { costOk } from '../../domain/permissions';
@@ -82,7 +83,7 @@ export function AdditionalCosts({
               <tbody>
                 {staged.map((r, i) => (
                   <tr key={r.item}>
-                    <td>{r.item}</td>
+                    <td>{decodeDisplayText(r.item)}</td>
                     <td className="r">{field(i, 'quantity', 'Quantity')}</td>
                     <td className="r">{visible ? field(i, 'unitCost', 'Unit Cost') : restricted}</td>
                     <td className="r">{field(i, 'months', 'Months')}</td>

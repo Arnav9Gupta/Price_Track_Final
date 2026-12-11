@@ -16,6 +16,9 @@ import { OpportunityDetailShell, RoleKpiMetric } from './OpportunityDetailShell'
 import { WorkflowStatusTracker } from './WorkflowStatusTracker';
 import { RoleCaseSummary } from './RoleCaseSummary';
 import { approvalWorkflowStages, formatDeviationLine, pricingDeviationRows } from './roleWorkspaceHelpers';
+import { usesReviewerWorkspaceChrome } from './roleWorkspaceUi';
+import { decodeDisplayText } from '../../domain/displayText';
+import { SOURCE_BADGE_ASSIGNMENT } from './caseSummaryBadges';
 
 function pickReviewVersion(
   c: PricingCase,
@@ -89,11 +92,15 @@ export function PricingApprovalReviewPage({
   const deviations = pricingDeviationRows(c, reviewV.n);
   const workflowSteps = approvalWorkflowStages(c, route, reviewSubmitted, assignedReviewer);
 
+  const reviewerChrome = usesReviewerWorkspaceChrome(user);
+
   const summaryExtra = [
     ...(reviewSubmitted && reviewV.by
       ? [{ label: 'Submitted by', value: esc(reviewV.by) }]
       : []),
-    ...(assignedReviewer ? [{ label: 'Assigned reviewer', value: esc(assignedReviewer) }] : []),
+    ...(assignedReviewer
+      ? [{ label: 'Assigned reviewer', value: esc(assignedReviewer), tag: SOURCE_BADGE_ASSIGNMENT }]
+      : []),
   ];
 
   const readOnlyBanner = !canAct
@@ -102,6 +109,7 @@ export function PricingApprovalReviewPage({
 
   return (
     <OpportunityDetailShell
+      reviewerChrome={reviewerChrome}
       pageTitle="Pricing Approval Review"
       c={c}
       v={v}
@@ -163,7 +171,7 @@ export function PricingApprovalReviewPage({
 
       {renewal ? (
         <>
-          <CollapsibleSection title="Regional COLA" id="sec-cola" iconKey="cola" defaultOpen={false}>
+          <CollapsibleSection title="Regional COLA" id="sec-cola" iconKey="cola" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
             <RenewalWorkspace
               c={c}
               v={reviewV}
@@ -180,7 +188,7 @@ export function PricingApprovalReviewPage({
               mode={mode === 'live' ? 'live' : 'preview'}
             />
           </CollapsibleSection>
-          <CollapsibleSection title="Utilized vs Prior SOW" id="sec-util" iconKey="util" defaultOpen={false}>
+          <CollapsibleSection title="Utilized vs Prior SOW" id="sec-util" iconKey="util" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
             <RenewalWorkspace
               c={c}
               v={reviewV}
@@ -200,7 +208,7 @@ export function PricingApprovalReviewPage({
         </>
       ) : null}
 
-      <CollapsibleSection title="Financial Snapshot" id="sec-fin" iconKey="fin" defaultOpen={false}>
+      <CollapsibleSection title="Financial Snapshot" id="sec-fin" iconKey="fin" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
         <FinancialSummary
           c={c}
           v={reviewV}
@@ -218,15 +226,15 @@ export function PricingApprovalReviewPage({
         />
       </CollapsibleSection>
 
-      <CollapsibleSection title="Resource Estimation" id="sec-eff" iconKey="eff" defaultOpen={false}>
-        <ResourceReadOnly work={work} region={c.region ?? undefined} />
+      <CollapsibleSection title="Resource Estimation" id="sec-eff" iconKey="eff" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
+        <ResourceReadOnly work={work} region={c.region ?? undefined} reviewerChrome={reviewerChrome} />
       </CollapsibleSection>
 
-      <CollapsibleSection title="Additional Costs" id="sec-odc" iconKey="odc" defaultOpen={false}>
-        <AdditionalCostsReadOnly work={work} />
+      <CollapsibleSection title="Additional Costs" id="sec-odc" iconKey="odc" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
+        <AdditionalCostsReadOnly work={work} reviewerChrome={reviewerChrome} />
       </CollapsibleSection>
 
-      <CollapsibleSection title="Pricing Deviations" id="sec-dev" iconKey="dev" defaultOpen={false}>
+      <CollapsibleSection title="Pricing Deviations" id="sec-dev" iconKey="dev" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
         {deviations.length ? (
           <ul className="role-opp-deviation-list">
             {deviations.map((e, i) => (
@@ -238,7 +246,7 @@ export function PricingApprovalReviewPage({
         )}
       </CollapsibleSection>
 
-      <CollapsibleSection title="Previous Versions" id="sec-rev" iconKey="rev" defaultOpen={false}>
+      <CollapsibleSection title="Previous Versions" id="sec-rev" iconKey="rev" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
         <ul className="role-opp-version-list">
           {c.vs.map((row) => (
             <li key={row.n}>
@@ -267,20 +275,28 @@ export function PricingApprovalReviewPage({
   );
 }
 
-function ResourceReadOnly({ work, region }: { work: WorkCopy; region?: string }) {
+function ResourceReadOnly({
+  work,
+  region,
+  reviewerChrome,
+}: {
+  work: WorkCopy;
+  region?: string;
+  reviewerChrome: boolean;
+}) {
   const rows = [
     ...work.on.map((r) => ({ side: 'Onshore', r })),
     ...work.off.map((r) => ({ side: 'Offshore', r })),
   ];
   if (!rows.length) return <p className="mut">No resource rows captured.</p>;
   return (
-    <table className="tw">
+    <table className={`tw${reviewerChrome ? ' role-opp-resource-table' : ''}`}>
       <thead>
         <tr>
-          <th>Side</th>
-          <th>Role</th>
+          <th className="col-side">Side</th>
+          <th className="col-role">Role</th>
           <th>Experience</th>
-          <th>Location</th>
+          <th className="col-location">Location</th>
           <th>People</th>
           <th>Months</th>
         </tr>
@@ -288,12 +304,12 @@ function ResourceReadOnly({ work, region }: { work: WorkCopy; region?: string })
       <tbody>
         {rows.map(({ side, r }, i) => (
           <tr key={r.id + i}>
-            <td>{side}</td>
-            <td>{esc(r.roleLabel || r.role)}</td>
+            <td className="col-side">{side}</td>
+            <td className="col-role">{esc(r.roleLabel || r.role)}</td>
             <td>{esc(r.exp)}</td>
-            <td>{esc(r.location || region || '')}</td>
-            <td>{r.ppl}</td>
-            <td>{r.mo}</td>
+            <td className="col-location">{esc(r.location || region || '')}</td>
+            <td className="r">{r.ppl}</td>
+            <td className="r">{r.mo}</td>
           </tr>
         ))}
       </tbody>
@@ -301,22 +317,28 @@ function ResourceReadOnly({ work, region }: { work: WorkCopy; region?: string })
   );
 }
 
-function AdditionalCostsReadOnly({ work }: { work: WorkCopy }) {
+function AdditionalCostsReadOnly({
+  work,
+  reviewerChrome,
+}: {
+  work: WorkCopy;
+  reviewerChrome: boolean;
+}) {
   const rows = work.odc ?? [];
   if (!rows.length) return <p className="mut">No additional costs.</p>;
   return (
-    <table className="tw">
+    <table className={`tw${reviewerChrome ? ' role-opp-additional-costs-table' : ''}`}>
       <thead>
         <tr>
-          <th>Description</th>
-          <th>Amount</th>
+          <th className="col-description">Description</th>
+          <th className="col-amount">Amount</th>
         </tr>
       </thead>
       <tbody>
         {rows.map((r, i) => (
           <tr key={`${r.item}-${i}`}>
-            <td>{esc(r.item)}</td>
-            <td>{money(Number(r.quantity) * Number(r.unitCost) * Number(r.months || 1))}</td>
+            <td className="col-description">{esc(decodeDisplayText(r.item))}</td>
+            <td className="r col-amount">{money(Number(r.quantity) * Number(r.unitCost) * Number(r.months || 1))}</td>
           </tr>
         ))}
       </tbody>

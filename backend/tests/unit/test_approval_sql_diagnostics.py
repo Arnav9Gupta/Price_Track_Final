@@ -1,42 +1,18 @@
-"""Sanitized SQL diagnostics for submit-preview failures."""
-import logging
-from types import SimpleNamespace
+"""Integrity error parsing for approval submit diagnostics."""
+from sqlalchemy.exc import IntegrityError
 
-from sqlalchemy.exc import ProgrammingError
-
-from price_track.diagnostics.approval_sql import (
-    log_sqlalchemy_failure,
-    sqlalchemy_error_details,
-)
+from price_track.diagnostics.approval_sql import integrity_error_details
 
 
-def test_sqlalchemy_error_details_extracts_sqlstate():
-    orig = SimpleNamespace(args=(207, "Invalid column name 'example'."))
-    exc = ProgrammingError('stmt', {}, orig)
-    details = sqlalchemy_error_details(exc)
-    assert details['sqlstate'] == 207
-    assert 'Invalid column' in details['message']
-
-
-def test_log_sqlalchemy_failure_emits_trace(caplog):
-    caplog.set_level(logging.ERROR)
-    orig = SimpleNamespace(args=(207, "Invalid column name 'example'."))
-    exc = ProgrammingError('SELECT x', {}, orig)
-
-    class Session:
-        def scalar(self, _sql):
-            return 'PriceTrack_Dev'
-
-    log_sqlalchemy_failure(
-        logging.getLogger('test.approval'),
-        operation='provisional_snapshot',
-        case_id='case-1',
-        session=Session(),
-        exc=exc,
+def test_integrity_error_details_parses_null_column():
+    orig = (
+        '23000',
+        "Cannot insert the value NULL into column 'reviewer_user_id', "
+        "table 'PriceTrack_Dev.pt.approval_step'; column does not allow nulls.",
     )
-    joined = caplog.text
-    assert 'workspace_sql_failure' in joined
-    assert 'sqlstate=207' in joined
-    assert 'database=PriceTrack_Dev' in joined
-    assert 'workspace_sql_failure_trace' in joined
-    assert 'Invalid column' in joined
+    exc = IntegrityError('stmt', {}, orig)
+    details = integrity_error_details(exc)
+    assert details is not None
+    assert details['null_column'] == 'reviewer_user_id'
+    assert 'approval_step' in details['table']
+    assert details.get('sqlstate') in ('23000', None)

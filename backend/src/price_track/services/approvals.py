@@ -1,9 +1,17 @@
 """Step 6G approval read model and fail-closed write prerequisites."""
 from uuid import UUID
 
-from fastapi import HTTPException
+import logging
 
+from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from price_track.config import get_settings
 from price_track.db.transactions import price_transaction
+from price_track.diagnostics.approval_sql import (
+    development_submission_failure_detail,
+    log_submission_integrity_failure,
+)
 from price_track.repositories.approvals import ApprovalReadRepository, UnverifiedApprovalWriteRepository
 from price_track.repositories.approval_writes import ApprovalWriteRepository
 from price_track.repositories.governance import GovernanceRepository
@@ -19,6 +27,8 @@ from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
 from price_track.services.approval_decisions import ApprovalDecisionService
 from price_track.services.approval_submission import ApprovalSubmissionService
+
+_log = logging.getLogger('price_track.approvals')
 
 
 class ApprovalService:
@@ -159,7 +169,48 @@ class ApprovalService:
                 return self.submit(case_id)
             except HTTPException:
                 raise
+            except ValueError as exc:
+                raise HTTPException(
+                    409,
+                    {
+                        'ready': False,
+                        'phase': 'approval_persistence_validation',
+                        'blockers': [str(exc)],
+                    },
+                ) from exc
+            except (IntegrityError, SQLAlchemyError) as exc:
+                log_submission_integrity_failure(
+                    _log,
+                    case_id=case_id,
+                    session=self.session,
+                    exc=exc,
+                )
+                if get_settings().app_env == 'development':
+                    raise HTTPException(
+                        503,
+                        detail=development_submission_failure_detail(
+                            exc,
+                            case_id=case_id,
+                            session=self.session,
+                        ),
+                    ) from exc
+                raise HTTPException(503, 'Approval submission failed') from exc
             except Exception as exc:
+                log_submission_integrity_failure(
+                    _log,
+                    case_id=case_id,
+                    session=self.session,
+                    exc=exc,
+                )
+                if get_settings().app_env == 'development':
+                    raise HTTPException(
+                        503,
+                        detail=development_submission_failure_detail(
+                            exc,
+                            case_id=case_id,
+                            session=self.session,
+                        ),
+                    ) from exc
                 raise HTTPException(503, f'Approval submission failed: {exc}') from exc
         if action in ('approve', 'reject', 'request_changes'):
             if request_id is None:

@@ -53,6 +53,7 @@ from price_track.diagnostics.approval_sql import (
     approval_sql_phase,
     log_unhandled_preview_failure,
 )
+from price_track.services.approval_reviewer_resolution import resolve_submission_reviewer_user_id
 
 
 def _financial_preview_dict_for_submit_preview(
@@ -541,13 +542,42 @@ class ApprovalSubmissionService:
             if self.writes.pending_request_for_version(version_id):
                 raise HTTPException(409, 'An approval request is already pending for this pricing version')
 
+            approver_plan = []
+            for row in sorted(approver_rows, key=lambda x: x['sequence_number']):
+                role_key = str(row['approver_role_key'])
+                reviewer = resolve_submission_reviewer_user_id(
+                    self.session,
+                    case_id,
+                    role_key,
+                    settings=settings,
+                )
+                if reviewer is None and self.writes.reviewer_user_id_required_on_approval_step():
+                    raise HTTPException(
+                        409,
+                        {
+                            'ready': False,
+                            'phase': 'approval_step_reviewer',
+                            'blockers': [
+                                f'No active reviewer user resolved for governance role {role_key!r} '
+                                '(assign pt.case_assignment or verify dbo.auth_users for local personas)',
+                            ],
+                        },
+                    )
+                approver_plan.append((int(row['sequence_number']), role_key, reviewer))
+
+            with approval_sql_phase(log, 'promote_version_submitted', case_id, self.session):
+                self.writes.promote_version_submitted(
+                    version_id=version_id,
+                    actor_id=self.principal.user_id,
+                    governance_version_id=governance_version_id,
+                )
+            self._submit_trace('version_promoted_submitted', case_id, version_id=str(version_id))
+
             if not self.session.scalar(
                 text('SELECT TOP (1) 1 FROM pt.version_financial_result WHERE version_id=:v'),
                 {'v': str(version_id)},
             ):
-                self.writes.insert_version_financial_result(
-                    version_id=version_id,
-                    amounts={
+                financial_amounts = {
                     'onshore_cost': preview['onshore_cost'],
                     'offshore_cost': preview['offshore_cost'],
                     'bench_cost': preview['bench_cost'],
@@ -557,41 +587,41 @@ class ApprovalSubmissionService:
                     'total_projected_gm_pct': preview['total_projected_gm_pct'],
                     'projected_onshore_gm_pct': preview['projected_onshore_gm_pct'],
                     'projected_offshore_gm_pct': preview['projected_offshore_gm_pct'],
-                    },
+                }
+                if preview['overall_cm_pct'] is not None:
+                    financial_amounts['overall_cm_pct'] = preview['overall_cm_pct']
+                with approval_sql_phase(log, 'insert_version_financial_result', case_id, self.session):
+                    self.writes.insert_version_financial_result(
+                        version_id=version_id,
+                        amounts=financial_amounts,
+                    )
+
+            with approval_sql_phase(log, 'create_approval_request', case_id, self.session):
+                request_id = self.writes.create_submission(
+                    version_id=version_id,
+                    governance_version_id=governance_version_id,
+                    actor_id=self.principal.user_id,
+                    route_snapshot=json.dumps(route, default=str),
                 )
-            self.writes.promote_version_submitted(
-                version_id=version_id,
-                actor_id=self.principal.user_id,
-                governance_version_id=governance_version_id,
-            )
-            request_id = self.writes.create_submission(
-                version_id=version_id,
-                governance_version_id=governance_version_id,
-                actor_id=self.principal.user_id,
-                route_snapshot=json.dumps(route, default=str),
-            )
-            local_dev = dev_persona_shared_case_read_enabled(settings, getattr(self.principal, 'email', None))
             first_step = None
-            for row in sorted(approver_rows, key=lambda x: x['sequence_number']):
-                reviewer = (
-                    _resolve_local_dev_reviewer_user_id(self.session, row['approver_role_key'])
-                    if local_dev
-                    else None
-                )
-                step_id = self.writes.insert_approval_step(
-                    request_id=request_id,
-                    sequence_number=int(row['sequence_number']),
-                    reviewer_role_key=str(row['approver_role_key']),
-                    reviewer_user_id=reviewer,
-                    status='Pending' if first_step is None else 'Waiting',
-                )
+            for sequence_number, role_key, reviewer in approver_plan:
+                with approval_sql_phase(log, 'insert_approval_step', case_id, self.session):
+                    step_id = self.writes.insert_approval_step(
+                        request_id=request_id,
+                        sequence_number=sequence_number,
+                        reviewer_role_key=role_key,
+                        reviewer_user_id=reviewer,
+                        status='Pending' if first_step is None else 'Waiting',
+                    )
                 if first_step is None:
                     first_step = step_id
 
             low_cm_notification_id = None
             cm = preview['overall_cm_pct']
             if cm is not None and overall_cm_below_warning_threshold(cm):
-                evp_id = _resolve_local_dev_reviewer_user_id(self.session, 'evp')
+                evp_id = resolve_submission_reviewer_user_id(
+                    self.session, case_id, 'evp', settings=settings,
+                ) or _resolve_local_dev_reviewer_user_id(self.session, 'evp')
                 if evp_id and local_dev_persona_policy_active(settings):
                     if not self.notifications.low_cm_exists_for_request(request_id, evp_id):
                         low_cm_notification_id = self.notifications.insert_low_cm_submission(
@@ -603,41 +633,43 @@ class ApprovalSubmissionService:
 
             first_role = sorted(approver_rows, key=lambda x: x['sequence_number'])[0]['approver_role_key']
             workflow_status = workflow_status_for_active_step(str(first_role), initial_submission=True)
-            ApprovalWorkflowNotifier(self.session).notify_workflow_progress(
-                case_id=case_id,
-                approval_request_id=request_id,
-                version_id=version_id,
-                workflow_status=workflow_status,
-                include_all_route_participants=True,
-            )
+            with approval_sql_phase(log, 'notify_workflow_progress', case_id, self.session):
+                ApprovalWorkflowNotifier(self.session).notify_workflow_progress(
+                    case_id=case_id,
+                    approval_request_id=request_id,
+                    version_id=version_id,
+                    workflow_status=workflow_status,
+                    include_all_route_participants=True,
+                )
 
             if self.session.scalar(text("SELECT OBJECT_ID(N'pt.case_event', N'U')")):
-                self.session.execute(
-                    text(
-                        '''INSERT INTO pt.case_event
-                           (event_id, case_id, actor_user_id, event_type, details_json, occurred_at)
-                           VALUES (:e, :c, :a, N'ApprovalSubmitted', :d, SYSUTCDATETIME())''',
-                    ),
-                    {
-                        'e': str(uuid4()),
-                        'c': str(case_id),
-                        'a': str(self.principal.user_id),
-                        'd': json.dumps(
-                            {
-                                'approval_request_id': str(request_id),
-                                'version_id': str(version_id),
-                                'version_number': int(version_row['version_number'])
-                                if version_row.get('version_number') is not None
-                                else None,
-                                'workflow_status': workflow_status,
-                                'initial_route': True,
-                                'low_cm_notification_id': str(low_cm_notification_id)
-                                if low_cm_notification_id
-                                else None,
-                            },
+                with approval_sql_phase(log, 'insert_case_event', case_id, self.session):
+                    self.session.execute(
+                        text(
+                            '''INSERT INTO pt.case_event
+                               (event_id, case_id, actor_user_id, event_type, details_json, occurred_at)
+                               VALUES (:e, :c, :a, N'ApprovalSubmitted', :d, SYSUTCDATETIME())''',
                         ),
-                    },
-                )
+                        {
+                            'e': str(uuid4()),
+                            'c': str(case_id),
+                            'a': str(self.principal.user_id),
+                            'd': json.dumps(
+                                {
+                                    'approval_request_id': str(request_id),
+                                    'version_id': str(version_id),
+                                    'version_number': int(version_row['version_number'])
+                                    if version_row.get('version_number') is not None
+                                    else None,
+                                    'workflow_status': workflow_status,
+                                    'initial_route': True,
+                                    'low_cm_notification_id': str(low_cm_notification_id)
+                                    if low_cm_notification_id
+                                    else None,
+                                },
+                            ),
+                        },
+                    )
 
         return {
             'ready': True,

@@ -17,6 +17,10 @@ _approval_sql_phase: contextvars.ContextVar[str | None] = contextvars.ContextVar
     default=None,
 )
 _MSSQL_ERROR_NUM = re.compile(r'\((\d+)\)(?:\s*\])?\s*$')
+_NULL_INSERT = re.compile(
+    r"Cannot insert the value NULL into column '([^']+)'.*table '([^']+)'",
+    re.IGNORECASE | re.DOTALL,
+)
 
 _CONN_HINT = re.compile(
     r'(password|pwd|connection string|DRIVER=|SERVER=|UID=|Trusted_Connection)',
@@ -52,6 +56,65 @@ def session_transaction_state(session) -> dict[str, Any]:
     except Exception as probe_exc:
         out['probe_error'] = type(probe_exc).__name__
     return out
+
+
+def integrity_error_details(exc: BaseException) -> dict[str, Any] | None:
+    """Parse pyodbc/SQL Server NOT NULL and constraint violations from IntegrityError chains."""
+    from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+    chain: list[BaseException] = [exc]
+    seen: set[int] = set()
+    while chain:
+        current = chain.pop(0)
+        ident = id(current)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        if isinstance(current, SQLAlchemyError):
+            details = sqlalchemy_error_details(current)
+            message = details.get('message') or str(current)
+            match = _NULL_INSERT.search(message)
+            if match:
+                details['null_column'] = match.group(1)
+                details['table'] = match.group(2)
+            if isinstance(current, IntegrityError) or match:
+                details['integrity'] = True
+                return details
+        else:
+            message = str(current)
+            match = _NULL_INSERT.search(message)
+            if match:
+                return {
+                    'exc_type': type(current).__name__,
+                    'message': message[:500],
+                    'null_column': match.group(1),
+                    'table': match.group(2),
+                    'integrity': True,
+                }
+        cause = getattr(current, '__cause__', None)
+        if cause is not None:
+            chain.append(cause)
+        context = getattr(current, '__context__', None)
+        if context is not None:
+            chain.append(context)
+        orig = getattr(current, 'orig', None)
+        if orig is not None:
+            if isinstance(orig, BaseException):
+                if id(orig) not in seen:
+                    chain.append(orig)
+            elif isinstance(orig, tuple) and len(orig) > 1:
+                message = str(orig[1])
+                match = _NULL_INSERT.search(message)
+                if match:
+                    return {
+                        'exc_type': type(current).__name__,
+                        'sqlstate': orig[0] if orig else None,
+                        'message': message[:500],
+                        'null_column': match.group(1),
+                        'table': match.group(2),
+                        'integrity': True,
+                    }
+    return None
 
 
 def sqlalchemy_error_details(exc: SQLAlchemyError) -> dict[str, Any]:
@@ -193,6 +256,69 @@ def approval_sql_phase(logger: logging.Logger, phase: str, case_id: Any, session
 
 
 workspace_sql_phase = approval_sql_phase
+
+
+def log_submission_integrity_failure(
+    logger: logging.Logger,
+    *,
+    case_id: Any,
+    session,
+    exc: BaseException,
+    stage: str | None = None,
+) -> dict[str, Any]:
+    phase = stage or current_approval_sql_phase() or 'approval_submit'
+    integrity = integrity_error_details(exc)
+    if integrity:
+        logger.error(
+            'approval_submit_integrity_failure stage=%s case_id=%s database=%s '
+            'sqlstate=%s native_error=%s table=%s null_column=%s message=%s',
+            phase,
+            case_id,
+            active_database_name(session),
+            integrity.get('sqlstate'),
+            integrity.get('native_error'),
+            integrity.get('table'),
+            integrity.get('null_column'),
+            integrity.get('message'),
+        )
+        return integrity
+    logger.error(
+        'approval_submit_unhandled_failure stage=%s case_id=%s database=%s exc_type=%s message=%s',
+        phase,
+        case_id,
+        active_database_name(session),
+        type(exc).__name__,
+        str(exc)[:500],
+    )
+    logger.error(
+        'approval_submit_unhandled_trace case_id=%s\n%s',
+        case_id,
+        ''.join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
+    )
+    return {'exc_type': type(exc).__name__, 'message': str(exc)[:500]}
+
+
+def development_submission_failure_detail(
+    exc: BaseException,
+    *,
+    case_id: Any,
+    session,
+    stage: str | None = None,
+) -> dict[str, Any]:
+    phase = stage or current_approval_sql_phase() or 'approval_submit'
+    payload: dict[str, Any] = {
+        'message': 'Approval submission failed',
+        'operation': 'approval_submit',
+        'stage': phase,
+        'case_id': str(case_id),
+    }
+    integrity = integrity_error_details(exc)
+    if integrity:
+        payload['sql_error'] = integrity
+    elif isinstance(exc, SQLAlchemyError):
+        payload['sql_error'] = sqlalchemy_error_details(exc)
+    payload['transaction'] = session_transaction_state(session) if session is not None else {}
+    return payload
 
 
 def log_unhandled_preview_failure(logger: logging.Logger, *, case_id: Any, session, exc: Exception) -> None:

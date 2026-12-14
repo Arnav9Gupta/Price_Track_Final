@@ -139,6 +139,7 @@ def provisional(
             case_id,
             assumptions['hours_per_month'],
             rows,
+            bench_loading_pct=assumptions.get('bench_loading_pct'),
             saved_additional_cost=total,
             saved_cost_items=len(costs),
             is_renewal=is_renewal,

@@ -1,4 +1,4 @@
-/** Step 6E contract: FIN-03 confirmed 5% bench in approved_core.py */
+/** Default engine label when mandatory FIN-03 policy is enabled on the API (FIN03_MANDATORY_BENCH_POLICY). */
 export const APPROVED_BENCH_PCT_LABEL = '5% (Step 6E)';
 
 const BENCH_BLOCKER =

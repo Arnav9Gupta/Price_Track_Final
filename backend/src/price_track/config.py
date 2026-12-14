@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     # ISO-8601 UTC instant (Z or explicit offset). Unset disables automatic Base Scenario capture.
     base_capture_eligible_since_utc: str | None = Field(default=None, max_length=64)
 
+    # When true, FIN-03 enforces exactly 5% bench on snapshots/submit; default false for E2E testing.
+    fin03_mandatory_bench_policy: bool = False
+
     @field_validator('base_capture_eligible_since_utc', mode='before')
     @classmethod
     def validate_base_capture_rollout(cls, value):

@@ -40,6 +40,15 @@ function unavail(why: string) {
   );
 }
 
+function FinMetricCell({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="fin-metric-cell">
+      <span className="fin-metric-label">{label}</span>
+      <span className="fin-metric-value">{value}</span>
+    </div>
+  );
+}
+
 export function FinancialSummary({
   c,
   v,
@@ -222,17 +231,6 @@ export function FinancialSummary({
             : formatLiveCm(tableCmFraction)
           : pc(t.cm)
       : 'Restricted';
-  const row = (a: [string, ReactNode], b: [string, ReactNode], c2: [string, ReactNode]) => (
-    <tr key={a[0] + b[0] + c2[0]}>
-      <td className="mut">{a[0]}</td>
-      <td className="r">{a[1]}</td>
-      <td className="mut">{b[0]}</td>
-      <td className="r">{b[1]}</td>
-      <td className="mut">{c2[0]}</td>
-      <td className="r">{c2[1]}</td>
-    </tr>
-  );
-
   const benchField = editable ? (
     <>
       <input
@@ -277,142 +275,138 @@ export function FinancialSummary({
           No resource rows yet — nothing to calculate. Missing values are never treated as zero.
         </div>
       )}
-      <div className="finhero">
-        <div>
+      <div className="finhero fin-hero-grid">
+        <div className="fin-hero-card">
           <small>TOTAL REVENUE · {mode === 'live' ? 'FASTAPI PROVISIONAL' : 'ESTIMATE'}</small>
           <b>{heroRevenue}</b>
           <small>{mode === 'live' ? 'Current workspace inputs (Additional Costs use last saved commit)' : 'Based on resource requirements'}</small>
         </div>
-        <div>
+        <div className="fin-hero-card">
           <small>TOTAL COST · INCLUDING BENCH</small>
           <b>{heroCost}</b>
           <small>Onshore and offshore combined</small>
         </div>
-        <div>
+        <div className="fin-hero-card">
           <small>CONTRIBUTION MARGIN</small>
           {heroCmNode}
           <small>{mode === 'live' ? 'Backend provisional CM' : t.cm == null ? 'Complete resource inputs' : 'Approval policy pending confirmation'}</small>
         </div>
       </div>
-      <table className="fin">
-        <tbody>
-          {row(
-            [
-              'Onshore cost',
-              cost
-                ? liveOnCost ?? (t.on.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.on.cost)! : money(t.on.cost))
-                : restricted,
-            ],
-            [
-              'Offshore cost',
-              cost
-                ? liveOffCost ?? (t.off.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.off.cost)! : money(t.off.cost))
-                : restricted,
-            ],
-            ['Bench loading %', benchField],
-          )}
-          {row(
-            [
-              mode === 'live' ? 'Bench loading cost' : 'Calculated bench amount',
-              cost
-                ? mode === 'live'
-                  ? benchBreakdown(benchBaseAmount, chargeableUnusedAmount, benchTotalAmount)
-                  : benchTotalAmount == null
-                    ? unavail(why)
-                    : money(benchTotalAmount)
-                : restricted,
-            ],
-            [
-              'Combined total cost',
-              cost
-                ? liveTotalCost ??
-                  (t.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.cost)! : money(t.cost))
-                : restricted,
-            ],
-            [
-              'Total revenue (calculated)',
-              liveTotalRev ?? (t.rev == null ? unavail(why) : mode === 'live' ? finMoney(t.rev)! : money(t.rev)),
-            ],
-          )}
-          {row(
-            ['Contribution margin %', liveTableCm],
-            [
-              'Projected Onshore GM',
-              <b key="on-gm">
-                {mode === 'live' && liveFin?.projectedOnshoreGm != null
-                  ? `${Math.round(liveFin.projectedOnshoreGm * 100)}%`
-                  : projectedOn}
-              </b>,
-            ],
-            [
-              'Projected Offshore GM',
-              <b key="off-gm">
-                {mode === 'live' && liveFin?.projectedOffshoreGm != null
-                  ? `${Math.round(liveFin.projectedOffshoreGm * 100)}%`
-                  : projectedOff}
-              </b>,
-            ],
-          )}
-          <tr>
-            <td className="mut">Additional Costs</td>
-            <td className="r">
-              {cost
-                ? t.odc?.cost == null
-                  ? unavail('Complete the entered Additional Costs')
-                  : mode === 'live'
-                    ? finMoney(t.odc.cost)!
-                    : money(t.odc.cost)
-                : restricted}
-            </td>
-            <td className="mut">Total project cost · including Additional Costs</td>
-            <td className="r">
-              {cost
-                ? t.cost == null
-                  ? unavail('Incomplete')
-                  : mode === 'live'
-                    ? finMoney(t.cost)!
-                    : money(t.cost)
-                : restricted}
-            </td>
-            <td className="mut">Cost treatment</td>
-            <td>Additional Costs exclude bench loading</td>
-          </tr>
-          <tr className="simulation-row">
-            <td className="mut">Approved quote</td>
-            <td className="r" colSpan={2}>
-              {approvedQuote != null && Number.isFinite(approvedQuote) ? (
-                money(approvedQuote)
-              ) : typeof c.quote === 'number' ? (
-                money(c.quote)
-              ) : (
-                <span className="mut">Not set — recorded at approval from captured version financials</span>
-              )}
-            </td>
-            <td className="mut">Opportunity amount</td>
-            <td className="r" colSpan={2}>
-              {revOk(user, db, mode) ? money(c.src) : 'Restricted'}
-            </td>
-          </tr>
-          <tr>
-            <td colSpan={6}>
-              <div className="saved-compact">
-                <span className="mut">Saved Calculation</span>
-                <span className="saved-value">{savedText}</span>
-                <button
-                  type="button"
-                  className="btn sm simulation-launch"
-                  id="scenario-launch"
-                  title="Open Simulation"
-                  aria-label="Open Simulation"
-                  onClick={onOpenSimulation}
-                >
-                  {SIMULATION_ICON}
-                </button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div className="fin-details-grid" role="table" aria-label="Financial details">
+        <FinMetricCell
+          label="Onshore cost"
+          value={
+            cost
+              ? liveOnCost ?? (t.on.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.on.cost)! : money(t.on.cost))
+              : restricted
+          }
+        />
+        <FinMetricCell
+          label="Offshore cost"
+          value={
+            cost
+              ? liveOffCost ?? (t.off.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.off.cost)! : money(t.off.cost))
+              : restricted
+          }
+        />
+        <FinMetricCell label="Bench loading %" value={benchField} />
+        <FinMetricCell
+          label={mode === 'live' ? 'Bench loading cost' : 'Calculated bench amount'}
+          value={
+            cost
+              ? mode === 'live'
+                ? benchBreakdown(benchBaseAmount, chargeableUnusedAmount, benchTotalAmount)
+                : benchTotalAmount == null
+                  ? unavail(why)
+                  : money(benchTotalAmount)
+              : restricted
+          }
+        />
+        <FinMetricCell
+          label="Combined total cost"
+          value={
+            cost
+              ? liveTotalCost ??
+                (t.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.cost)! : money(t.cost))
+              : restricted
+          }
+        />
+        <FinMetricCell
+          label="Total revenue (calculated)"
+          value={liveTotalRev ?? (t.rev == null ? unavail(why) : mode === 'live' ? finMoney(t.rev)! : money(t.rev))}
+        />
+        <FinMetricCell label="Contribution margin %" value={liveTableCm} />
+        <FinMetricCell
+          label="Projected Onshore GM"
+          value={
+            mode === 'live' && liveFin?.projectedOnshoreGm != null
+              ? `${Math.round(liveFin.projectedOnshoreGm * 100)}%`
+              : projectedOn
+          }
+        />
+        <FinMetricCell
+          label="Projected Offshore GM"
+          value={
+            mode === 'live' && liveFin?.projectedOffshoreGm != null
+              ? `${Math.round(liveFin.projectedOffshoreGm * 100)}%`
+              : projectedOff
+          }
+        />
+        <FinMetricCell
+          label="Additional Costs"
+          value={
+            cost
+              ? t.odc?.cost == null
+                ? unavail('Complete the entered Additional Costs')
+                : mode === 'live'
+                  ? finMoney(t.odc.cost)!
+                  : money(t.odc.cost)
+              : restricted
+          }
+        />
+        <FinMetricCell
+          label="Total project cost · including Additional Costs"
+          value={
+            cost
+              ? t.cost == null
+                ? unavail('Incomplete')
+                : mode === 'live'
+                  ? finMoney(t.cost)!
+                  : money(t.cost)
+              : restricted
+          }
+        />
+        <FinMetricCell label="Cost treatment" value="Additional Costs exclude bench loading" />
+      </div>
+      <div className="fin-details-span">
+        <FinMetricCell
+          label="Approved quote"
+          value={
+            approvedQuote != null && Number.isFinite(approvedQuote) ? (
+              money(approvedQuote)
+            ) : typeof c.quote === 'number' ? (
+              money(c.quote)
+            ) : (
+              <span className="mut">Not set — recorded at approval from captured version financials</span>
+            )
+          }
+        />
+        <FinMetricCell label="Opportunity amount" value={revOk(user, db, mode) ? money(c.src) : 'Restricted'} />
+      </div>
+      <div className="fin-details-full saved-compact">
+        <span className="fin-metric-label">Saved Calculation</span>
+        <span className="saved-value">{savedText}</span>
+        <button
+          type="button"
+          className="btn sm simulation-launch"
+          id="scenario-launch"
+          title="Open Simulation"
+          aria-label="Open Simulation"
+          onClick={onOpenSimulation}
+        >
+          {SIMULATION_ICON}
+        </button>
+      </div>
     </>
   );
 }

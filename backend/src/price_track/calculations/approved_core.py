@@ -103,7 +103,12 @@ def calculate_resource(row: ApprovedResourceInput) -> ApprovedResourceResult:
         )
 
 
-def calculate_project(rows: list[ApprovedResourceInput], *, saved_additional_cost: Decimal) -> ApprovedProjectResult:
+def calculate_project(
+    rows: list[ApprovedResourceInput],
+    *,
+    saved_additional_cost: Decimal,
+    bench_loading_pct: Decimal | None = None,
+) -> ApprovedProjectResult:
     """Caller must establish that additional cost is SAVED; never pass unsaved UI edits."""
     require_decimal(saved_additional_cost)
     if saved_additional_cost < 0:
@@ -124,7 +129,10 @@ def calculate_project(rows: list[ApprovedResourceInput], *, saved_additional_cos
             data['cm_pct'] = contribution_margin(data['resource_cost'], data['revenue'])
         resource_cost = sum((d['resource_cost'] for d in regions.values()), Decimal(0))
         revenue = sum((d['revenue'] for d in regions.values()), Decimal(0))
-        bench_base = resource_cost * BENCH_RATE
+        from price_track.calculations.financial_assumptions import effective_bench_rate
+
+        bench_rate = effective_bench_rate(bench_loading_pct)
+        bench_base = resource_cost * bench_rate
         bench_total = bench_base + chargeable_total
         total_cost = resource_cost + bench_total + saved_additional_cost
         return ApprovedProjectResult(

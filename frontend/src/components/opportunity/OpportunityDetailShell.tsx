@@ -41,6 +41,7 @@ export function OpportunityDetailShell({
   footerActions,
   children,
   ariaLabel,
+  reviewerChrome = false,
 }: {
   pageTitle: string;
   c: PricingCase;
@@ -59,6 +60,8 @@ export function OpportunityDetailShell({
   footerActions: ReactNode;
   children: ReactNode;
   ariaLabel: string;
+  /** Tighter reviewer typography and tables (BU Head, EVP, CEO, Sales Lead, HR SPOCs). */
+  reviewerChrome?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const versionRow = displayVersion ?? v;
@@ -69,7 +72,11 @@ export function OpportunityDetailShell({
   const statusBadgeCls = stCls(headerMode === 'hr_request' ? primaryStatus : caseStatusLabel ?? c.status);
 
   return (
-    <div className="win role-opp-win" role="document" aria-label={ariaLabel}>
+    <div
+      className={`win role-opp-win${reviewerChrome ? ' role-opp-reviewer-chrome' : ''}`}
+      role="document"
+      aria-label={ariaLabel}
+    >
       <div className="wh">
         <button type="button" className="btn deck-back" onClick={onBack}>
           ← Back

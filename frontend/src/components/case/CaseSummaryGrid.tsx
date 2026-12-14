@@ -3,14 +3,19 @@ import { displayMoney } from '../../live/liveDisplay';
 import { latest, revOk } from '../../domain/permissions';
 import { useAppData } from '../../context/AppDataContext';
 import type { PricingCase, Version } from '../../domain/types';
+import {
+  SOURCE_BADGE_MAPPED,
+  SOURCE_BADGE_MAPPING,
+  SOURCE_BADGE_SF,
+} from '../opportunity/caseSummaryBadges';
 
 type Cell = { label: string; value: React.ReactNode; tag?: React.ReactNode };
 
 export function CaseSummaryGrid({ c, v }: { c: PricingCase; v: Version }) {
   const { ui, setUi, user, toast, mode } = useAppData();
   const val = (x: unknown) => (x == null || x === '' ? <span className="mut">Not supplied</span> : esc(String(x)));
-  const source = <span className="src">Salesforce</span>;
-  const mapping = <span className="src">Mapping</span>;
+  const source = SOURCE_BADGE_SF;
+  const mapping = SOURCE_BADGE_MAPPING;
 
   const cells: Cell[] = [
     { label: 'Opportunity', value: val(c.opp), tag: source },
@@ -35,11 +40,7 @@ export function CaseSummaryGrid({ c, v }: { c: PricingCase; v: Version }) {
         ) : (
           val(c.oppType)
         ),
-      tag: mode === 'live' ? (
-        <span className="src">Mapped</span>
-      ) : (
-        source
-      ),
+      tag: mode === 'live' ? SOURCE_BADGE_MAPPED : source,
     },
     ...(mode === 'live' && c.sourceOpportunityType && !c.rateCardUnmapped
       ? [
@@ -85,7 +86,7 @@ export function CaseSummaryGrid({ c, v }: { c: PricingCase; v: Version }) {
   ];
 
   return (
-    <section className={`sec compact-summary ${ui.summaryCollapsed ? 'is-collapsed' : ''}`} id="sec-sum">
+    <section className={`sec compact-summary engagement-summary ${ui.summaryCollapsed ? 'is-collapsed' : ''}`} id="sec-sum">
       <div className="cardh">
         <b>Case Summary</b>
         <div className="summary-heading-tools">
@@ -101,7 +102,7 @@ export function CaseSummaryGrid({ c, v }: { c: PricingCase; v: Version }) {
           </button>
         </div>
       </div>
-      <div className="summary-grid" id="summary-grid">
+      <div className="summary-grid engagement-overview" id="summary-grid">
         {cells.map((cell, i) => (
           <div key={i} className="summary-cell">
             <div className="summary-field">

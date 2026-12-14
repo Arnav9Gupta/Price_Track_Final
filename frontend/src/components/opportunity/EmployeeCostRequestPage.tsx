@@ -7,6 +7,8 @@ import { CollapsibleSection } from './CollapsibleSection';
 import { OpportunityDetailShell, RoleKpiMetric } from './OpportunityDetailShell';
 import { WorkflowStatusTracker } from './WorkflowStatusTracker';
 import { RoleCaseSummary } from './RoleCaseSummary';
+import { usesReviewerWorkspaceChrome } from './roleWorkspaceUi';
+import { SOURCE_BADGE_ASSIGNMENT } from './caseSummaryBadges';
 import {
   fetchHrEmployeeCostWorkspace,
   postHrEmployeeCostSaveDraft,
@@ -109,14 +111,21 @@ export function EmployeeCostRequestPage({
     previewState.submitPreview(db, employees, hrComments, persist);
   };
 
+  const reviewerChrome = usesReviewerWorkspaceChrome(user);
+
   const summaryExtra = [
-    ...(meta?.requested_by ? [{ label: 'Requested by', value: esc(meta.requested_by) }] : []),
-    ...(assignedHr ? [{ label: 'Assigned HR SPOC', value: esc(assignedHr) }] : []),
+    ...(meta?.requested_by
+      ? [{ label: 'Requested by', value: esc(meta.requested_by), tag: SOURCE_BADGE_ASSIGNMENT }]
+      : []),
+    ...(assignedHr
+      ? [{ label: 'Assigned HR SPOC', value: esc(assignedHr), tag: SOURCE_BADGE_ASSIGNMENT }]
+      : []),
     ...(hasRequestContext ? [{ label: 'Request status', value: esc(String(requestStatus)) }] : []),
   ];
 
   return (
     <OpportunityDetailShell
+      reviewerChrome={reviewerChrome}
       pageTitle="Employee Cost Request"
       c={c}
       v={v}
@@ -186,14 +195,14 @@ export function EmployeeCostRequestPage({
         ]}
       />
 
-      <CollapsibleSection title="Request Details" id="hr-req-details" iconKey="hr" defaultOpen={false}>
+      <CollapsibleSection title="Request Details" id="hr-req-details" iconKey="hr" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
         <p className="mut">
           {previewState.requestDetails ||
             (meta ? 'Review the employee cost lines and resource requirements below.' : 'No request metadata until a cost request is assigned.')}
         </p>
       </CollapsibleSection>
 
-      <CollapsibleSection title="Employee Cost Request" id="hr-employees" iconKey="hr" defaultOpen={false}>
+      <CollapsibleSection title="Employee Cost Request" id="hr-employees" iconKey="hr" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
         <EmployeeTable
           rows={mode === 'live' ? employees : previewState.rows}
           canEdit={canEdit}
@@ -201,19 +210,19 @@ export function EmployeeCostRequestPage({
         />
       </CollapsibleSection>
 
-      <CollapsibleSection title="Onshore Resource Requirements" id="hr-on" iconKey="eff" defaultOpen={false}>
-        <ResourceTable work={v} side="on" region={c.region ?? undefined} />
+      <CollapsibleSection title="Onshore Resource Requirements" id="hr-on" iconKey="eff" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
+        <ResourceTable work={v} side="on" region={c.region ?? undefined} reviewerChrome={reviewerChrome} />
       </CollapsibleSection>
 
-      <CollapsibleSection title="Offshore Resource Requirements" id="hr-off" iconKey="eff" defaultOpen={false}>
-        <ResourceTable work={v} side="off" region={c.region ?? undefined} />
+      <CollapsibleSection title="Offshore Resource Requirements" id="hr-off" iconKey="eff" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
+        <ResourceTable work={v} side="off" region={c.region ?? undefined} reviewerChrome={reviewerChrome} />
       </CollapsibleSection>
 
-      <CollapsibleSection title="Supporting Documents" id="hr-docs" iconKey="doc" defaultOpen={false}>
+      <CollapsibleSection title="Supporting Documents" id="hr-docs" iconKey="doc" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
         <p className="mut">Upload supporting documents with Upload Details when your request is active.</p>
       </CollapsibleSection>
 
-      <CollapsibleSection title="Previous Requests & History" id="hr-hist" iconKey="hist" defaultOpen={false}>
+      <CollapsibleSection title="Previous Requests & History" id="hr-hist" iconKey="hist" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
         {mode === 'live' && api?.history?.length ? (
           <ul className="role-opp-version-list">
             {api.history.map((h) => (
@@ -369,16 +378,26 @@ function EmployeeTable({
   );
 }
 
-function ResourceTable({ work, side, region }: { work: Version; side: 'on' | 'off'; region?: string }) {
+function ResourceTable({
+  work,
+  side,
+  region,
+  reviewerChrome,
+}: {
+  work: Version;
+  side: 'on' | 'off';
+  region?: string;
+  reviewerChrome: boolean;
+}) {
   const rows = side === 'on' ? work.on : work.off;
   if (!rows.length) return <p className="mut">No {side === 'on' ? 'onshore' : 'offshore'} requirements.</p>;
   return (
-    <table className="tw">
+    <table className={`tw${reviewerChrome ? ' role-opp-resource-table' : ''}`}>
       <thead>
         <tr>
-          <th>Role</th>
+          <th className="col-role">Role</th>
           <th>Experience</th>
-          <th>Location</th>
+          <th className="col-location">Location</th>
           <th>People</th>
           <th>Months</th>
         </tr>
@@ -386,11 +405,11 @@ function ResourceTable({ work, side, region }: { work: Version; side: 'on' | 'of
       <tbody>
         {rows.map((r) => (
           <tr key={r.id}>
-            <td>{esc(r.roleLabel || r.role)}</td>
+            <td className="col-role">{esc(r.roleLabel || r.role)}</td>
             <td>{esc(r.exp)}</td>
-            <td>{esc(r.location || region || '')}</td>
-            <td>{r.ppl}</td>
-            <td>{r.mo}</td>
+            <td className="col-location">{esc(r.location || region || '')}</td>
+            <td className="r">{r.ppl}</td>
+            <td className="r">{r.mo}</td>
           </tr>
         ))}
       </tbody>

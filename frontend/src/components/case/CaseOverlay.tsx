@@ -72,6 +72,7 @@ import { isPersistedResourceId } from '../../live/liveResourcePayload';
 import { caseUserLabel } from '../../domain/caseDisplay';
 import { opportunityViewForUser, usesDedicatedOpportunityPage } from '../../live/roleOpportunityView';
 import { RoleOpportunityRouter } from '../opportunity/RoleOpportunityRouter';
+import { canCollapseFinancialSummary } from '../opportunity/roleWorkspaceUi';
 
 export function CaseOverlay() {
   const {
@@ -796,38 +797,61 @@ export function CaseOverlay() {
                 </div>
               )}
             </section>
-            <section className="sec" id="sec-fin">
-              <div className="cardh">
+            <section
+              className={`sec financial-summary-sec${
+                canCollapseFinancialSummary(user) && ui.financialSummaryCollapsed ? ' is-collapsed' : ''
+              }`}
+              id="sec-fin"
+            >
+              <div className="cardh financial-summary-cardh">
                 <b>Financial Summary</b>
                 <span className="bd wa">
                   {mode === 'live' ? 'FastAPI provisional financial-summary' : 'Demonstration calculation — not Finance-approved'}
                 </span>
+                {canCollapseFinancialSummary(user) ? (
+                  <>
+                    <span className="sp" style={{ flex: 1 }} />
+                    <div className="summary-heading-tools">
+                      <button
+                        type="button"
+                        className="btn sm"
+                        aria-expanded={!ui.financialSummaryCollapsed}
+                        aria-controls="fs"
+                        onClick={() => setUi({ financialSummaryCollapsed: !ui.financialSummaryCollapsed })}
+                      >
+                        {ui.financialSummaryCollapsed ? 'Expand details' : 'Collapse details'}
+                      </button>
+                    </div>
+                  </>
+                ) : null}
               </div>
-              <div className="in2" id="fs">
-                {user.cls === 'hr' ? (
-                  <span className="mut">Not available for your role.</span>
-                ) : (
-                  <FinancialSummary
-                    c={c}
-                    v={v}
-                    work={displayWork}
-                    user={user}
-                    db={db}
-                    mode={mode}
-                    apiFinancial={
-                      viewingHistorical
-                        ? ui.historicalVersionFinancial
-                        : (liveCaseBundle?.financial ?? null)
-                    }
-                    savedFinancial={liveCaseBundle?.savedFinancial ?? null}
-                    draftSavedAt={liveCaseBundle?.draftSavedAt ?? null}
-                    editable={editable}
-                    onBench={(bench) => markResourceWork({ ...ui.work!, bench })}
-                    onOpenSimulation={openSimulation}
-                    approvedQuote={approvedQuoteDisplay}
-                  />
-                )}
-              </div>
+              {(!canCollapseFinancialSummary(user) || !ui.financialSummaryCollapsed) && (
+                <div className="in2" id="fs">
+                  {user.cls === 'hr' ? (
+                    <span className="mut">Not available for your role.</span>
+                  ) : (
+                    <FinancialSummary
+                      c={c}
+                      v={v}
+                      work={displayWork}
+                      user={user}
+                      db={db}
+                      mode={mode}
+                      apiFinancial={
+                        viewingHistorical
+                          ? ui.historicalVersionFinancial
+                          : (liveCaseBundle?.financial ?? null)
+                      }
+                      savedFinancial={liveCaseBundle?.savedFinancial ?? null}
+                      draftSavedAt={liveCaseBundle?.draftSavedAt ?? null}
+                      editable={editable}
+                      onBench={(bench) => markResourceWork({ ...ui.work!, bench })}
+                      onOpenSimulation={openSimulation}
+                      approvedQuote={approvedQuoteDisplay}
+                    />
+                  )}
+                </div>
+              )}
             </section>
             {ui.csvPreview && (
               <section className="sec">

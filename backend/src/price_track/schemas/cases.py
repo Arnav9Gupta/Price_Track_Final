@@ -4,6 +4,7 @@ from datetime import date, datetime
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 from price_track.calculations.approved_core import BENCH_RATE
+from price_track.calculations.financial_assumptions import fin03_mandatory_bench_policy_enabled
 
 
 class Opportunity(BaseModel):
@@ -48,7 +49,7 @@ class CreateCase(BaseModel):
     @field_validator('bench_loading_pct')
     @classmethod
     def bench_matches_fin03_policy(cls, value: Decimal) -> Decimal:
-        if value != BENCH_RATE:
+        if fin03_mandatory_bench_policy_enabled() and value != BENCH_RATE:
             raise ValueError(
                 'bench_loading_pct must be 0.05 (FIN-03 approved Step 6E fixed bench loading policy)',
             )

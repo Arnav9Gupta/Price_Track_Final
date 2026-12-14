@@ -11,11 +11,11 @@ from price_track.services.resources import ResourceService
 from price_track.calculations.workbook import EffortInputs, effort
 from price_track.calculations.approved_core import (
     ApprovedResourceInput,
-    BENCH_RATE,
     ONSHORE_GM_TARGET,
     OFFSHORE_GM_TARGET,
     calculate_resource,
 )
+from price_track.calculations.financial_assumptions import effective_bench_rate
 from price_track.db.transactions import price_transaction
 from price_track.schemas.financial import FinancialPreview
 from price_track.repositories.additional_costs import AdditionalCostRepository
@@ -72,16 +72,29 @@ class FinancialService:
                 with workspace_sql_phase(_log, 'financial_summary_scope', case_id, self.session):
                     draft_id = self.resources.scope(case_id)
                 with workspace_sql_phase(_log, 'financial_summary_load', case_id, self.session):
-                    hours = self.session.scalar(text(
-                        'SELECT hours_per_month FROM pt.working_draft WHERE draft_id=:id'
-                    ), {'id': str(draft_id)})
+                    draft_row = self.session.execute(
+                        text(
+                            'SELECT hours_per_month, bench_loading_pct '
+                            'FROM pt.working_draft WHERE draft_id=:id'
+                        ),
+                        {'id': str(draft_id)},
+                    ).mappings().first()
+                    hours = draft_row['hours_per_month'] if draft_row else None
+                    bench_loading_pct = (
+                        draft_row['bench_loading_pct'] if draft_row else None
+                    )
                     rows = self.resources.repo.list(draft_id)
                     committed = AdditionalCostRepository(self.session).rows_for_draft(draft_id)
                 try:
                     saved_total, saved_count = aggregate_saved_costs(committed)
                 except ValueError:
                     payload = self._preview_from_rows(
-                        case_id, draft_id, hours, rows, saved_cost_error=True
+                        case_id,
+                        draft_id,
+                        hours,
+                        rows,
+                        bench_loading_pct=bench_loading_pct,
+                        saved_cost_error=True,
                     )
                     if not guard.can_view_costs():
                         redacted = guard.redact_financial_preview(payload.model_dump())
@@ -92,6 +105,7 @@ class FinancialService:
                     draft_id,
                     hours,
                     rows,
+                    bench_loading_pct=bench_loading_pct,
                     saved_additional_cost=saved_total,
                     saved_cost_items=saved_count,
                 )
@@ -118,9 +132,21 @@ class FinancialService:
                 with workspace_sql_phase(_log, 'financial_calculate_scope', case_id, self.session):
                     draft_id = self.resources.scope(case_id)
                 with workspace_sql_phase(_log, 'financial_calculate_load', case_id, self.session):
+                    bench_loading_pct = None
                     if hours_per_month is None:
-                        hours_per_month = self.session.scalar(
-                            text('SELECT hours_per_month FROM pt.working_draft WHERE draft_id=:id'),
+                        draft_row = self.session.execute(
+                            text(
+                                'SELECT hours_per_month, bench_loading_pct '
+                                'FROM pt.working_draft WHERE draft_id=:id'
+                            ),
+                            {'id': str(draft_id)},
+                        ).mappings().first()
+                        if draft_row:
+                            hours_per_month = draft_row['hours_per_month']
+                            bench_loading_pct = draft_row['bench_loading_pct']
+                    else:
+                        bench_loading_pct = self.session.scalar(
+                            text('SELECT bench_loading_pct FROM pt.working_draft WHERE draft_id=:id'),
                             {'id': str(draft_id)},
                         )
                     rows = [dict(line) for line in resource_lines]
@@ -129,7 +155,12 @@ class FinancialService:
                     saved_total, saved_count = aggregate_saved_costs(committed)
                 except ValueError:
                     payload = self._preview_from_rows(
-                        case_id, draft_id, hours_per_month, rows, saved_cost_error=True
+                        case_id,
+                        draft_id,
+                        hours_per_month,
+                        rows,
+                        bench_loading_pct=bench_loading_pct,
+                        saved_cost_error=True,
                     )
                 else:
                     payload = self._preview_from_rows(
@@ -137,6 +168,7 @@ class FinancialService:
                         draft_id,
                         hours_per_month,
                         rows,
+                        bench_loading_pct=bench_loading_pct,
                         saved_additional_cost=saved_total,
                         saved_cost_items=saved_count,
                     )
@@ -160,6 +192,7 @@ class FinancialService:
         hours,
         rows,
         *,
+        bench_loading_pct=None,
         saved_additional_cost=None,
         saved_cost_items=None,
         saved_cost_error=False,
@@ -175,6 +208,7 @@ class FinancialService:
             case_id,
             hours,
             rows,
+            bench_loading_pct=bench_loading_pct,
             saved_additional_cost=saved_additional_cost,
             saved_cost_items=saved_cost_items,
             saved_cost_error=saved_cost_error,
@@ -196,6 +230,7 @@ def preview_inputs(
     hours,
     rows,
     *,
+    bench_loading_pct=None,
     saved_additional_cost=None,
     saved_cost_items=None,
     saved_cost_error=False,
@@ -301,29 +336,39 @@ def preview_inputs(
         if saved_additional_cost < 0:
             raise HTTPException(422, 'Invalid saved Additional Costs')
         resource_cost = sum((r['resource_cost'] for r in money.values()), Decimal(0))
-        bench_base = resource_cost * BENCH_RATE
-        bench = bench_base + chargeable_unused_total
-        provisional_total_cost = resource_cost + bench + saved_additional_cost
-        provisional_base_revenue = sum((r['revenue'] for r in money.values()), Decimal(0))
-        effective_cola = cola_fraction if is_renewal and cola_fraction is not None else None
-        effective_discount = discount_fraction if discount_fraction is not None else Decimal(0)
-        provisional_net_revenue, _cola_warn = apply_cola_and_discount(
-            provisional_base_revenue,
-            cola_fraction=effective_cola,
-            discount_fraction=effective_discount,
-        )
-        warnings.extend(_cola_warn)
-        cola_applied = effective_cola
-        discount_applied = effective_discount
-        provisional_total_revenue = provisional_net_revenue
-        provisional_cm = contribution_margin(provisional_total_cost, provisional_net_revenue)
-        from price_track.calculations.low_contribution_margin import (
-            overall_cm_below_warning_threshold,
-            format_notification_warning_context,
-        )
+        try:
+            bench_rate = effective_bench_rate(bench_loading_pct)
+        except ValueError as exc:
+            invalid = True
+            blockers.append(str(exc))
+            bench_rate = None
+        if bench_rate is not None:
+            bench_base = resource_cost * bench_rate
+            bench = bench_base + chargeable_unused_total
+            provisional_total_cost = resource_cost + bench + saved_additional_cost
+            provisional_base_revenue = sum((r['revenue'] for r in money.values()), Decimal(0))
+            effective_cola = cola_fraction if is_renewal and cola_fraction is not None else None
+            effective_discount = discount_fraction if discount_fraction is not None else Decimal(0)
+            provisional_net_revenue, _cola_warn = apply_cola_and_discount(
+                provisional_base_revenue,
+                cola_fraction=effective_cola,
+                discount_fraction=effective_discount,
+            )
+            warnings.extend(_cola_warn)
+            cola_applied = effective_cola
+            discount_applied = effective_discount
+            provisional_total_revenue = provisional_net_revenue
+            provisional_cm = contribution_margin(provisional_total_cost, provisional_net_revenue)
+            from price_track.calculations.low_contribution_margin import (
+                overall_cm_below_warning_threshold,
+                format_notification_warning_context,
+            )
 
-        if overall_cm_below_warning_threshold(provisional_cm):
-            warnings.append(format_notification_warning_context())
+            if overall_cm_below_warning_threshold(provisional_cm):
+                warnings.append(format_notification_warning_context())
+        else:
+            bench_base = bench = None
+            cost_available = False
     else:
         provisional_total_cost = provisional_total_revenue = provisional_cm = None
     # Do not expose misleading partial regional totals when any line is invalid.

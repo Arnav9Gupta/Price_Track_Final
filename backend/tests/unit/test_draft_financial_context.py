@@ -64,7 +64,25 @@ class _Session:
         if 'FROM pt.working_draft' in sql:
             return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: self.meta))
         if 'FROM pt.vertical_gm_ratio' in sql:
-            return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: None))
+            vertical = (params or {}).get('v')
+            ratios = {
+                'TMT': {
+                    'onshore_gm_ratio': Decimal('0.720952'),
+                    'offshore_gm_ratio': Decimal('0.825735'),
+                    'overall_gm_ratio': Decimal('0.816383'),
+                },
+                'HLS - CI': {
+                    'onshore_gm_ratio': Decimal('0.8'),
+                    'offshore_gm_ratio': Decimal('0.8'),
+                    'overall_gm_ratio': Decimal('0.8'),
+                },
+                'CI': {
+                    'onshore_gm_ratio': Decimal('0.8'),
+                    'offshore_gm_ratio': Decimal('0.8'),
+                    'overall_gm_ratio': Decimal('0.8'),
+                },
+            }.get(vertical)
+            return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: ratios))
         if 'SELECT 1' in sql and 'vertical_gm_ratio' in sql:
             return SimpleNamespace(first=lambda: None)
         if 'FROM sys.tables' in sql and 'vertical_gm_ratio' in sql:

@@ -13,6 +13,11 @@ from price_track.domain.opportunity_rate_card import (
 )
 from price_track.repositories.cola_rules import ColaRuleRepository
 from price_track.repositories.opportunities import OpportunityReader
+from price_track.domain.project_vertical_resolution import (
+    fin07_missing_master_blocker,
+    fin07_missing_vertical_blocker,
+    resolve_project_vertical,
+)
 from price_track.repositories.vertical_gm import VerticalGmRepository, ratios_as_decimals
 from price_track.services.renewal_cola_snapshot import RenewalColaSnapshotService
 
@@ -23,6 +28,7 @@ def _empty_draft_context() -> dict:
         'cola_fraction': None,
         'discount_fraction': Decimal(0),
         'project_vertical': None,
+        'project_vertical_source': None,
         'gm_ratios': None,
         'context_blockers': [],
         'context_warnings': [],
@@ -108,18 +114,30 @@ def resolve_draft_financial_context(
         ctx['context_blockers'].append('FIN-COLA: working draft metadata unavailable')
         return ctx
 
-    vertical = (meta or {}).get('vertical')
+    draft_vertical = (meta or {}).get('vertical')
     discount = (meta or {}).get('discount_pct')
     ctx['discount_fraction'] = Decimal(str(discount)) if discount is not None else Decimal(0)
-    ctx['project_vertical'] = vertical
-    gm_row = VerticalGmRepository(price_session).resolve(vertical)
-    ctx['gm_ratios'] = ratios_as_decimals(gm_row)
 
     opportunity_id = (meta or {}).get('opportunity_id')
     opportunity = None
     if opportunity_reader and opportunity_id:
         matches = opportunity_reader.list_by_opportunity_ids([str(opportunity_id)])
         opportunity = matches[0] if matches else None
+
+    gm_repo = VerticalGmRepository(price_session)
+    project_vertical, vertical_source = resolve_project_vertical(
+        draft_vertical=draft_vertical,
+        salesforce_sub_vertical=(opportunity or {}).get('sub_vertical'),
+        resolve_master=gm_repo.resolve,
+    )
+    ctx['project_vertical'] = project_vertical
+    ctx['project_vertical_source'] = vertical_source
+    gm_row = gm_repo.resolve(project_vertical)
+    ctx['gm_ratios'] = ratios_as_decimals(gm_row)
+    if project_vertical is None:
+        ctx['context_blockers'].append(fin07_missing_vertical_blocker())
+    elif gm_row is None:
+        ctx['context_blockers'].append(fin07_missing_master_blocker(project_vertical))
 
     if opportunity_id and not opportunity:
         ctx['context_blockers'].append(

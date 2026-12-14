@@ -389,10 +389,21 @@ def preview_inputs(
     actual_off = actual_gm_pct(offshore_cm, ratios.get('offshore'))
     actual_all = actual_gm_pct(provisional_cm, ratios.get('overall'))
 
-    if project_vertical and not gm_ratios:
-        quote_blockers.append(
-            f'FIN-07: no Vertical GM Master row for project vertical {project_vertical!r}'
-        )
+    fin07_quote = (
+        f'FIN-07: no Vertical GM Master row for project vertical {project_vertical!r}'
+        if project_vertical and not gm_ratios
+        else None
+    )
+    if fin07_quote:
+        quote_blockers.append(fin07_quote)
+        if fin07_quote not in blockers:
+            blockers.append(fin07_quote)
+
+    gm_on = gm_off = gm_all = None
+    if gm_ratios:
+        gm_on = gm_ratios.get('onshore')
+        gm_off = gm_ratios.get('offshore')
+        gm_all = gm_ratios.get('overall')
 
     return FinancialPreview(
         case_id=case_id, lines=lines, regions=regions, blockers=blockers,
@@ -418,6 +429,10 @@ def preview_inputs(
         actual_onshore_gm_pct=actual_on if cost_available else None,
         actual_offshore_gm_pct=actual_off if cost_available else None,
         actual_overall_gm_pct=actual_all if cost_available else None,
+        project_vertical=project_vertical,
+        gm_onshore_ratio=gm_on,
+        gm_offshore_ratio=gm_off,
+        gm_overall_ratio=gm_all,
     )
 
 

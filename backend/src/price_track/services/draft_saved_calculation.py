@@ -66,6 +66,8 @@ def preview_for_persisted_state(
     )
     if preview is None:
         return None
+    if ctx.get('project_vertical_source'):
+        preview = preview.model_copy(update={'project_vertical_source': ctx['project_vertical_source']})
     if ctx.get('context_blockers'):
         extra = list(preview.blockers)
         extra.extend(ctx['context_blockers'])

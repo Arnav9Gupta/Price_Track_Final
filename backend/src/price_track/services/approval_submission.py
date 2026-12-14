@@ -121,7 +121,7 @@ def _preview_financial(snapshot_preview: dict | None) -> dict:
         'total_projected_gm_pct': (
             Decimal(str(normalized['actual_overall_gm_pct']))
             if normalized.get('actual_overall_gm_pct') is not None
-            else Decimal('0')
+            else None
         ),
         'projected_onshore_gm_pct': Decimal('0.35'),
         'projected_offshore_gm_pct': Decimal('0.40'),
@@ -521,6 +521,19 @@ class ApprovalSubmissionService:
                     'Verified Salesforce opportunity amount is required for governance approval routing',
                 )
             gm = preview['total_projected_gm_pct']
+            if gm is None:
+                raise HTTPException(
+                    409,
+                    {
+                        'ready': False,
+                        'phase': 'governance_routing',
+                        'blockers': [
+                            'Achieved overall GM is unavailable (FIN-07). Governance routing requires '
+                            'actual_overall_gm_pct from the saved financial snapshot; zero or CM '
+                            'must not be substituted.',
+                        ],
+                    },
+                )
             band = select_band(normalize_governance_bands(self.governance.bands(governance_version_id)), revenue, gm)
             approver_rows = self.governance.approvers(band['band_id'])
             if not approver_rows:
@@ -584,16 +597,21 @@ class ApprovalSubmissionService:
                     'additional_cost': preview['additional_cost'],
                     'total_cost': preview['total_cost'],
                     'total_revenue': preview['total_revenue'],
-                    'total_projected_gm_pct': preview['total_projected_gm_pct'],
                     'projected_onshore_gm_pct': preview['projected_onshore_gm_pct'],
                     'projected_offshore_gm_pct': preview['projected_offshore_gm_pct'],
                 }
+                if preview['total_projected_gm_pct'] is not None:
+                    financial_amounts['total_projected_gm_pct'] = preview['total_projected_gm_pct']
                 if preview['overall_cm_pct'] is not None:
                     financial_amounts['overall_cm_pct'] = preview['overall_cm_pct']
+                draft_saved_at = (state.get('draft') or {}).get('saved_at')
                 with approval_sql_phase(log, 'insert_version_financial_result', case_id, self.session):
                     self.writes.insert_version_financial_result(
                         version_id=version_id,
                         amounts=financial_amounts,
+                        calculated_at=draft_saved_at
+                        if isinstance(draft_saved_at, datetime)
+                        else None,
                     )
 
             with approval_sql_phase(log, 'create_approval_request', case_id, self.session):

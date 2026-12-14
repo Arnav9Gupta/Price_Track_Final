@@ -10,17 +10,44 @@ BEGIN
     RETURN;
 END;
 
-SELECT c.name AS column_name, c.is_nullable, t.name AS type_name, c.max_length
+SELECT
+    OBJECT_NAME(c.object_id) AS table_name,
+    c.name AS column_name,
+    c.is_nullable,
+    CASE WHEN dc.object_id IS NOT NULL THEN 1 ELSE 0 END AS has_default,
+    t.name AS type_name,
+    c.max_length
 FROM sys.columns AS c
 JOIN sys.types AS t ON t.user_type_id = c.user_type_id
-WHERE c.object_id = OBJECT_ID(N'pt.approval_step')
-ORDER BY c.column_id;
+LEFT JOIN sys.default_constraints AS dc
+    ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
+WHERE c.object_id IN (
+    OBJECT_ID(N'pt.approval_step'),
+    OBJECT_ID(N'pt.approval_request'),
+    OBJECT_ID(N'pt.version_financial_result'),
+    OBJECT_ID(N'pt.notification_event'),
+    OBJECT_ID(N'pt.notification_recipient'),
+    OBJECT_ID(N'pt.case_event')
+)
+ORDER BY table_name, c.column_id;
 
-SELECT c.name AS column_name, c.is_nullable, t.name AS type_name
+SELECT
+    OBJECT_NAME(c.object_id) AS table_name,
+    c.name AS required_insert_column
 FROM sys.columns AS c
-JOIN sys.types AS t ON t.user_type_id = c.user_type_id
-WHERE c.object_id = OBJECT_ID(N'pt.version_financial_result')
-ORDER BY c.column_id;
+LEFT JOIN sys.default_constraints AS dc
+    ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
+WHERE c.object_id IN (
+    OBJECT_ID(N'pt.approval_step'),
+    OBJECT_ID(N'pt.approval_request'),
+    OBJECT_ID(N'pt.version_financial_result'),
+    OBJECT_ID(N'pt.notification_event'),
+    OBJECT_ID(N'pt.notification_recipient'),
+    OBJECT_ID(N'pt.case_event')
+)
+  AND c.is_nullable = 0
+  AND dc.object_id IS NULL
+ORDER BY table_name, c.column_id;
 
 SELECT t.name AS trigger_name, OBJECT_NAME(t.parent_id) AS table_name, t.is_disabled
 FROM sys.triggers AS t

@@ -8,6 +8,11 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import text
 
+from price_track.repositories.approval_persistence_schema import (
+    ApprovalPersistenceSchema,
+    utc_calculation_timestamp,
+)
+
 # Must match step6g_submission_workflow_apply.sql:
 # CONVERT(VARBINARY(128), CONVERT(VARCHAR(8), 'PTSUBMIT') + REPLICATE(CHAR(0), 120))
 SUBMIT_CONTEXT_TOKEN = b'PTSUBMIT'
@@ -17,31 +22,13 @@ SUBMIT_CONTEXT_INFO = SUBMIT_CONTEXT_TOKEN + (b'\x00' * (128 - len(SUBMIT_CONTEX
 class ApprovalWriteRepository:
     def __init__(self, session):
         self.session = session
-        self._table_columns: dict[str, dict[str, bool]] | None = None
+        self._schema = ApprovalPersistenceSchema(session)
 
     ACTIONABLE_REQUEST_STATUS = 'Pending'
 
-    def _column_nullable(self, table: str, column: str) -> bool | None:
-        if self._table_columns is None:
-            rows = self.session.execute(
-                text(
-                    '''SELECT OBJECT_NAME(c.object_id) AS table_name, c.name AS column_name, c.is_nullable
-                       FROM sys.columns AS c
-                       WHERE c.object_id IN (
-                           OBJECT_ID(N'pt.version_financial_result'),
-                           OBJECT_ID(N'pt.approval_step')
-                       )''',
-                ),
-            ).mappings().all()
-            self._table_columns = {}
-            for row in rows:
-                t = str(row['table_name'])
-                self._table_columns.setdefault(t, {})[str(row['column_name'])] = bool(row['is_nullable'])
-        return self._table_columns.get(table, {}).get(column)
-
     def reviewer_user_id_required_on_approval_step(self) -> bool:
-        nullable = self._column_nullable('approval_step', 'reviewer_user_id')
-        return nullable is False
+        meta = self._schema.column_meta('approval_step', 'reviewer_user_id')
+        return meta is not None and not meta['nullable']
 
     def contract_available(self) -> bool:
         from price_track.repositories.versions import VersionRepository
@@ -125,21 +112,34 @@ class ApprovalWriteRepository:
         finally:
             self.end_submit_context()
 
-    def insert_version_financial_result(self, *, version_id: UUID, amounts: dict) -> None:
+    def insert_version_financial_result(
+        self,
+        *,
+        version_id: UUID,
+        amounts: dict,
+        calculated_at: datetime | None = None,
+    ) -> None:
         if self.session.scalar(
             text('SELECT OBJECT_ID(N\'pt.version_financial_result\', N\'U\')'),
         ) is None:
             raise RuntimeError('version_financial_result table missing')
         payload: dict[str, object] = {'version_id': str(version_id)}
         for key, value in amounts.items():
-            nullable = self._column_nullable('version_financial_result', key)
-            if nullable is None:
+            if key == 'calculated_at':
+                continue
+            if not self._schema.column_exists('version_financial_result', key):
                 continue
             if value is None:
-                if nullable is False:
+                meta = self._schema.column_meta('version_financial_result', key)
+                if meta and not meta['nullable']:
                     raise ValueError(f'version_financial_result.{key} is required for submission')
                 continue
             payload[key] = value
+        if self._schema.column_exists('version_financial_result', 'calculated_at'):
+            payload['calculated_at'] = utc_calculation_timestamp(
+                explicit=amounts.get('calculated_at') or calculated_at,
+            )
+        self._schema.validate_insert_payload('version_financial_result', payload)
         names = tuple(payload)
         self.session.execute(
             text(

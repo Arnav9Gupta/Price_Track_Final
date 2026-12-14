@@ -58,6 +58,30 @@ def test_regional_aggregation():
     assert result.total_cost is None
 
 
+def test_bench_loading_pct_affects_preview_totals():
+    rows = [
+        resource("Onshore", 2),
+    ]
+    base = preview_inputs(
+        uuid4(),
+        D("160"),
+        rows,
+        bench_loading_pct=D("0.05"),
+        saved_additional_cost=D("0"),
+        saved_cost_items=0,
+    )
+    higher = preview_inputs(
+        uuid4(),
+        D("160"),
+        rows,
+        bench_loading_pct=D("0.10"),
+        saved_additional_cost=D("0"),
+        saved_cost_items=0,
+    )
+    assert base.provisional_bench_base_cost is not None
+    assert higher.provisional_bench_base_cost == base.provisional_bench_base_cost * 2
+
+
 def test_missing_effective_rate():
     row = resource("Onshore", 2)
 

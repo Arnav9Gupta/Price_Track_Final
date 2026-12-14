@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import text
 
+from price_track.calculations.financial_assumptions import fin03_mandatory_bench_policy_enabled
 from price_track.services.financial_snapshot import financial_snapshot_readiness
 
 
@@ -70,15 +71,27 @@ def assess_provisional_recovery(
     )
     out['orphan_incomplete_provisional'] = normalized is None and bool(blockers)
     if out['revision_matches_capture'] and out['orphan_incomplete_provisional']:
-        out['recovery_path'].append(
-            'Align bench_loading_pct to 0.05 (FIN-03) via reviewed data correction, then explicit Save Draft '
-            'to advance saved_revision (content digest changes). Confirmed submit captures a new provisional '
-            'row for the new revision; the blocked Provisional row remains historical evidence for the prior revision.',
-        )
+        if fin03_mandatory_bench_policy_enabled():
+            out['recovery_path'].append(
+                'Align bench_loading_pct to 0.05 (FIN-03) via reviewed data correction, then explicit Save Draft '
+                'to advance saved_revision (content digest changes). Confirmed submit captures a new provisional '
+                'row for the new revision; the blocked Provisional row remains historical evidence for the prior revision.',
+            )
+        else:
+            out['recovery_path'].append(
+                'Incomplete provisional at matching saved_revision: resolve snapshot blockers (currency, rates, '
+                'saved costs), then explicit Save Draft to advance saved_revision if needed. Confirmed submit '
+                'captures a new provisional row; the blocked row remains historical evidence.',
+            )
     elif not out['revision_matches_capture']:
+        suffix = (
+            'after Save Draft when assumptions are FIN-03 aligned.'
+            if fin03_mandatory_bench_policy_enabled()
+            else 'after Save Draft when financial assumptions are complete.'
+        )
         out['recovery_path'].append(
             'Saved revision differs from captured provisional revision: submit will capture for current saved revision '
-            'after Save Draft when assumptions are FIN-03 aligned.',
+            + suffix,
         )
     if pending:
         out['recovery_path'].append('Resolve or complete pending approval requests before a new submission.')

@@ -50,6 +50,13 @@ def test_bench_includes_chargeable_unused():
     assert p.regions['Offshore']['resource_cost'] == D('6400')
 
 
+def test_bench_scales_with_draft_loading_pct():
+    rows = [row('Onshore'), row('Offshore', covered=False)]
+    p5 = calculate_project(rows, saved_additional_cost=D('0'), bench_loading_pct=D('0.05'))
+    p10 = calculate_project(rows, saved_additional_cost=D('0'), bench_loading_pct=D('0.10'))
+    assert p10.bench_base_cost == p5.bench_base_cost * 2
+
+
 def test_annual_hours_constant():
     assert ANNUAL_HOURS == D('1920')
 

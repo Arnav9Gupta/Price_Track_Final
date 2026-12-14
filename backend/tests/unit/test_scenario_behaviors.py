@@ -245,11 +245,14 @@ def test_comparison_finance_isolated_and_lineage_matched():
     nonusd=svc(s).save(s.case,b['scenario_id'],body)
     assert nonusd['financial_preview'].provisional_total_revenue is None
     # Snapshot assumptions are retained even when the existing engine cannot implement them.
-    for key,value in (('bench_loading_pct',D('.1')), ('currency_code','EUR')):
-        different=Store();different.state['draft'][key]=value;snapshot=create(different)
-        assert snapshot['stored_result'][key]==value
-        assert snapshot['financial_preview'].provisional_total_cost is None
-        assert snapshot['financial_blockers']
+    different=Store();different.state['draft']['currency_code']='EUR';snapshot=create(different)
+    assert snapshot['stored_result']['currency_code']=='EUR'
+    assert snapshot['financial_preview'].provisional_total_cost is None
+    assert snapshot['financial_blockers']
+    different_bench=Store();different_bench.state['draft']['bench_loading_pct']=D('.1')
+    snapshot_bench=create(different_bench)
+    assert snapshot_bench['stored_result']['bench_loading_pct']==D('.1')
+    assert snapshot_bench['financial_preview'].provisional_total_cost is not None
     discounted=Store();discounted.state['draft']['discount_pct']=D('.1');snapshot=create(discounted)
     assert snapshot['stored_result']['discount_pct']==D('.1')
     assert snapshot['financial_preview'].provisional_total_cost is not None

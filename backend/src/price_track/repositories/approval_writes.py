@@ -17,8 +17,31 @@ SUBMIT_CONTEXT_INFO = SUBMIT_CONTEXT_TOKEN + (b'\x00' * (128 - len(SUBMIT_CONTEX
 class ApprovalWriteRepository:
     def __init__(self, session):
         self.session = session
+        self._table_columns: dict[str, dict[str, bool]] | None = None
 
     ACTIONABLE_REQUEST_STATUS = 'Pending'
+
+    def _column_nullable(self, table: str, column: str) -> bool | None:
+        if self._table_columns is None:
+            rows = self.session.execute(
+                text(
+                    '''SELECT OBJECT_NAME(c.object_id) AS table_name, c.name AS column_name, c.is_nullable
+                       FROM sys.columns AS c
+                       WHERE c.object_id IN (
+                           OBJECT_ID(N'pt.version_financial_result'),
+                           OBJECT_ID(N'pt.approval_step')
+                       )''',
+                ),
+            ).mappings().all()
+            self._table_columns = {}
+            for row in rows:
+                t = str(row['table_name'])
+                self._table_columns.setdefault(t, {})[str(row['column_name'])] = bool(row['is_nullable'])
+        return self._table_columns.get(table, {}).get(column)
+
+    def reviewer_user_id_required_on_approval_step(self) -> bool:
+        nullable = self._column_nullable('approval_step', 'reviewer_user_id')
+        return nullable is False
 
     def contract_available(self) -> bool:
         from price_track.repositories.versions import VersionRepository
@@ -103,23 +126,27 @@ class ApprovalWriteRepository:
             self.end_submit_context()
 
     def insert_version_financial_result(self, *, version_id: UUID, amounts: dict) -> None:
-        cols = {
-            k: v
-            for k, v in amounts.items()
-            if v is not None
-        }
-        cols['version_id'] = str(version_id)
         if self.session.scalar(
             text('SELECT OBJECT_ID(N\'pt.version_financial_result\', N\'U\')'),
         ) is None:
             raise RuntimeError('version_financial_result table missing')
-        names = tuple(cols)
+        payload: dict[str, object] = {'version_id': str(version_id)}
+        for key, value in amounts.items():
+            nullable = self._column_nullable('version_financial_result', key)
+            if nullable is None:
+                continue
+            if value is None:
+                if nullable is False:
+                    raise ValueError(f'version_financial_result.{key} is required for submission')
+                continue
+            payload[key] = value
+        names = tuple(payload)
         self.session.execute(
             text(
                 f'INSERT INTO pt.version_financial_result ({",".join(names)}) '
                 f'VALUES ({",".join(":" + n for n in names)})',
             ),
-            cols,
+            payload,
         )
 
     def create_submission(
@@ -160,6 +187,10 @@ class ApprovalWriteRepository:
         reviewer_user_id: UUID | None,
         status: str = 'Pending',
     ) -> UUID:
+        if reviewer_user_id is None and self.reviewer_user_id_required_on_approval_step():
+            raise ValueError(
+                f'reviewer_user_id is required for approval_step (role={reviewer_role_key!r})',
+            )
         step_id = uuid4()
         row = {
             'step_id': str(step_id),

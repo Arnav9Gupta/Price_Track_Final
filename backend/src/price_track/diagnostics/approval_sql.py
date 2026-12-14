@@ -17,6 +17,8 @@ _approval_sql_phase: contextvars.ContextVar[str | None] = contextvars.ContextVar
     default=None,
 )
 _MSSQL_ERROR_NUM = re.compile(r'\((\d+)\)(?:\s*\])?\s*$')
+_MSSQL_ERROR_NUM_ALL = re.compile(r'\((\d+)\)')
+_STATEMENT_TERMINATED_CODES = frozenset({3621})
 _NULL_INSERT = re.compile(
     r"Cannot insert the value NULL into column '([^']+)'.*table '([^']+)'",
     re.IGNORECASE | re.DOTALL,
@@ -117,6 +119,35 @@ def integrity_error_details(exc: BaseException) -> dict[str, Any] | None:
     return None
 
 
+def _native_error_numbers(message: str) -> list[int]:
+    numbers: list[int] = []
+    for match in _MSSQL_ERROR_NUM_ALL.finditer(message or ''):
+        try:
+            numbers.append(int(match.group(1)))
+        except ValueError:
+            continue
+    return numbers
+
+
+def primary_native_error_number(message: str) -> int | None:
+    """Prefer root cause (e.g. 515) over statement-termination wrapper (3621)."""
+    numbers = _native_error_numbers(message)
+    if not numbers:
+        tail = _MSSQL_ERROR_NUM.search((message or '').strip())
+        return int(tail.group(1)) if tail else None
+    for number in numbers:
+        if number not in _STATEMENT_TERMINATED_CODES:
+            return number
+    return numbers[0]
+
+
+def _message_before_statement_terminated(message: str) -> str:
+    marker = 'The statement has been terminated'
+    if marker in message:
+        return message.split(marker, 1)[0].strip()
+    return message
+
+
 def sqlalchemy_error_details(exc: SQLAlchemyError) -> dict[str, Any]:
     orig = getattr(exc, 'orig', None)
     sqlstate = None
@@ -130,12 +161,8 @@ def sqlalchemy_error_details(exc: SQLAlchemyError) -> dict[str, Any]:
                 message = str(args[1])
             else:
                 message = str(orig)
-    match = _MSSQL_ERROR_NUM.search(message.strip())
-    if match:
-        try:
-            native_error = int(match.group(1))
-        except ValueError:
-            native_error = None
+    message = _message_before_statement_terminated(message)
+    native_error = primary_native_error_number(message)
     if _CONN_HINT.search(message):
         message = 'SQL Server error (connection details redacted)'
     return {

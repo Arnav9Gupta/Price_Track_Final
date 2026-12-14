@@ -42,6 +42,10 @@ export function buildResourceOverrides(
       } else if (price != null && basePrice == null && Number.isFinite(Number(price))) {
         patch.effective_price_rate = String(price);
       }
+      if (patch.effective_cost_rate !== undefined || patch.effective_price_rate !== undefined) {
+        const storedCurrency = row.rateCurrency?.trim().toUpperCase();
+        patch.rate_currency = storedCurrency && storedCurrency.length === 3 ? storedCurrency : 'USD';
+      }
       if ((row.notes || '') !== (base.notes || '')) patch.notes = row.notes?.trim() || null;
       if ((row.location || '') !== (base.location || '')) patch.location_type = row.location?.trim() || null;
       if (Object.keys(patch).length) {

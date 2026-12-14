@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from price_track.db.transactions import price_transaction
+from price_track.policies.resource_rate_currency import backfill_usd_rate_currency_for_working_draft
 from price_track.repositories.resources import ResourceRepository, COLUMNS
 from price_track.services.case_access import CaseAccessContext, CaseAccessService
 
@@ -53,6 +54,11 @@ def _effective_rate_only_patch(stored: dict, changes: dict) -> bool:
     for key in _STRUCTURAL_PATCH_KEYS:
         if key not in changes:
             continue
+        if key == 'rate_currency':
+            stored_ccy = stored.get('rate_currency')
+            incoming = changes.get('rate_currency')
+            if stored_ccy is None and str(incoming or '').strip().upper() == 'USD':
+                continue
         if not _patch_field_equal(key, stored.get(key), changes[key]):
             return False
     return True
@@ -133,15 +139,25 @@ class ResourceService:
                     draft_status=draft_row['draft_status'],
                 )
                 draft=draft_row['draft_id']
+                draft_currency = draft_row.get('currency_code')
                 if operation=='create':
                     self._authorize_resource_write(ctx, operation, None, None)
                     row={c:None for c in COLUMNS}
                     row.update(payload.model_dump(),draft_resource_id=str(uuid4()),draft_id=str(draft))
+                    backfill_usd_rate_currency_for_working_draft(
+                        row,
+                        draft_currency_code=draft_currency,
+                    )
                     self.repo.insert(row);result=row
                 else:
                     old=dict(self.require_resource(draft,resource_id))
                     if operation=='update':
                         changes=payload.model_dump(exclude_unset=True)
+                        backfill_usd_rate_currency_for_working_draft(
+                            changes,
+                            draft_currency_code=draft_currency,
+                            stored=old,
+                        )
                         self._authorize_resource_write(ctx, operation, old, changes)
                         self.repo.update(draft,resource_id,changes);result=old|changes
                     else:

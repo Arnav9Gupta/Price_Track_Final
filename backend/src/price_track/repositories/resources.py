@@ -9,8 +9,11 @@ class ResourceRepository:
     def __init__(self,session): self.session=session
     def draft(self,case_id,write=False):
         lock=' WITH (UPDLOCK,HOLDLOCK)' if write else ''
-        return self.session.execute(text('SELECT d.draft_id,d.draft_status,c.created_by FROM pt.working_draft d'+lock+
-            ' JOIN pt.pricing_case c ON c.case_id=d.case_id WHERE d.case_id=:case_id'),{'case_id':str(case_id)}).mappings().first()
+        return self.session.execute(text(
+            'SELECT d.draft_id,d.draft_status,d.currency_code,c.created_by FROM pt.working_draft d'+lock+
+            ' JOIN pt.pricing_case c ON c.case_id=d.case_id WHERE d.case_id=:case_id'),
+            {'case_id':str(case_id)},
+        ).mappings().first()
     def list(self,draft_id,side=None):
         sql='SELECT '+','.join(COLUMNS)+' FROM pt.draft_resource WHERE draft_id=:draft_id'
         params={'draft_id':str(draft_id)}

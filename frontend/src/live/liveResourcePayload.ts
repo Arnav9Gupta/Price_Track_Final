@@ -74,6 +74,15 @@ export function rowToCreatePayload(row: ResourceRow, side: 'Onshore' | 'Offshore
   const price = row.rateSnapshot?.price ?? row.demoRateInputs?.price;
   if (cost != null && Number.isFinite(Number(cost))) payload.effective_cost_rate = String(cost);
   if (price != null && Number.isFinite(Number(price))) payload.effective_price_rate = String(price);
+  const hasRate =
+    payload.effective_cost_rate !== undefined || payload.effective_price_rate !== undefined;
+  const storedCurrency = row.rateCurrency?.trim().toUpperCase();
+  if (storedCurrency && storedCurrency.length === 3) {
+    payload.rate_currency = storedCurrency;
+  } else if (hasRate) {
+    // Live Onshore/Offshore tables are USD $/hr; do not infer when no rates are persisted.
+    payload.rate_currency = 'USD';
+  }
   return payload;
 }
 

@@ -53,7 +53,13 @@ from price_track.diagnostics.approval_sql import (
     approval_sql_phase,
     log_unhandled_preview_failure,
 )
+from price_track.calculations.approved_core import (
+    CALCULATION_REVISION_LABEL,
+    OFFSHORE_GM_TARGET,
+    ONSHORE_GM_TARGET,
+)
 from price_track.services.approval_reviewer_resolution import resolve_submission_reviewer_user_id
+from price_track.services.financial_gm_enrichment import enrich_snapshot_actual_gm
 
 
 def _financial_preview_dict_for_submit_preview(
@@ -80,7 +86,14 @@ def _financial_preview_dict_for_submit_preview(
             parsed if isinstance(parsed, dict) else None,
         )
         if normalized:
-            return normalized
+            return enrich_snapshot_actual_gm(
+                session,
+                case_id,
+                UUID(str(draft_id)),
+                state,
+                normalized,
+                opportunity_reader=opportunity_reader,
+            )[0]
     draft = state.get('draft') or {}
     saved_revision = draft.get('saved_revision')
     saved_at = draft.get('saved_at')
@@ -96,7 +109,16 @@ def _financial_preview_dict_for_submit_preview(
     if not isinstance(preview, dict):
         return None
     normalized, _blockers = financial_snapshot_readiness(preview)
-    return normalized
+    if not normalized:
+        return None
+    return enrich_snapshot_actual_gm(
+        session,
+        case_id,
+        UUID(str(draft_id)),
+        state,
+        normalized,
+        opportunity_reader=opportunity_reader,
+    )[0]
 
 
 def _preview_financial(snapshot_preview: dict | None) -> dict:
@@ -123,8 +145,26 @@ def _preview_financial(snapshot_preview: dict | None) -> dict:
             if normalized.get('actual_overall_gm_pct') is not None
             else None
         ),
-        'projected_onshore_gm_pct': Decimal('0.35'),
-        'projected_offshore_gm_pct': Decimal('0.40'),
+        'projected_onshore_gm_pct': (
+            Decimal(str(normalized['projected_onshore_gm_pct']))
+            if normalized.get('projected_onshore_gm_pct') is not None
+            else ONSHORE_GM_TARGET
+        ),
+        'projected_offshore_gm_pct': (
+            Decimal(str(normalized['projected_offshore_gm_pct']))
+            if normalized.get('projected_offshore_gm_pct') is not None
+            else OFFSHORE_GM_TARGET
+        ),
+        'actual_onshore_gm_pct': (
+            Decimal(str(normalized['actual_onshore_gm_pct']))
+            if normalized.get('actual_onshore_gm_pct') is not None
+            else None
+        ),
+        'actual_offshore_gm_pct': (
+            Decimal(str(normalized['actual_offshore_gm_pct']))
+            if normalized.get('actual_offshore_gm_pct') is not None
+            else None
+        ),
     }
 
 
@@ -599,11 +639,16 @@ class ApprovalSubmissionService:
                     'total_revenue': preview['total_revenue'],
                     'projected_onshore_gm_pct': preview['projected_onshore_gm_pct'],
                     'projected_offshore_gm_pct': preview['projected_offshore_gm_pct'],
+                    'calculator_revision': CALCULATION_REVISION_LABEL,
                 }
                 if preview['total_projected_gm_pct'] is not None:
                     financial_amounts['total_projected_gm_pct'] = preview['total_projected_gm_pct']
                 if preview['overall_cm_pct'] is not None:
-                    financial_amounts['overall_cm_pct'] = preview['overall_cm_pct']
+                    financial_amounts['cm_pct'] = preview['overall_cm_pct']
+                if preview.get('actual_onshore_gm_pct') is not None:
+                    financial_amounts['actual_onshore_gm_pct'] = preview['actual_onshore_gm_pct']
+                if preview.get('actual_offshore_gm_pct') is not None:
+                    financial_amounts['actual_offshore_gm_pct'] = preview['actual_offshore_gm_pct']
                 draft_saved_at = (state.get('draft') or {}).get('saved_at')
                 with approval_sql_phase(log, 'insert_version_financial_result', case_id, self.session):
                     self.writes.insert_version_financial_result(
@@ -797,6 +842,13 @@ class ApprovalSubmissionService:
                     'route': None,
                 }
             financial_preview = _preview_financial(normalized_preview)
+            if financial_preview['total_projected_gm_pct'] is None and not any(
+                'FIN-07' in b for b in blockers
+            ):
+                blockers.append(
+                    'FIN-07: Achieved overall GM is unavailable. Configure project vertical and '
+                    'Vertical GM Master ratios, then Save Draft to refresh the saved calculation.',
+                )
             with approval_sql_phase(log, 'case_header', case_id, self.session):
                 case_row = self._case_header_row(case_id)
             revenue = self._opportunity_amount(case_row['opportunity_id'] if case_row else None)
@@ -844,7 +896,11 @@ class ApprovalSubmissionService:
                 'version_id': str(version_row['version_id']) if version_row else None,
                 'captured_pricing_version': bool(version_row),
                 'opportunity_amount': str(revenue) if revenue is not None else None,
-                'actual_overall_gm_pct': str(financial_preview['total_projected_gm_pct']),
+                'actual_overall_gm_pct': (
+                    str(financial_preview['total_projected_gm_pct'])
+                    if financial_preview['total_projected_gm_pct'] is not None
+                    else None
+                ),
                 'overall_cm_pct': str(
                     financial_preview['overall_cm_pct'],
                 )

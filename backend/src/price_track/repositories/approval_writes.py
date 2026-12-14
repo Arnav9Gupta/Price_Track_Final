@@ -123,7 +123,23 @@ class ApprovalWriteRepository:
             text('SELECT OBJECT_ID(N\'pt.version_financial_result\', N\'U\')'),
         ) is None:
             raise RuntimeError('version_financial_result table missing')
+        from price_track.calculations.approved_core import CALCULATION_REVISION_LABEL
+
         payload: dict[str, object] = {'version_id': str(version_id)}
+        if self._schema.column_exists('version_financial_result', 'result_id'):
+            payload.setdefault('result_id', str(uuid4()))
+        if self._schema.column_exists('version_financial_result', 'calculator_revision'):
+            payload.setdefault(
+                'calculator_revision',
+                amounts.get('calculator_revision') or CALCULATION_REVISION_LABEL,
+            )
+        legacy_cm = amounts.get('overall_cm_pct')
+        if (
+            legacy_cm is not None
+            and self._schema.column_exists('version_financial_result', 'cm_pct')
+            and 'cm_pct' not in amounts
+        ):
+            amounts = {**amounts, 'cm_pct': legacy_cm}
         for key, value in amounts.items():
             if key == 'calculated_at':
                 continue

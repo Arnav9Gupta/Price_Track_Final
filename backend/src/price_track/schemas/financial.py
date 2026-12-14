@@ -43,6 +43,11 @@ class FinancialPreview(BaseModel):
     actual_onshore_gm_pct: Decimal|None=None
     actual_offshore_gm_pct: Decimal|None=None
     actual_overall_gm_pct: Decimal|None=None
+    project_vertical: str | None = None
+    project_vertical_source: str | None = None
+    gm_onshore_ratio: Decimal | None = None
+    gm_offshore_ratio: Decimal | None = None
+    gm_overall_ratio: Decimal | None = None
     quote_blockers: list[str] = Field(default_factory=list)
 
 

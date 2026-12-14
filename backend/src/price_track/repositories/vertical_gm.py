@@ -10,8 +10,7 @@ VERIFIED_VERTICAL_ROSTER = (
     'TMT',
     'RAI',
     'RCM',
-    'HLS',
-    'CI',
+    'HLS - CI',
     'ME',
     'Others',
     'HLS - Analytics',
@@ -192,7 +191,8 @@ class VerticalGmRepository:
 
 
 _VERTICAL_ALIASES = {
-    'HLS - Analytics': ('HLS - Analytics', 'HLS Analytics', 'HLS'),
+    'HLS - Analytics': ('HLS - Analytics', 'HLS Analytics'),
+    'HLS - CI': ('HLS - CI', 'HLS', 'CI'),
 }
 
 

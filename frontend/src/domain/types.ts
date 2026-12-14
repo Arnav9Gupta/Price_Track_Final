@@ -20,6 +20,8 @@ export type ResourceRow = {
   covered?: string;
   location?: string;
   source?: string;
+  /** ISO 4217 code from API (e.g. USD); preserved for master-sourced rows. */
+  rateCurrency?: string;
   roleLabel?: string;
   missingLocation?: boolean;
   hrValidated?: boolean;

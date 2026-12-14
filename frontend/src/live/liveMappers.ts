@@ -44,6 +44,7 @@ export function mapResourceRow(row: ApiResource): ResourceRow {
     covered: row.unused_capacity_covered ? 'Yes' : 'No',
     location: row.location_type ?? '',
     source: row.rate_source_ref ?? undefined,
+    rateCurrency: row.rate_currency?.trim().toUpperCase() || undefined,
     rateSnapshot: (() => {
       const cost =
         row.effective_cost_rate != null

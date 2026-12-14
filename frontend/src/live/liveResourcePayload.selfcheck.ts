@@ -53,6 +53,7 @@ const costOnly: ResourceRow = {
 const costBody = rowToCreatePayload(costOnly, 'Offshore');
 assert.equal(costBody.effective_cost_rate, '37.25');
 assert.equal(costBody.effective_price_rate, undefined);
+assert.equal(costBody.rate_currency, 'USD');
 
 const priceOnly: ResourceRow = {
   ...sample,
@@ -61,5 +62,13 @@ const priceOnly: ResourceRow = {
 const priceBody = rowToCreatePayload(priceOnly, 'Onshore');
 assert.equal(priceBody.effective_price_rate, '83.5');
 assert.equal(priceBody.effective_cost_rate, undefined);
+assert.equal(priceBody.rate_currency, 'USD');
+
+const eurRow: ResourceRow = {
+  ...costOnly,
+  rateCurrency: 'EUR',
+  rateSnapshot: { cost: 40, price: 80 },
+};
+assert.equal(rowToCreatePayload(eurRow, 'Offshore').rate_currency, 'EUR');
 
 console.log('liveResourcePayload.selfcheck: ok');

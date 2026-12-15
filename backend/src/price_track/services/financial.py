@@ -254,12 +254,10 @@ def preview_inputs(
         blockers.append('FIN-05: inconsistent committed Additional Costs metadata')
 
     quote_blockers: list[str] = [
-        'FIN-07: actual GM requires configured Vertical GM Master ratios for official quote',
         'FIN-12: non-USD FX and display rounding policy not established for official quote',
         'SQL read consistency: snapshot isolation not verified for official quote',
     ]
     warnings = [
-        'FIN-07: actual GM unavailable when Vertical GM Master ratio is missing',
         'FIN-12: calculations use full decimal precision; UI may round for display',
     ]
     if not rows:
@@ -395,9 +393,18 @@ def preview_inputs(
         else None
     )
     if fin07_quote:
-        quote_blockers.append(fin07_quote)
+        quote_blockers.append(
+            'FIN-07: actual GM requires configured Vertical GM Master ratios for official quote',
+        )
         if fin07_quote not in blockers:
             blockers.append(fin07_quote)
+    elif project_vertical and gm_ratios and cost_available and actual_all is None:
+        quote_blockers.append(
+            'FIN-07: actual GM requires configured Vertical GM Master ratios for official quote',
+        )
+        warnings.append(
+            'FIN-07: actual GM unavailable when Vertical GM Master ratio is missing',
+        )
 
     gm_on = gm_off = gm_all = None
     if gm_ratios:

@@ -127,7 +127,10 @@ def enrich_candidate_financial_from_saved_calculation(
     """Align provisional capture with the durable Saved Calculation when inline preview is incomplete."""
     raw = _financial_preview_as_dict(candidate.financial_preview)
     normalized, blockers = financial_snapshot_readiness(raw)
-    if normalized and not blockers:
+    provisional_has_gm = bool(
+        normalized and normalized.get('actual_overall_gm_pct') is not None,
+    )
+    if normalized and not blockers and provisional_has_gm:
         if raw != normalized:
             return replace(candidate, financial_preview=freeze(normalized), blockers=())
         return candidate
@@ -148,6 +151,24 @@ def enrich_candidate_financial_from_saved_calculation(
     )
     if not saved_normalized or saved_blockers:
         return candidate
+    if normalized and not provisional_has_gm:
+        merged = dict(normalized)
+        for key in (
+            'actual_overall_gm_pct',
+            'actual_onshore_gm_pct',
+            'actual_offshore_gm_pct',
+            'provisional_onshore_cm_pct',
+            'provisional_offshore_cm_pct',
+            'provisional_overall_cm_pct',
+            'project_vertical',
+            'project_vertical_source',
+            'gm_onshore_ratio',
+            'gm_offshore_ratio',
+            'gm_overall_ratio',
+        ):
+            if saved_normalized.get(key) is not None:
+                merged[key] = saved_normalized[key]
+        return replace(candidate, financial_preview=freeze(merged), blockers=())
     return replace(
         candidate,
         financial_preview=freeze(saved_normalized),

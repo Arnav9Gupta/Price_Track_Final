@@ -24,6 +24,10 @@ from price_track.repositories.notifications import (
 from price_track.repositories.opportunities import OpportunityReader
 from price_track.security.dependencies import Principal
 from price_track.services.approval_submission import ApprovalSubmissionService
+from price_track.diagnostics.approval_submit_probe_schema import (
+    collect_submit_probe_schema_issues,
+    run_submit_probe_schema_preflight,
+)
 from price_track.services.case_access import CaseAccessContext, CaseAccessService
 
 if TYPE_CHECKING:
@@ -54,7 +58,7 @@ class CaseProbeSnapshot:
     working_drafts: tuple[tuple[str, str], ...]
     versions: tuple[VersionProbeRow, ...]
     count_version_resource: int
-    count_version_cost: int
+    count_version_additional_cost: int
     count_version_provisional_result: int
     count_version_financial_result: int
     count_approval_request: int
@@ -166,6 +170,7 @@ def _count_for_case(session: Session, case_id: UUID, sql: str) -> int:
 
 
 def capture_case_probe_snapshot(session: Session, case_id: UUID) -> CaseProbeSnapshot:
+    run_submit_probe_schema_preflight(session, abort_class=SubmitProbeAbort)
     case_status = session.scalar(
         text('SELECT case_status FROM pt.pricing_case WHERE case_id=:c'),
         {'c': str(case_id)},
@@ -204,11 +209,11 @@ def capture_case_probe_snapshot(session: Session, case_id: UUID) -> CaseProbeSna
                INNER JOIN pt.pricing_version AS pv ON pv.version_id = vr.version_id
                WHERE pv.case_id=:c''',
         ),
-        count_version_cost=_count_for_case(
+        count_version_additional_cost=_count_for_case(
             session,
             case_id,
-            '''SELECT COUNT_BIG(*) FROM pt.version_cost AS vc
-               INNER JOIN pt.pricing_version AS pv ON pv.version_id = vc.version_id
+            '''SELECT COUNT_BIG(*) FROM pt.version_additional_cost AS vac
+               INNER JOIN pt.pricing_version AS pv ON pv.version_id = vac.version_id
                WHERE pv.case_id=:c''',
         ),
         count_version_provisional_result=_count_for_case(
@@ -273,6 +278,7 @@ def capture_submit_probe_baseline(session: Session, target: SubmitProbeTarget) -
 
 
 def resolve_submit_probe_target(session: Session) -> SubmitProbeTarget:
+    run_submit_probe_schema_preflight(session, abort_class=SubmitProbeAbort)
     row = session.execute(
         text(
             '''SELECT pc.case_id,
@@ -607,7 +613,7 @@ def verify_no_durable_submit_changes(
             raise AssertionError(f'pricing_version rows changed: {baseline.versions!r} -> {after.versions!r}')
         for field_name in (
             'count_version_resource',
-            'count_version_cost',
+            'count_version_additional_cost',
             'count_version_provisional_result',
             'count_version_financial_result',
             'count_approval_request',
@@ -638,6 +644,8 @@ __all__ = [
     'block_session_transaction_end',
     'build_submit_probe_principal',
     'capture_case_probe_snapshot',
+    'collect_submit_probe_schema_issues',
+    'run_submit_probe_schema_preflight',
     'capture_notification_event_ids',
     'capture_submit_probe_baseline',
     'resolve_submit_probe_target',

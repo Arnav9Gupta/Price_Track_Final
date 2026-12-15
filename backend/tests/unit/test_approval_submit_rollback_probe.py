@@ -253,7 +253,7 @@ def test_verify_no_durable_compares_full_snapshot(monkeypatch):
         working_drafts=(('d1', 'Editable'),),
         versions=(VersionProbeRow(str(uuid4()), 'Provisional', 1, None),),
         count_version_resource=1,
-        count_version_cost=0,
+        count_version_additional_cost=0,
         count_version_provisional_result=1,
         count_version_financial_result=0,
         count_approval_request=0,

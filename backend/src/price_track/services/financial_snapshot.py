@@ -106,3 +106,44 @@ def financial_snapshot_readiness(raw: dict | None) -> tuple[dict | None, list[st
 def financial_snapshot_available(raw: dict | None) -> bool:
     normalized, blockers = financial_snapshot_readiness(raw)
     return normalized is not None and not blockers
+
+
+def _fin07_stale_blocker_message(blocker: str) -> bool:
+    text = str(blocker)
+    if not text.startswith('FIN-07'):
+        return False
+    return any(
+        token in text
+        for token in (
+            'Vertical GM Master',
+            'no Vertical GM Master row',
+            'actual GM requires',
+            'actual GM unavailable',
+        )
+    )
+
+
+def approval_submission_snapshot_readiness(
+    raw: dict | None,
+) -> tuple[dict | None, list[str]]:
+    """
+    Pricing approval readiness: revenue/cost totals and Actual Overall GM.
+
+    Ignores quote_blockers and stale FIN-07 entries on saved previews when
+    actual_overall_gm_pct is already present (official quote may remain blocked).
+    """
+    normalized, blockers = financial_snapshot_readiness(raw)
+    if normalized is None:
+        return None, blockers
+    if _decimalish(normalized.get('actual_overall_gm_pct')):
+        blockers = [b for b in blockers if not _fin07_stale_blocker_message(b)]
+    quote_only = [b for b in (normalized.get('quote_blockers') or []) if b]
+    blockers = [b for b in blockers if b not in quote_only]
+    if not _decimalish(normalized.get('actual_overall_gm_pct')):
+        if not any('FIN-07' in b for b in blockers):
+            blockers.append(
+                'Achieved overall GM is unavailable (FIN-07). Governance routing requires '
+                'actual_overall_gm_pct from the saved financial snapshot; zero or CM '
+                'must not be substituted.',
+            )
+    return normalized, blockers

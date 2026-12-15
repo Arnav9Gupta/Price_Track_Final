@@ -10,7 +10,12 @@ from sqlalchemy import text
 
 from price_track.services.draft_saved_calculation import DraftSavedCalculationService
 from price_track.services.financial_gm_enrichment import enrich_snapshot_actual_gm
-from price_track.services.financial_snapshot import financial_snapshot_readiness, normalize_financial_snapshot_dict
+from price_track.services.financial_snapshot import (
+    _fin07_stale_blocker_message,
+    approval_submission_snapshot_readiness,
+    financial_snapshot_readiness,
+    normalize_financial_snapshot_dict,
+)
 
 log = logging.getLogger('price_track.approval_snapshot')
 
@@ -143,14 +148,14 @@ def resolve_approval_financial_snapshot(
             for key in ('project_vertical', 'project_vertical_source', 'gm_onshore_ratio', 'gm_offshore_ratio', 'gm_overall_ratio'):
                 if saved_norm.get(key) is not None:
                     merged[key] = saved_norm[key]
-            return merged, f'{provisional_label}+merged:{saved_source}'
+            return _sanitize_approval_snapshot(merged), f'{provisional_label}+merged:{saved_source}'
 
         if provisional_norm.get('actual_overall_gm_pct') is not None:
             return provisional_norm, provisional_label or 'version_provisional_result'
         return saved_norm, saved_source
 
     if saved_norm:
-        return saved_norm, saved_source
+        return _sanitize_approval_snapshot(saved_norm), saved_source
 
     if provisional_norm:
         enriched, _ = enrich_snapshot_actual_gm(
@@ -161,9 +166,19 @@ def resolve_approval_financial_snapshot(
             provisional_norm,
             opportunity_reader=opportunity_reader,
         )
-        return enriched, provisional_label or 'version_provisional_result'
+        return _sanitize_approval_snapshot(enriched), provisional_label or 'version_provisional_result'
 
     return None, 'financial_snapshot_unavailable'
+
+
+def _sanitize_approval_snapshot(snapshot: dict) -> dict:
+    """Drop stale calculation blockers; quote restrictions stay in quote_blockers only."""
+    out = dict(snapshot)
+    if out.get('actual_overall_gm_pct') is not None:
+        blockers = out.get('blockers')
+        if isinstance(blockers, list):
+            out['blockers'] = [b for b in blockers if not _fin07_stale_blocker_message(str(b))]
+    return out
 
 
 def log_snapshot_transition(

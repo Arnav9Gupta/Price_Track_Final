@@ -34,3 +34,15 @@ def test_primary_native_error_prefers_515_over_3621():
     )
     assert details['native_error'] == 515
     assert 'calculated_at' in details['message']
+
+
+def test_sqlalchemy_error_details_surfaces_hy104():
+    from sqlalchemy.exc import DBAPIError
+
+    orig = ('HY104', '[HY104] [Microsoft][ODBC Driver 18 for SQL Server]Invalid precision value (0) (SQLBindParameter)')
+    exc = DBAPIError('stmt', {}, orig)
+    details = sqlalchemy_error_details(exc)
+    assert details['sqlstate'] == 'HY104'
+    assert details.get('hy104') is True
+    assert details.get('odbc_bind_error') is True
+    assert 'Invalid precision value' in details['message']

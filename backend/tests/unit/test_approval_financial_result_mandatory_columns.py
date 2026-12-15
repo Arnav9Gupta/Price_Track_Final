@@ -7,19 +7,23 @@ from price_track.repositories.approval_writes import ApprovalWriteRepository
 
 
 class _Schema:
+    from price_track.repositories.sql_decimal_persistence import SqlDecimalColumn
+
+    _money = SqlDecimalColumn(19, 4)
+    _pct = SqlDecimalColumn(11, 6)
     _columns = {
-        'result_id': {'nullable': False},
-        'version_id': {'nullable': False},
-        'onshore_cost': {'nullable': False},
-        'offshore_cost': {'nullable': False},
-        'bench_cost': {'nullable': False},
-        'additional_cost': {'nullable': False},
-        'total_cost': {'nullable': False},
-        'total_revenue': {'nullable': False},
-        'calculator_revision': {'nullable': False},
-        'calculated_at': {'nullable': False},
-        'cm_pct': {'nullable': True},
-        'total_projected_gm_pct': {'nullable': True},
+        'result_id': {'nullable': False, 'type_name': 'uniqueidentifier'},
+        'version_id': {'nullable': False, 'type_name': 'uniqueidentifier'},
+        'onshore_cost': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+        'offshore_cost': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+        'bench_cost': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+        'additional_cost': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+        'total_cost': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+        'total_revenue': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+        'calculator_revision': {'nullable': False, 'type_name': 'nvarchar'},
+        'calculated_at': {'nullable': False, 'type_name': 'datetime2'},
+        'cm_pct': {'nullable': True, 'type_name': 'decimal', 'precision': 11, 'scale': 6},
+        'total_projected_gm_pct': {'nullable': True, 'type_name': 'decimal', 'precision': 11, 'scale': 6},
     }
 
     def column_exists(self, table: str, column: str) -> bool:
@@ -27,6 +31,12 @@ class _Schema:
 
     def column_meta(self, table: str, column: str) -> dict | None:
         return self._columns.get(column)
+
+    def decimal_spec(self, table: str, column: str):
+        meta = self.column_meta(table, column)
+        if not meta or meta.get('type_name') != 'decimal':
+            return None
+        return self._pct if column in ('cm_pct', 'total_projected_gm_pct') else self._money
 
     def validate_insert_payload(self, table: str, payload: dict) -> None:
         pass
@@ -68,4 +78,4 @@ def test_insert_sets_mandatory_metadata_columns():
     assert session.last_params['result_id']
     assert session.last_params['calculator_revision'] == CALCULATION_REVISION_LABEL
     assert session.last_params['calculated_at'] is not None
-    assert session.last_params['cm_pct'] == Decimal('0.3897')
+    assert session.last_params['cm_pct'] == Decimal('0.389700')

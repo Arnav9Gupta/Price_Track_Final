@@ -29,8 +29,12 @@ class ApprovalPersistenceSchema:
                 '''SELECT OBJECT_NAME(c.object_id) AS table_name,
                           c.name AS column_name,
                           c.is_nullable,
-                          CASE WHEN dc.object_id IS NOT NULL THEN 1 ELSE 0 END AS has_default
+                          CASE WHEN dc.object_id IS NOT NULL THEN 1 ELSE 0 END AS has_default,
+                          t.name AS type_name,
+                          c.precision,
+                          c.scale
                    FROM sys.columns AS c
+                   INNER JOIN sys.types AS t ON t.user_type_id = c.user_type_id
                    LEFT JOIN sys.default_constraints AS dc
                        ON dc.parent_object_id = c.object_id
                       AND dc.parent_column_id = c.column_id
@@ -48,9 +52,15 @@ class ApprovalPersistenceSchema:
         for row in rows:
             table = str(row['table_name'])
             name = str(row['column_name'])
+            type_name = str(row['type_name']).lower()
+            precision = int(row['precision']) if row.get('precision') is not None else None
+            scale = int(row['scale']) if row.get('scale') is not None else None
             self._columns.setdefault(table, {})[name] = {
                 'nullable': bool(row['is_nullable']),
                 'has_default': bool(row['has_default']),
+                'type_name': type_name,
+                'precision': precision,
+                'scale': scale,
             }
 
     def column_meta(self, table: str, column: str) -> dict | None:
@@ -68,6 +78,21 @@ class ApprovalPersistenceSchema:
             for name, meta in cols.items()
             if not meta['nullable'] and not meta['has_default']
         )
+
+    def decimal_spec(self, table: str, column: str):
+        from price_track.repositories.sql_decimal_persistence import SqlDecimalColumn
+
+        meta = self.column_meta(table, column)
+        if not meta:
+            return None
+        type_name = str(meta.get('type_name') or '').lower()
+        if type_name not in ('decimal', 'numeric'):
+            return None
+        precision = meta.get('precision')
+        scale = meta.get('scale')
+        if precision is None or scale is None or precision < 1:
+            return None
+        return SqlDecimalColumn(precision=int(precision), scale=int(scale))
 
     def validate_insert_payload(self, table: str, payload: dict) -> None:
         missing = [

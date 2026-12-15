@@ -156,14 +156,39 @@ class ApprovalWriteRepository:
                 explicit=amounts.get('calculated_at') or calculated_at,
             )
         self._schema.validate_insert_payload('version_financial_result', payload)
-        names = tuple(payload)
-        self.session.execute(
-            text(
-                f'INSERT INTO pt.version_financial_result ({",".join(names)}) '
-                f'VALUES ({",".join(":" + n for n in names)})',
-            ),
-            payload,
+        self._execute_decimal_aware_insert('version_financial_result', payload)
+
+    def _execute_decimal_aware_insert(self, table: str, payload: dict) -> None:
+        import logging
+        import os
+
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from price_track.diagnostics.approval_sql import log_sql_decimal_bind_context
+        from price_track.repositories.sql_decimal_persistence import (
+            prepare_decimal_insert_payload,
+            typed_insert_statement,
         )
+
+        prepared, bind_diag = prepare_decimal_insert_payload(self._schema, table, payload)
+        stmt = typed_insert_statement(f'pt.{table}', prepared, self._schema, table)
+        if os.environ.get('PT_DEBUG_SQL_BIND', '').strip() == '1':
+            logging.getLogger('price_track.approval.persistence').info(
+                'sql_decimal_bind table=pt.%s bindings=%s',
+                table,
+                bind_diag,
+            )
+        try:
+            self.session.execute(stmt, prepared)
+        except (SQLAlchemyError, ValueError) as exc:
+            phase = 'insert_version_financial_result' if table == 'version_financial_result' else table
+            log_sql_decimal_bind_context(
+                logging.getLogger('price_track.approval.persistence'),
+                operation=phase,
+                bindings=bind_diag,
+                exc=exc,
+            )
+            raise
 
     def create_submission(
         self,

@@ -154,23 +154,63 @@ def sqlalchemy_error_details(exc: SQLAlchemyError) -> dict[str, Any]:
     message = str(exc)
     native_error: int | None = None
     if orig is not None:
-        args = getattr(orig, 'args', ()) or ()
-        if args:
-            sqlstate = args[0]
-            if len(args) > 1 and args[1]:
-                message = str(args[1])
+        if isinstance(orig, tuple) and orig:
+            sqlstate = orig[0]
+            if len(orig) > 1 and orig[1]:
+                message = str(orig[1])
             else:
                 message = str(orig)
+        else:
+            args = getattr(orig, 'args', ()) or ()
+            if args:
+                sqlstate = args[0]
+                if len(args) > 1 and args[1]:
+                    message = str(args[1])
+                else:
+                    message = str(orig)
     message = _message_before_statement_terminated(message)
     native_error = primary_native_error_number(message)
+    hy104 = sqlstate == 'HY104' or 'Invalid precision value' in (message or '')
+    if hy104 and (native_error is None or native_error == 0):
+        if 'Invalid precision value (0)' in (message or ''):
+            native_error = 0
     if _CONN_HINT.search(message):
         message = 'SQL Server error (connection details redacted)'
-    return {
+    out: dict[str, Any] = {
         'exc_type': type(exc).__name__,
         'sqlstate': sqlstate,
         'native_error': native_error,
         'message': message[:500],
     }
+    if hy104:
+        out['odbc_bind_error'] = True
+        out['hy104'] = True
+    return out
+
+
+def log_sql_decimal_bind_context(
+    logger: logging.Logger,
+    *,
+    operation: str,
+    bindings: list[dict],
+    exc: BaseException,
+) -> None:
+    phase = current_approval_sql_phase() or operation
+    if isinstance(exc, SQLAlchemyError):
+        sql_details = sqlalchemy_error_details(exc)
+    else:
+        sql_details = {'exc_type': type(exc).__name__, 'message': str(exc)[:500]}
+    logger.error(
+        'approval_sql_decimal_bind_failure operation=%s phase=%s exc_type=%s sqlstate=%s '
+        'native_error=%s bindings=%s message=%s',
+        operation,
+        phase,
+        sql_details.get('exc_type'),
+        sql_details.get('sqlstate'),
+        sql_details.get('native_error'),
+        bindings,
+        sql_details.get('message'),
+    )
 
 
 def _price_tx_depth(session) -> int | None:
@@ -344,6 +384,17 @@ def development_submission_failure_detail(
         payload['sql_error'] = integrity
     elif isinstance(exc, SQLAlchemyError):
         payload['sql_error'] = sqlalchemy_error_details(exc)
+    else:
+        message = str(exc)[:500]
+        payload['sql_error'] = {'exc_type': type(exc).__name__, 'message': message}
+        if 'does not fit NUMERIC' in message or 'non-finite decimal' in message:
+            payload['phase'] = 'decimal_normalization'
+    if isinstance(payload.get('sql_error'), dict):
+        sql_err = payload['sql_error']
+        if sql_err.get('sqlstate'):
+            payload['sqlstate'] = sql_err['sqlstate']
+        if sql_err.get('hy104'):
+            payload['hy104'] = True
     payload['transaction'] = session_transaction_state(session) if session is not None else {}
     return payload
 

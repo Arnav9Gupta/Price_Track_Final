@@ -9,6 +9,10 @@ from price_track.repositories.approval_writes import ApprovalWriteRepository
 
 
 class _Schema:
+    from price_track.repositories.sql_decimal_persistence import SqlDecimalColumn
+
+    _money = SqlDecimalColumn(19, 4)
+
     def __init__(self, columns: dict[str, dict]):
         self._columns = columns
 
@@ -17,6 +21,12 @@ class _Schema:
 
     def column_meta(self, table: str, column: str) -> dict | None:
         return self._columns.get(column)
+
+    def decimal_spec(self, table: str, column: str):
+        meta = self.column_meta(table, column)
+        if not meta or meta.get('type_name') != 'decimal':
+            return None
+        return self._money
 
     def validate_insert_payload(self, table: str, payload: dict) -> None:
         for name, meta in self._columns.items():
@@ -48,14 +58,14 @@ def test_insert_version_financial_result_sets_calculated_at():
     repo._schema = _Schema(
         {
             'version_id': {'nullable': False},
-            'onshore_cost': {'nullable': False},
-            'offshore_cost': {'nullable': False},
-            'bench_cost': {'nullable': False},
-            'additional_cost': {'nullable': False},
-            'total_cost': {'nullable': False},
-            'total_revenue': {'nullable': False},
-            'calculated_at': {'nullable': False},
-            'total_projected_gm_pct': {'nullable': True},
+            'onshore_cost': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+            'offshore_cost': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+            'bench_cost': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+            'additional_cost': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+            'total_cost': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+            'total_revenue': {'nullable': False, 'type_name': 'decimal', 'precision': 19, 'scale': 4},
+            'calculated_at': {'nullable': False, 'type_name': 'datetime2'},
+            'total_projected_gm_pct': {'nullable': True, 'type_name': 'decimal', 'precision': 11, 'scale': 6},
         },
     )
     ts = datetime(2026, 12, 14, 10, 30, tzinfo=timezone.utc)

@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 
 IN_APP_CHANNEL = 'InApp'
+IN_APP_NOTIFICATION_STATUS = 'Sent'
 
 
 class NotificationRepository:
@@ -227,13 +228,14 @@ class NotificationRepository:
                 f'''INSERT INTO pt.notification_recipient
                    (notification_recipient_id, {fk_col}, recipient_user_id,
                     channel, status, sent_at)
-                   VALUES (:rid, :eid, :uid, :channel, N'Delivered', :ts)''',
+                   VALUES (:rid, :eid, :uid, :channel, :status, :ts)''',
             ),
             {
                 'rid': str(recipient_id),
                 'eid': str(event_id),
                 'uid': str(user_id),
                 'channel': IN_APP_CHANNEL,
+                'status': IN_APP_NOTIFICATION_STATUS,
                 'ts': ts,
             },
         )
@@ -255,11 +257,12 @@ class NotificationRepository:
     def mark_read(self, *, notification_event_id: UUID, recipient_user_id: UUID) -> bool:
         if not self.recipient_join_ok():
             return False
+        fk_col = self._recipient_event_fk_column()
         ts = datetime.now(timezone.utc).replace(tzinfo=None)
         result = self.session.execute(
             text(
-                '''UPDATE pt.notification_recipient SET read_at=:ts
-                   WHERE notification_event_id=:eid
+                f'''UPDATE pt.notification_recipient SET read_at=:ts
+                   WHERE {fk_col}=:eid
                      AND recipient_user_id=:uid
                      AND channel=:channel
                      AND read_at IS NULL''',
@@ -276,8 +279,8 @@ class NotificationRepository:
         return bool(
             self.session.scalar(
                 text(
-                    '''SELECT TOP (1) 1 FROM pt.notification_recipient
-                       WHERE notification_event_id=:eid
+                    f'''SELECT TOP (1) 1 FROM pt.notification_recipient
+                       WHERE {fk_col}=:eid
                          AND recipient_user_id=:uid
                          AND channel=:channel
                          AND read_at IS NOT NULL''',

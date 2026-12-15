@@ -35,6 +35,7 @@ from price_track.services.scenarios import current_revision
 from price_track.services.draft_financial_context import resolve_draft_financial_context
 from price_track.services.draft_saved_calculation import DraftSavedCalculationService
 from price_track.services.financial_snapshot import (
+    approval_submission_snapshot_readiness,
     financial_snapshot_readiness,
     normalize_financial_snapshot_dict,
 )
@@ -201,15 +202,38 @@ class ApprovalSubmissionService:
         )
 
     def _pre_capture_financial(self, case_id: UUID, draft_id, state: dict) -> dict:
-        preview = _financial_preview_dict_for_submit_preview(
+        import os
+
+        draft = state.get('draft') or {}
+        log_snapshot_transition(
+            log,
+            phase='pre_capture_financial_enter',
+            case_id=case_id,
+            draft_id=UUID(str(draft_id)),
+            state=state,
+            version_row=None,
+            snapshot=None,
+            snapshot_source=None,
+        )
+        snapshot, source = resolve_approval_financial_snapshot(
             self.session,
             case_id,
-            draft_id,
+            UUID(str(draft_id)),
             state,
             None,
             opportunity_reader=self.opportunity_reader,
         )
-        if not preview:
+        log_snapshot_transition(
+            log,
+            phase='pre_capture_snapshot_resolved',
+            case_id=case_id,
+            draft_id=UUID(str(draft_id)),
+            state=state,
+            version_row=None,
+            snapshot=snapshot,
+            snapshot_source=source,
+        )
+        if not snapshot:
             raise HTTPException(
                 409,
                 {
@@ -221,8 +245,33 @@ class ApprovalSubmissionService:
                     'phase': 'pre_capture_financial',
                 },
             )
-        normalized, blockers = financial_snapshot_readiness(preview)
+        normalized, blockers = approval_submission_snapshot_readiness(snapshot)
+        mapped = _preview_financial(normalized)
+        if os.environ.get('APP_ENV', 'development') == 'development' or os.environ.get('PT_DEBUG_TRACE'):
+            log.info(
+                'approval_snapshot_transition %s',
+                {
+                    'phase': 'pre_capture_financial_mapped',
+                    'case_id': str(case_id),
+                    'draft_id': str(draft_id),
+                    'saved_revision': draft.get('saved_revision'),
+                    'financial_snapshot_source': source,
+                    'actual_overall_gm_pct': normalized.get('actual_overall_gm_pct'),
+                    'governance_routing_gm': mapped.get('total_projected_gm_pct'),
+                    'blockers': blockers,
+                    'quote_blockers': snapshot.get('quote_blockers'),
+                },
+            )
         if blockers or normalized is None:
+            log.info(
+                'approval_snapshot_transition %s',
+                {
+                    'phase': 'pre_capture_financial_rejected',
+                    'case_id': str(case_id),
+                    'reason': 'approval_submission_snapshot_readiness',
+                    'blockers': blockers,
+                },
+            )
             raise HTTPException(
                 409,
                 {
@@ -232,6 +281,16 @@ class ApprovalSubmissionService:
                     'phase': 'pre_capture_financial',
                 },
             )
+        log_snapshot_transition(
+            log,
+            phase='pre_capture_financial_passed',
+            case_id=case_id,
+            draft_id=UUID(str(draft_id)),
+            state=state,
+            version_row=None,
+            snapshot=normalized,
+            snapshot_source=source,
+        )
         return normalized
 
     def _record_provisional_capture_abandoned(self, case_id: UUID, audit: dict) -> None:
@@ -273,6 +332,29 @@ class ApprovalSubmissionService:
             )
             self._record_provisional_capture_abandoned(case_id, audit)
 
+    def _provisional_capture_usable(
+        self,
+        case_id: UUID,
+        draft_id: UUID,
+        state: dict | None,
+        version_row: dict,
+    ) -> bool:
+        version_id = str(version_row['version_id'])
+        if not self._provisional_preview_normalized(version_id):
+            return False
+        if state is None:
+            return True
+        snapshot, _source = resolve_approval_financial_snapshot(
+            self.session,
+            case_id,
+            UUID(str(draft_id)),
+            state,
+            version_row,
+            opportunity_reader=self.opportunity_reader,
+        )
+        _normalized, blockers = approval_submission_snapshot_readiness(snapshot)
+        return _normalized is not None and not blockers
+
     def _provisional_preview_normalized(self, version_id: str) -> dict | None:
         raw = self.session.scalar(
             text(
@@ -310,7 +392,7 @@ class ApprovalSubmissionService:
         ).mappings().first()
         if row:
             version_id = str(row['version_id'])
-            if self._provisional_preview_normalized(version_id):
+            if self._provisional_capture_usable(case_id, draft_id, state, dict(row)):
                 return dict(row)
             self._abandon_eligible_incomplete_provisionals(case_id, draft_id)
             row = self.session.execute(
@@ -322,7 +404,7 @@ class ApprovalSubmissionService:
                 ),
                 {'c': str(case_id), 'd': str(draft_id), 'r': revision},
             ).mappings().first()
-            if row and self._provisional_preview_normalized(str(row['version_id'])):
+            if row and self._provisional_capture_usable(case_id, draft_id, state, dict(row)):
                 return dict(row)
             raise HTTPException(
                 409,
@@ -476,11 +558,31 @@ class ApprovalSubmissionService:
                 saved_revision=state['draft'].get('saved_revision'),
             )
             self._pre_capture_financial(case_id, draft_id, state)
+            log_snapshot_transition(
+                log,
+                phase='provisional_version_resolution_enter',
+                case_id=case_id,
+                draft_id=UUID(str(draft_id)),
+                state=state,
+                version_row=None,
+                snapshot=None,
+                snapshot_source=None,
+            )
             version_row = self._ensure_provisional_version(
                 case_id,
                 UUID(str(draft_id)),
                 revision,
                 state,
+            )
+            log_snapshot_transition(
+                log,
+                phase='provisional_version_resolution_complete',
+                case_id=case_id,
+                draft_id=UUID(str(draft_id)),
+                state=state,
+                version_row=version_row,
+                snapshot=None,
+                snapshot_source=None,
             )
             self._submit_trace(
                 'provisional_version_resolved',
@@ -820,7 +922,7 @@ class ApprovalSubmissionService:
                     'ready': False,
                     'route': None,
                 }
-            normalized_preview, fin_blockers = financial_snapshot_readiness(preview_dict)
+            normalized_preview, fin_blockers = approval_submission_snapshot_readiness(preview_dict)
             if fin_blockers:
                 blockers.extend(fin_blockers)
                 case_row = self._case_header_row(case_id)

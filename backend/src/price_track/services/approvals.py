@@ -170,6 +170,37 @@ class ApprovalService:
             except HTTPException:
                 raise
             except ValueError as exc:
+                from price_track.services.snapshots import SnapshotFreezeError
+
+                if isinstance(exc, SnapshotFreezeError):
+                    _log.error(
+                        'approval_snapshot_freeze_failed',
+                        extra={
+                            'case_id': str(case_id),
+                            'type_name': exc.type_name,
+                            'path': exc.path,
+                            'stage': exc.stage,
+                            'context': exc.context,
+                        },
+                        exc_info=True,
+                    )
+                    detail = {
+                        'ready': False,
+                        'phase': 'approval_persistence_validation',
+                        'blockers': [str(exc)],
+                    }
+                    if get_settings().app_env == 'development':
+                        detail['snapshot_freeze'] = {
+                            'type_name': exc.type_name,
+                            'path': exc.path,
+                            'stage': exc.stage,
+                            **exc.context,
+                        }
+                    raise HTTPException(409, detail) from exc
+                _log.exception(
+                    'approval_persistence_validation_value_error case_id=%s',
+                    case_id,
+                )
                 raise HTTPException(
                     409,
                     {

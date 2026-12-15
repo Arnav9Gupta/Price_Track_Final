@@ -59,7 +59,10 @@ from price_track.calculations.approved_core import (
     ONSHORE_GM_TARGET,
 )
 from price_track.services.approval_reviewer_resolution import resolve_submission_reviewer_user_id
-from price_track.services.financial_gm_enrichment import enrich_snapshot_actual_gm
+from price_track.services.approval_financial_snapshot import (
+    log_snapshot_transition,
+    resolve_approval_financial_snapshot,
+)
 
 
 def _financial_preview_dict_for_submit_preview(
@@ -71,54 +74,25 @@ def _financial_preview_dict_for_submit_preview(
     *,
     opportunity_reader=None,
 ) -> dict | None:
-    """Authoritative preview inputs: captured pricing_version snapshot, else durable Saved Calculation."""
-    if version_row and version_row.get('version_id'):
-        raw = session.scalar(
-            text(
-                'SELECT preview_json FROM pt.version_provisional_result WHERE version_id=:v',
-            ),
-            {'v': str(version_row['version_id'])},
-        )
-        if not raw:
-            return None
-        parsed = json.loads(raw)
-        normalized, _blockers = financial_snapshot_readiness(
-            parsed if isinstance(parsed, dict) else None,
-        )
-        if normalized:
-            return enrich_snapshot_actual_gm(
-                session,
-                case_id,
-                UUID(str(draft_id)),
-                state,
-                normalized,
-                opportunity_reader=opportunity_reader,
-            )[0]
-    draft = state.get('draft') or {}
-    saved_revision = draft.get('saved_revision')
-    saved_at = draft.get('saved_at')
-    if not saved_revision or not saved_at:
-        return None
-    resolved = DraftSavedCalculationService(session, opportunity_reader).resolve(
-        case_id,
-        UUID(str(draft_id)),
-        saved_revision=saved_revision,
-        saved_at=saved_at,
-    )
-    preview = resolved.get('financial_preview') if isinstance(resolved, dict) else None
-    if not isinstance(preview, dict):
-        return None
-    normalized, _blockers = financial_snapshot_readiness(preview)
-    if not normalized:
-        return None
-    return enrich_snapshot_actual_gm(
+    snapshot, source = resolve_approval_financial_snapshot(
         session,
         case_id,
         UUID(str(draft_id)),
         state,
-        normalized,
+        version_row,
         opportunity_reader=opportunity_reader,
-    )[0]
+    )
+    log_snapshot_transition(
+        log,
+        phase='submit_preview_snapshot_resolved',
+        case_id=case_id,
+        draft_id=UUID(str(draft_id)),
+        state=state,
+        version_row=version_row,
+        snapshot=snapshot,
+        snapshot_source=source,
+    )
+    return snapshot
 
 
 def _preview_financial(snapshot_preview: dict | None) -> dict:
@@ -440,16 +414,24 @@ class ApprovalSubmissionService:
         state: dict,
         version_row: dict,
     ) -> dict:
-        normalized = self._provisional_preview_normalized(str(version_row['version_id']))
-        if not normalized:
-            normalized = _financial_preview_dict_for_submit_preview(
-                self.session,
-                case_id,
-                draft_id,
-                state,
-                version_row,
-                opportunity_reader=self.opportunity_reader,
-            )
+        normalized, source = resolve_approval_financial_snapshot(
+            self.session,
+            case_id,
+            UUID(str(draft_id)),
+            state,
+            version_row,
+            opportunity_reader=self.opportunity_reader,
+        )
+        log_snapshot_transition(
+            log,
+            phase='confirmed_submit_snapshot_resolved',
+            case_id=case_id,
+            draft_id=UUID(str(draft_id)),
+            state=state,
+            version_row=version_row,
+            snapshot=normalized,
+            snapshot_source=source,
+        )
         if not normalized:
             raise HTTPException(409, 'Submitted version financial snapshot unavailable')
         return normalized
@@ -535,11 +517,22 @@ class ApprovalSubmissionService:
                 version_row,
             )
             preview = _preview_financial(normalized_financial)
+            log_snapshot_transition(
+                log,
+                phase='governance_routing_gm',
+                case_id=case_id,
+                draft_id=UUID(str(draft_id)),
+                state=state,
+                version_row=version_row,
+                snapshot=normalized_financial,
+                snapshot_source='confirmed_submit',
+            )
             self._submit_trace(
                 'financial_snapshot_resolved',
                 case_id,
                 total_revenue=str(preview['total_revenue']),
                 total_cost=str(preview['total_cost']),
+                governance_gm=str(preview['total_projected_gm_pct']),
             )
             if preview['total_cost'] <= 0 or preview['total_revenue'] <= 0:
                 self._submit_trace('financial_incomplete', case_id)

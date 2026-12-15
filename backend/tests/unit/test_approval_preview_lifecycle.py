@@ -37,16 +37,24 @@ def test_financial_preview_prefers_captured_version_snapshot():
     session = MagicMock()
     session.scalar.return_value = json.dumps(_preview_snapshot())
     state = {'draft': {'saved_revision': 'rev-a', 'saved_at': '2026-01-01'}}
-    out = _financial_preview_dict_for_submit_preview(
-        session,
-        uuid4(),
-        uuid4(),
-        state,
-        {'version_id': version_id},
-    )
+    with patch(
+        'price_track.services.approval_financial_snapshot.DraftSavedCalculationService',
+    ) as dsc:
+        dsc.return_value.resolve.return_value = {
+            'financial_preview': None,
+            'available': False,
+            'source': 'unavailable',
+        }
+        out = _financial_preview_dict_for_submit_preview(
+            session,
+            uuid4(),
+            uuid4(),
+            state,
+            {'version_id': version_id},
+        )
     assert out is not None
     assert out['provisional_total_revenue'] == 300
-    session.scalar.assert_called_once()
+    assert out['actual_overall_gm_pct'] == '0.25'
 
 
 def test_financial_preview_falls_back_to_saved_calculation():
@@ -55,7 +63,7 @@ def test_financial_preview_falls_back_to_saved_calculation():
     state = {'draft': {'saved_revision': 'rev-b', 'saved_at': '2026-01-02'}}
     resolved = {'financial_preview': _preview_snapshot(), 'source': 'case_event'}
     with patch(
-        'price_track.services.approval_submission.DraftSavedCalculationService',
+        'price_track.services.approval_financial_snapshot.DraftSavedCalculationService',
     ) as dsc:
         dsc.return_value.resolve.return_value = resolved
         out = _financial_preview_dict_for_submit_preview(

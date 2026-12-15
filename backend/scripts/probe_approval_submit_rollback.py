@@ -30,6 +30,7 @@ from price_track.diagnostics.approval_submit_rollback_probe import (  # noqa: E4
     capture_case_probe_snapshot,
     capture_notification_event_ids,
     resolve_submit_probe_target,
+    run_submit_probe_schema_preflight,
     rollback_outer_transaction,
     run_confirmed_submit_in_probe,
     verify_no_durable_submit_changes,
@@ -72,6 +73,8 @@ def main() -> int:
 
         with Session(bind=conn, join_transaction_mode='create_savepoint', expire_on_commit=False) as session:
             assert_probe_session_uses_connection(session, conn)
+            run_submit_probe_schema_preflight(session, abort_class=SubmitProbeAbort)
+            print('schema_preflight_ok')
             target = resolve_submit_probe_target(session)
             print(f'opportunity_id={target.opportunity_id!r}')
             print(f'pre_submit_version_id={target.version_id}')

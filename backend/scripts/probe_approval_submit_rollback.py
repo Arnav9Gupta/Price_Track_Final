@@ -26,8 +26,11 @@ from price_track.diagnostics.approval_submit_rollback_probe import (  # noqa: E4
     SubmitProbeAbort,
     assert_config_database,
     assert_connected_database,
-    capture_submit_probe_baseline,
+    assert_probe_session_uses_connection,
+    capture_case_probe_snapshot,
+    capture_notification_event_ids,
     resolve_submit_probe_target,
+    rollback_outer_transaction,
     run_confirmed_submit_in_probe,
     verify_no_durable_submit_changes,
     verify_submit_probe_persistence,
@@ -58,6 +61,7 @@ def main() -> int:
     exit_code = 0
     conn = None
     trans = None
+    rolled_back = False
     try:
         conn = db.price_engine.connect()
         trans = conn.begin()
@@ -67,21 +71,35 @@ def main() -> int:
         print(f'expected_case_id={EXPECTED_CASE_ID}')
 
         with Session(bind=conn, join_transaction_mode='create_savepoint', expire_on_commit=False) as session:
+            assert_probe_session_uses_connection(session, conn)
             target = resolve_submit_probe_target(session)
             print(f'opportunity_id={target.opportunity_id!r}')
-            print(f'probe_version_id={target.version_id}')
-            baseline = capture_submit_probe_baseline(session, target)
-            result = run_confirmed_submit_in_probe(
+            print(f'pre_submit_version_id={target.version_id}')
+            baseline = capture_case_probe_snapshot(session, target.case_id)
+            notification_before = capture_notification_event_ids(session, target.case_id)
+            result, guard = run_confirmed_submit_in_probe(
                 session,
                 target=target,
                 project_sessions_factory=db.project_sessions,
+                connection=conn,
             )
-            print('submit_ok', f"request_id={result.get('request_id')}")
-            summary = verify_submit_probe_persistence(session, target=target)
+            print('submit_ok', f"request_id={result.get('request_id')}", f"version_id={result.get('version_id')}")
             print(
-                'notifications_ok',
-                f"recipients={summary['workflow_recipient_count']}",
-                f"reviewer_unread={summary['reviewer_unread_workflow_count']}",
+                'price_transaction_guard',
+                f'commit_attempts={guard.commit_attempts}',
+                f'rollback_attempts={guard.rollback_attempts}',
+            )
+            summary = verify_submit_probe_persistence(
+                session,
+                case_id=target.case_id,
+                submit_result=result,
+                notification_event_ids_before=notification_before,
+            )
+            print(
+                'persistence_ok',
+                f"submitted_version_id={summary['submitted_version_id']}",
+                f"new_events={len(summary['new_notification_event_ids'])}",
+                f"new_recipients={summary['new_workflow_recipient_count']}",
             )
     except SubmitProbeAbort as exc:
         exit_code = exc.exit_code
@@ -91,11 +109,11 @@ def main() -> int:
         print(f'probe_failed: {type(exc).__name__}: {exc}', file=sys.stderr)
         traceback.print_exc()
     finally:
-        if trans is not None and trans.is_active:
-            trans.rollback()
+        rolled_back = rollback_outer_transaction(trans)
         if conn is not None:
             conn.close()
-        print('transaction_rolled_back')
+        if rolled_back:
+            print('transaction_rolled_back')
 
     if target is None or baseline is None:
         return exit_code

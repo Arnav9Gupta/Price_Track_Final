@@ -3,16 +3,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import Engine, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import Engine
 
 from price_track.repositories.approval_persistence_schema import ApprovalPersistenceSchema
 from price_track.repositories.approval_writes import ApprovalWriteRepository
 from price_track.repositories.governance import GovernanceRepository
 
-TARGET_OPPORTUNITY_ID = 'PT5A-2026-0001'
+TARGET_PROPOSAL_NUMBER = 'PT5A-2026-0001'
 REQUIRED_DATABASE = 'PriceTrack_Dev'
 
 LIVE_AMOUNTS = {
@@ -54,6 +58,8 @@ class ProbeTarget:
     version_id: UUID
     actor_id: UUID
     governance_version_id: UUID
+    proposal_number: str
+    opportunity_id: str | None
 
 
 @dataclass(frozen=True)
@@ -81,18 +87,23 @@ def assert_connected_database(conn) -> str:
 
 
 def resolve_probe_target(session: Session) -> tuple[ProbeTarget, ProbeBaseline]:
-    row = session.execute(
+    rows = session.execute(
         text(
-            '''SELECT TOP (1)
-                      pc.case_id,
+            '''SELECT pc.case_id,
+                      pc.proposal_number,
+                      pc.opportunity_id,
+                      pc.case_status,
                       pv.version_id,
                       pv.version_status,
+                      pv.submitted_at,
                       pv.captured_by,
                       pc.created_by
                FROM pt.pricing_case AS pc
                INNER JOIN pt.pricing_version AS pv ON pv.case_id = pc.case_id
-               WHERE pc.opportunity_id = :opp
+               WHERE pc.proposal_number = :proposal
+                 AND pc.case_status = N'Draft'
                  AND pv.version_status = N'Provisional'
+                 AND pv.submitted_at IS NULL
                  AND NOT EXISTS (
                      SELECT 1 FROM pt.version_financial_result AS fr
                      WHERE fr.version_id = pv.version_id
@@ -101,17 +112,23 @@ def resolve_probe_target(session: Session) -> tuple[ProbeTarget, ProbeBaseline]:
                      SELECT 1 FROM pt.approval_request AS ar
                      WHERE ar.version_id = pv.version_id
                        AND ar.status = N'Pending'
-                 )
-               ORDER BY pv.captured_at DESC''',
+                 )''',
         ),
-        {'opp': TARGET_OPPORTUNITY_ID},
-    ).mappings().first()
-    if row is None:
+        {'proposal': TARGET_PROPOSAL_NUMBER},
+    ).mappings().all()
+    if not rows:
         raise ProbeAbort(
-            f'No eligible Provisional version for opportunity {TARGET_OPPORTUNITY_ID!r} '
-            '(requires no financial result and no Pending approval request)',
+            f'No eligible Provisional version for proposal_number {TARGET_PROPOSAL_NUMBER!r} '
+            '(requires Draft case, submitted_at IS NULL, no financial result, no Pending approval)',
             exit_code=3,
         )
+    if len(rows) > 1:
+        raise ProbeAbort(
+            f'Ambiguous probe target for proposal_number {TARGET_PROPOSAL_NUMBER!r}: '
+            f'{len(rows)} eligible versions (expected exactly one)',
+            exit_code=3,
+        )
+    row = rows[0]
     version_id = UUID(str(row['version_id']))
     case_id = UUID(str(row['case_id']))
     actor_raw = row.get('captured_by') or row.get('created_by')
@@ -152,11 +169,18 @@ def resolve_probe_target(session: Session) -> tuple[ProbeTarget, ProbeBaseline]:
         raise ProbeAbort(f'Expected Provisional version, got {baseline.version_status!r}', exit_code=3)
     if baseline.financial_result_count != 0 or baseline.pending_approval_count != 0:
         raise ProbeAbort('Target version is not eligible for probe insert', exit_code=3)
+    if str(row.get('case_status')) != 'Draft':
+        raise ProbeAbort(f'Expected Draft case, got {row.get("case_status")!r}', exit_code=3)
+    if row.get('submitted_at') is not None:
+        raise ProbeAbort('Expected submitted_at IS NULL on Provisional version', exit_code=3)
+
     target = ProbeTarget(
         case_id=case_id,
         version_id=version_id,
         actor_id=UUID(str(actor_raw)),
         governance_version_id=governance_version_id,
+        proposal_number=str(row['proposal_number']),
+        opportunity_id=str(row['opportunity_id']) if row.get('opportunity_id') is not None else None,
     )
     return target, baseline
 
@@ -207,7 +231,7 @@ def run_submission_order_financial_insert(
 
 
 def verify_no_durable_changes(
-    engine: Engine,
+    engine: 'Engine',
     *,
     target: ProbeTarget,
     baseline: ProbeBaseline,

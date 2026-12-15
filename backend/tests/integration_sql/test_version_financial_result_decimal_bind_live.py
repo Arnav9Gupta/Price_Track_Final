@@ -10,7 +10,7 @@ from price_track.db.connections import create_connections
 from price_track.diagnostics.vfr_decimal_bind_probe import (
     ProbeAbort,
     EXPECTED_PERSISTED,
-    TARGET_OPPORTUNITY_ID,
+    TARGET_PROPOSAL_NUMBER,
     assert_config_database,
     assert_connected_database,
     resolve_probe_target,
@@ -61,6 +61,7 @@ def rollback_probe():
 
 def test_version_financial_result_insert_live_decimals_no_hy104(rollback_probe):
     session, target, baseline, _db = rollback_probe
+    assert target.proposal_number == TARGET_PROPOSAL_NUMBER
     assert baseline.version_status == 'Provisional'
     assert baseline.financial_result_count == 0
     assert baseline.pending_approval_count == 0

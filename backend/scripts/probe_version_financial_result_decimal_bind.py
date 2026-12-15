@@ -25,7 +25,7 @@ from price_track.config import get_settings  # noqa: E402
 from price_track.db.connections import create_connections  # noqa: E402
 from price_track.diagnostics.vfr_decimal_bind_probe import (  # noqa: E402
     ProbeAbort,
-    TARGET_OPPORTUNITY_ID,
+    TARGET_PROPOSAL_NUMBER,
     assert_config_database,
     assert_connected_database,
     resolve_probe_target,
@@ -61,10 +61,11 @@ def main() -> int:
         try:
             db_name = assert_connected_database(conn)
             print(f'database={db_name}')
-            print(f'opportunity_id={TARGET_OPPORTUNITY_ID!r}')
+            print(f'proposal_number={TARGET_PROPOSAL_NUMBER!r}')
 
             with Session(bind=conn, join_transaction_mode='create_savepoint') as session:
                 target, baseline = resolve_probe_target(session)
+                print(f'opportunity_id={target.opportunity_id!r}')
                 print(f'probe_version_id={target.version_id}')
                 print(f'probe_case_id={target.case_id}')
 

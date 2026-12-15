@@ -1,4 +1,8 @@
 """Immutable snapshot preparation and guarded provisional capture."""
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -7,6 +11,8 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
+
+_log = logging.getLogger('price_track.snapshots')
 
 from price_track.calculations.saved_additional_costs import aggregate_saved_costs
 from price_track.repositories.scenarios import ScenarioRepository
@@ -19,15 +25,97 @@ from price_track.services.draft_saved_calculation import DraftSavedCalculationSe
 from price_track.services.financial_snapshot import financial_snapshot_readiness
 
 
-def freeze(value):
+class SnapshotFreezeError(ValueError):
+    """Actionable immutable snapshot failure (development diagnostics)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        type_name: str,
+        path: str,
+        stage: str | None = None,
+        context: dict | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.type_name = type_name
+        self.path = path
+        self.stage = stage
+        self.context = context or {}
+
+
+def freeze(
+    value,
+    *,
+    path: str = '$',
+    stage: str | None = None,
+    context: dict | None = None,
+):
     """Copy values into immutable containers; never retain references to a draft."""
-    if isinstance(value, dict):
-        return MappingProxyType({k: freeze(v) for k, v in value.items()})
-    if isinstance(value, (tuple, list)):
-        return tuple(freeze(v) for v in value)
+    try:
+        return _freeze_value(value, path=path)
+    except SnapshotFreezeError as exc:
+        if stage and not exc.stage:
+            raise SnapshotFreezeError(
+                str(exc),
+                type_name=exc.type_name,
+                path=exc.path,
+                stage=stage,
+                context=context or exc.context,
+            ) from exc
+        raise
+    except Exception as exc:
+        raise SnapshotFreezeError(
+            f'Unsupported snapshot input type {type(value).__name__} at {path}',
+            type_name=type(value).__name__,
+            path=path,
+            stage=stage,
+            context=context,
+        ) from exc
+
+
+def _freeze_value(value, *, path: str):
+    if isinstance(value, MappingProxyType):
+        return MappingProxyType(
+            {key: _freeze_value(value[key], path=f'{path}.{key}') for key in value},
+        )
+    if isinstance(value, Mapping):
+        return MappingProxyType(
+            {str(k): _freeze_value(v, path=f'{path}.{k}') for k, v in value.items()},
+        )
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_value(item, path=f'{path}[{index}]') for index, item in enumerate(value))
+    if isinstance(value, float):
+        return Decimal(str(value))
     if isinstance(value, (str, int, bool, Decimal, UUID, datetime, type(None))):
         return value
-    raise ValueError('Unsupported snapshot input type')
+    if isinstance(value, bytes):
+        return value
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return tuple(_freeze_value(item, path=f'{path}[{index}]') for index, item in enumerate(value))
+    raise SnapshotFreezeError(
+        f'Unsupported snapshot input type {type(value).__name__} at {path}',
+        type_name=type(value).__name__,
+        path=path,
+    )
+
+
+def freeze_financial_preview_dict(
+    preview: dict,
+    *,
+    stage: str,
+    case_id=None,
+    draft_id=None,
+    saved_revision: str | None = None,
+    version_id=None,
+):
+    context = {
+        'case_id': str(case_id) if case_id else None,
+        'draft_id': str(draft_id) if draft_id else None,
+        'saved_revision': saved_revision,
+        'version_id': str(version_id) if version_id else None,
+    }
+    return freeze(preview, path='$.financial_preview', stage=stage, context=context)
 
 
 @dataclass(frozen=True)
@@ -130,11 +218,24 @@ def enrich_candidate_financial_from_saved_calculation(
     provisional_has_gm = bool(
         normalized and normalized.get('actual_overall_gm_pct') is not None,
     )
+    draft = state.get('draft') or {}
+    freeze_ctx = dict(
+        case_id=case_id,
+        draft_id=draft.get('draft_id'),
+        saved_revision=draft.get('saved_revision'),
+    )
     if normalized and not blockers and provisional_has_gm:
         if raw != normalized:
-            return replace(candidate, financial_preview=freeze(normalized), blockers=())
+            return replace(
+                candidate,
+                financial_preview=freeze_financial_preview_dict(
+                    normalized,
+                    stage='enrich_candidate_financial_from_saved_calculation.normalize',
+                    **freeze_ctx,
+                ),
+                blockers=(),
+            )
         return candidate
-    draft = state.get('draft') or {}
     saved_revision = draft.get('saved_revision')
     saved_at = draft.get('saved_at')
     if not saved_revision or not saved_at:
@@ -168,10 +269,22 @@ def enrich_candidate_financial_from_saved_calculation(
         ):
             if saved_normalized.get(key) is not None:
                 merged[key] = saved_normalized[key]
-        return replace(candidate, financial_preview=freeze(merged), blockers=())
+        return replace(
+            candidate,
+            financial_preview=freeze_financial_preview_dict(
+                merged,
+                stage='enrich_candidate_financial_from_saved_calculation.merge_saved_gm',
+                **freeze_ctx,
+            ),
+            blockers=(),
+        )
     return replace(
         candidate,
-        financial_preview=freeze(saved_normalized),
+        financial_preview=freeze_financial_preview_dict(
+            saved_normalized,
+            stage='enrich_candidate_financial_from_saved_calculation.saved_only',
+            **freeze_ctx,
+        ),
         blockers=(),
     )
 

@@ -69,6 +69,10 @@ class ApprovalService:
         if version and version.get('version_id'):
             result = self.read.financial_result(version['version_id'])
         promotion_blocked = not self._sql_writes.contract_available()
+        latest_status = self.read.latest_request_status(case_id)
+        pending_for_version = False
+        if version and version.get('version_id'):
+            pending_for_version = self._sql_writes.pending_request_for_version(UUID(str(version['version_id'])))
         ctx = SubmissionContext(
             case_id=str(case_id),
             draft_id=str(draft_id),
@@ -80,6 +84,8 @@ class ApprovalService:
             financial_result=dict(result) if result else None,
             effective_governance_count=len(self.governance.effective_versions()),
             provisional_promotion_blocked=promotion_blocked,
+            latest_request_status=latest_status,
+            pending_request_for_version=pending_for_version,
         )
         blockers = assess_submission_blockers(ctx)
         ready = not blockers and not promotion_blocked
@@ -131,6 +137,16 @@ class ApprovalService:
                 data = {**data, 'actionable': False}
             data['version_number'] = version_number
             data['approval_request_id'] = str(request_id)
+            version_id_raw = data['request'].get('version_id')
+            if version_id_raw:
+                fin = self.read.version_financial_snapshot(UUID(str(version_id_raw)))
+                if fin:
+                    data['version_financial'] = fin
+            requested_by = data['request'].get('requested_by')
+            if requested_by:
+                submitter = self.read.submitter_display(UUID(str(requested_by)))
+                if submitter:
+                    data['submitted_by'] = submitter
             return data
 
     def pending(self, case_id):

@@ -11,9 +11,23 @@ export type VersionApprovalDetail = {
     version_id?: string;
     status?: string;
     route_snapshot?: string;
+    requested_by?: string;
   };
   steps?: unknown[];
   decisions?: unknown[];
+  version_financial?: {
+    total_revenue?: string | null;
+    total_cost?: string | null;
+    cm_pct?: string | null;
+    total_projected_gm_pct?: string | null;
+    actual_overall_gm_pct?: string | null;
+    source?: string;
+  } | null;
+  submitted_by?: {
+    user_id?: string;
+    email?: string | null;
+    display_name?: string | null;
+  } | null;
 };
 
 export function versionIdForNumber(versions: ApiPricingVersion[], versionNumber: number): string | null {
@@ -49,7 +63,25 @@ export function applyVersionApprovalView(
   detail: VersionApprovalDetail | null | undefined,
 ): PricingCase {
   const route = routeForVersionDetail(detail, versionNumber);
-  const vs = pricingCase.vs.map((v) => (v.n === versionNumber ? { ...v, approvalSnapshot: route } : v));
+  const submittedBy = detail?.submitted_by?.display_name?.trim() || null;
+  const reqStatus = detail?.request?.status;
+  const vs = pricingCase.vs.map((v) => {
+    if (v.n !== versionNumber) return v;
+    const state =
+      reqStatus === 'Approved'
+        ? 'Approved'
+        : reqStatus === 'ChangesRequested'
+          ? 'Returned'
+          : reqStatus === 'Pending'
+            ? 'Submitted'
+            : v.state;
+    return {
+      ...v,
+      approvalSnapshot: route,
+      by: submittedBy || v.by,
+      state,
+    };
+  });
   return {
     ...pricingCase,
     vs,

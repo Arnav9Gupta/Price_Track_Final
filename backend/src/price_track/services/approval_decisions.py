@@ -121,6 +121,7 @@ class ApprovalDecisionService:
                         str(nxt.get('reviewer_role_key') or ''),
                     )
                 self.writes.update_approval_request_status(request_id, 'Pending')
+                self.writes.update_case_status(case_id, workflow_status)
             elif transition.request_status in {'Rejected'}:
                 self.writes.update_approval_request_status(request_id, transition.request_status)
                 workflow_status = workflow_status_for_request(transition.request_status, None)

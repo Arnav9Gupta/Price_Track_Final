@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { money, esc } from '../../domain/format';
-import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
+import { displayGmRatio, displayMoney, displayPcFraction } from '../../live/liveDisplay';
 import { isRenewal } from '../../domain/deckHelpers';
 import { latest } from '../../domain/permissions';
 import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../../domain/types';
@@ -71,7 +71,8 @@ export function PricingApprovalReviewPage({
   const [comments, setComments] = useState('');
   const renewal = isRenewal(c);
 
-  const fin = liveCaseBundle?.financial ?? null;
+  const versionFin = detail?.version_financial ?? null;
+  const fin = (versionFin ?? liveCaseBundle?.financial ?? null) as Record<string, unknown> | null;
   const revenue =
     fin?.total_revenue != null
       ? Number(fin.total_revenue)
@@ -79,7 +80,24 @@ export function PricingApprovalReviewPage({
         ? Number(c.quote)
         : null;
   const cost = fin?.total_cost != null ? Number(fin.total_cost) : null;
-  const cm = fin?.contribution_margin_pct != null ? Number(fin.contribution_margin_pct) : null;
+  const cm =
+    fin?.cm_pct != null
+      ? Number(fin.cm_pct)
+      : fin?.contribution_margin_pct != null
+        ? Number(fin.contribution_margin_pct)
+        : null;
+  const actualOverallGm =
+    fin?.actual_overall_gm_pct != null
+      ? Number(fin.actual_overall_gm_pct)
+      : fin?.total_projected_gm_pct != null
+        ? Number(fin.total_projected_gm_pct)
+        : route?.gm != null
+          ? Number(route.gm)
+          : null;
+  const submittedByLabel =
+    detail?.submitted_by?.display_name?.trim() ||
+    (detail?.submitted_by?.email?.trim() ?? '') ||
+    (reviewV.by?.trim() ?? '');
 
   const reviewSubmitted =
     reviewV.state !== 'Draft' || Boolean(detail?.request?.status && detail.request.status !== 'Draft');
@@ -95,8 +113,8 @@ export function PricingApprovalReviewPage({
   const reviewerChrome = usesReviewerWorkspaceChrome(user);
 
   const summaryExtra = [
-    ...(reviewSubmitted && reviewV.by
-      ? [{ label: 'Submitted by', value: esc(reviewV.by) }]
+    ...(reviewSubmitted && submittedByLabel
+      ? [{ label: 'Submitted by', value: esc(submittedByLabel) }]
       : []),
     ...(assignedReviewer
       ? [{ label: 'Assigned reviewer', value: esc(assignedReviewer), tag: SOURCE_BADGE_ASSIGNMENT }]
@@ -133,6 +151,14 @@ export function PricingApprovalReviewPage({
           <RoleKpiMetric
             label="CM %"
             value={cm != null && Number.isFinite(cm) ? displayPcFraction(cm, mode) : '—'}
+          />
+          <RoleKpiMetric
+            label="Actual Overall GM"
+            value={
+              actualOverallGm != null && Number.isFinite(actualOverallGm)
+                ? displayGmRatio(actualOverallGm, mode)
+                : '—'
+            }
           />
           <span className="sp" />
         </>
@@ -216,7 +242,7 @@ export function PricingApprovalReviewPage({
           user={user}
           db={db}
           mode={mode}
-          apiFinancial={fin}
+          apiFinancial={versionFin ? (versionFin as Record<string, unknown>) : fin}
           savedFinancial={liveCaseBundle?.savedFinancial ?? null}
           draftSavedAt={liveCaseBundle?.draftSavedAt ?? null}
           editable={false}

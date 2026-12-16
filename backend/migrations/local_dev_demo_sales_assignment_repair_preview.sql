@@ -260,4 +260,11 @@ INNER JOIN pt.case_assignment AS ca ON ca.case_id = pc.case_id AND ca.assignment
 INNER JOIN @StaleUsers AS su ON su.user_id = ca.user_id
 ORDER BY pc.proposal_number;
 
-PRINT N'Preview complete. Next: local_dev_demo_sales_assignment_repair_apply.sql (@ConfirmApply=1, @Execute=0 dry-run, then @Execute=1).';
+SELECT N'missing_sales_assignment_rows' AS section, tp.proposal_number, pc.case_id
+FROM @TargetProposals AS tp
+INNER JOIN pt.pricing_case AS pc ON pc.proposal_number = tp.proposal_number
+LEFT JOIN pt.case_assignment AS ca ON ca.case_id = pc.case_id AND ca.assignment_role = @SalesRole
+WHERE ca.assignment_id IS NULL;
+
+PRINT N'Preview complete. Configure @RepairOperatorUserId (admin) in apply script.';
+PRINT N'Next: local_dev_demo_sales_assignment_repair_apply.sql (@ConfirmApply=1, @Execute=0, then @Execute=1).';

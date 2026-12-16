@@ -159,17 +159,22 @@ def test_preview_blocker_when_saved_calculation_missing():
 
     class Session:
         def execute(self, sql, params=None):
-            if 'pricing_version' in str(sql):
+            text_sql = str(sql)
+            if 'approval_request' in text_sql and 'TOP (1)' in text_sql:
+                return SimpleNamespace(scalar=lambda: None)
+            if 'pricing_version' in text_sql:
                 return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: None))
-            if 'pricing_case' in str(sql):
+            if 'pricing_case' in text_sql:
                 return SimpleNamespace(
                     mappings=lambda: SimpleNamespace(
                         first=lambda: {'opportunity_id': None, 'proposal_number': None},
                     ),
                 )
-            return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: None))
+            return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: None), scalar=lambda: None)
 
         def scalar(self, sql, params=None):
+            if 'approval_request' in str(sql):
+                return None
             return 0
 
     svc = ApprovalSubmissionService(Session(), SimpleNamespace(user_id=uuid4()))

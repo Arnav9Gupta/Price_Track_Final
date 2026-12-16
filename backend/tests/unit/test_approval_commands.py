@@ -8,6 +8,26 @@ from price_track.services.approval_commands import (
 )
 
 
+def test_submission_blockers_pending_request():
+    ctx = SubmissionContext(
+        case_id='c1',
+        draft_id='d1',
+        current_revision='rev1',
+        version_id='v1',
+        version_status='Submitted',
+        captured_revision='rev0',
+        saved_revision='rev1',
+        financial_result={'total_projected_gm_pct': '0.3'},
+        effective_governance_count=1,
+        provisional_promotion_blocked=False,
+        latest_request_status='Pending',
+        pending_request_for_version=True,
+    )
+    blockers = assess_submission_blockers(ctx)
+    assert 'An approval request is already pending for this pricing case' in blockers
+    assert 'An approval request is already pending for this pricing version' in blockers
+
+
 def test_submission_blockers_fail_closed():
     ctx = SubmissionContext(
         case_id='c1', draft_id='d1', current_revision='rev1', version_id=None,

@@ -29,6 +29,7 @@ import {
 import type { VersionApprovalDetail } from '../../live/liveApprovalByVersion';
 import type { ApprovedQuotesPayload } from '../../live/liveApprovedQuote';
 import { runCaseChecks } from '../../domain/caseChecks';
+import { mergeLiveSubmitBlockers, versionPendingApproval } from '../../live/liveSubmitBlockers';
 import { buildCaseCsv } from '../../domain/caseExport';
 import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
 import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
@@ -295,9 +296,12 @@ export function CaseOverlay() {
     if (err) toast(err);
     else toast('HR response validated (Preview Only)');
   };
-  const blockers = runCaseChecks(c, v, displayWork, resourcesDirtyLive, db, mode === 'live').filter(
-    (x) => !x[0],
-  );
+  const caseChecks = runCaseChecks(c, v, displayWork, resourcesDirtyLive, db, mode === 'live');
+  const blockers =
+    mode === 'live' && liveCaseBundle
+      ? mergeLiveSubmitBlockers(caseChecks, liveCaseBundle, c, v)
+      : caseChecks.filter((x) => !x[0]);
+  const submitPendingReview = mode === 'live' && versionPendingApproval(liveCaseBundle, v.n);
   const longestMo = Math.max(0, ...displayWork.on.concat(displayWork.off).map((r) => +r.mo || 0));
 
   const removeRow = async (side: 'Onshore' | 'Offshore', index: number) => {
@@ -942,6 +946,7 @@ export function CaseOverlay() {
             liveCaseBundle={liveCaseBundle}
             openVersion={ui.open.v}
             blockers={blockers}
+            submitPendingReview={submitPendingReview}
             additionalPending={additionalPending}
             resourcesDirty={resourcesDirtyLive}
             resourceBaselineMissing={resourceBaselineMissing}
@@ -1466,6 +1471,7 @@ function ActionBar({
   liveCaseBundle,
   openVersion,
   blockers,
+  submitPendingReview = false,
   onSaveWorkspace,
   onSave,
   onSubmit,
@@ -1488,6 +1494,7 @@ function ActionBar({
   liveCaseBundle?: import('../../context/AppDataContext').LiveCaseBundle | null;
   openVersion: number;
   blockers: ReturnType<typeof runCaseChecks>;
+  submitPendingReview?: boolean;
   onSaveWorkspace: () => void;
   onSave: () => void;
   onSubmit: () => void;
@@ -1564,20 +1571,28 @@ function ActionBar({
               >
                 Save draft revision
               </button>
-              <button
-                type="button"
-                className="btn p"
-                disabled={workspaceDirty || blockers.length > 0}
-                title={blockers[0]?.[1] || dirtyTitle}
-                onClick={onSubmit}
-              >
-                Submit for approval
-              </button>
-              {blockers.length > 0 && (
-                <span className="scenario-submit-reason" role="status">
-                  Submit unavailable: {blockers[0][1]}
-                  {blockers.length > 1 ? ` · ${blockers.length - 1} more check(s)` : ''}
+              {submitPendingReview ? (
+                <span className="mut scenario-submit-reason" role="status">
+                  V{v.n} submitted — pending approval review (open Review &amp; History)
                 </span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn p"
+                    disabled={workspaceDirty || blockers.length > 0}
+                    title={blockers[0]?.[1] || dirtyTitle}
+                    onClick={onSubmit}
+                  >
+                    Submit for approval
+                  </button>
+                  {blockers.length > 0 && (
+                    <span className="scenario-submit-reason" role="status">
+                      Submit unavailable: {blockers[0][1]}
+                      {blockers.length > 1 ? ` · ${blockers.length - 1} more check(s)` : ''}
+                    </span>
+                  )}
+                </>
               )}
             </>
           ) : (

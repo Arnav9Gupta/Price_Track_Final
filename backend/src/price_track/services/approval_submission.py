@@ -59,7 +59,11 @@ from price_track.calculations.approved_core import (
     OFFSHORE_GM_TARGET,
     ONSHORE_GM_TARGET,
 )
-from price_track.services.approval_reviewer_resolution import resolve_submission_reviewer_user_id
+from price_track.repositories.approvals import ApprovalReadRepository
+from price_track.services.approval_reviewer_resolution import (
+    resolve_submission_reviewer_user_id,
+    reviewer_resolution_blockers,
+)
 from price_track.services.approval_financial_snapshot import (
     log_snapshot_transition,
     resolve_approval_financial_snapshot,
@@ -188,6 +192,13 @@ class ApprovalSubmissionService:
                 {'v': str(version_row['version_id'])},
             ).mappings().first()
         revision = current_revision(state)
+        read = ApprovalReadRepository(self.session)
+        latest_status = read.latest_request_status(case_id)
+        pending_for_version = False
+        if version_row and version_row.get('version_id'):
+            pending_for_version = self.writes.pending_request_for_version(
+                UUID(str(version_row['version_id'])),
+            )
         return SubmissionContext(
             case_id=str(case_id),
             draft_id=str(draft_id),
@@ -199,6 +210,8 @@ class ApprovalSubmissionService:
             financial_result=dict(result) if result else None,
             effective_governance_count=len(self.governance.effective_versions()),
             provisional_promotion_blocked=not self.writes.contract_available(),
+            latest_request_status=latest_status,
+            pending_request_for_version=pending_for_version,
         )
 
     def _pre_capture_financial(self, case_id: UUID, draft_id, state: dict) -> dict:
@@ -700,12 +713,19 @@ class ApprovalSubmissionService:
                     settings=settings,
                 )
                 if reviewer is None and self.writes.reviewer_user_id_required_on_approval_step():
+                    resolution_blockers = reviewer_resolution_blockers(
+                        self.session,
+                        case_id,
+                        role_key,
+                        settings=settings,
+                    )
                     raise HTTPException(
                         409,
                         {
                             'ready': False,
                             'phase': 'approval_step_reviewer',
-                            'blockers': [
+                            'blockers': resolution_blockers
+                            or [
                                 f'No active reviewer user resolved for governance role {role_key!r} '
                                 '(assign pt.case_assignment or verify dbo.auth_users for local personas)',
                             ],
@@ -800,34 +820,53 @@ class ApprovalSubmissionService:
                     include_all_route_participants=True,
                 )
 
+            with approval_sql_phase(log, 'update_case_status', case_id, self.session):
+                self.writes.update_case_status(case_id, workflow_status)
+
             if self.session.scalar(text("SELECT OBJECT_ID(N'pt.case_event', N'U')")):
+                event_details = {
+                    'approval_request_id': str(request_id),
+                    'version_id': str(version_id),
+                    'version_number': int(version_row['version_number'])
+                    if version_row.get('version_number') is not None
+                    else None,
+                    'workflow_status': workflow_status,
+                    'initial_route': True,
+                    'low_cm_notification_id': str(low_cm_notification_id)
+                    if low_cm_notification_id
+                    else None,
+                }
                 with approval_sql_phase(log, 'insert_case_event', case_id, self.session):
-                    self.session.execute(
-                        text(
-                            '''INSERT INTO pt.case_event
-                               (event_id, case_id, actor_user_id, event_type, details_json, occurred_at)
-                               VALUES (:e, :c, :a, N'ApprovalSubmitted', :d, SYSUTCDATETIME())''',
-                        ),
-                        {
-                            'e': str(uuid4()),
-                            'c': str(case_id),
-                            'a': str(self.principal.user_id),
-                            'd': json.dumps(
-                                {
-                                    'approval_request_id': str(request_id),
-                                    'version_id': str(version_id),
-                                    'version_number': int(version_row['version_number'])
-                                    if version_row.get('version_number') is not None
-                                    else None,
-                                    'workflow_status': workflow_status,
-                                    'initial_route': True,
-                                    'low_cm_notification_id': str(low_cm_notification_id)
-                                    if low_cm_notification_id
-                                    else None,
-                                },
+                    if self.writes._schema.column_exists('case_event', 'version_id'):
+                        self.session.execute(
+                            text(
+                                '''INSERT INTO pt.case_event
+                                   (event_id, case_id, version_id, actor_user_id, event_type,
+                                    details_json, occurred_at)
+                                   VALUES (:e, :c, :v, :a, N'ApprovalSubmitted', :d, SYSUTCDATETIME())''',
                             ),
-                        },
-                    )
+                            {
+                                'e': str(uuid4()),
+                                'c': str(case_id),
+                                'v': str(version_id),
+                                'a': str(self.principal.user_id),
+                                'd': json.dumps(event_details),
+                            },
+                        )
+                    else:
+                        self.session.execute(
+                            text(
+                                '''INSERT INTO pt.case_event
+                                   (event_id, case_id, actor_user_id, event_type, details_json, occurred_at)
+                                   VALUES (:e, :c, :a, N'ApprovalSubmitted', :d, SYSUTCDATETIME())''',
+                            ),
+                            {
+                                'e': str(uuid4()),
+                                'c': str(case_id),
+                                'a': str(self.principal.user_id),
+                                'd': json.dumps(event_details),
+                            },
+                        )
 
         return {
             'ready': True,

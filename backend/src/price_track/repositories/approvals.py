@@ -140,3 +140,47 @@ class ApprovalReadRepository:
             total_projected_gm_pct,projected_onshore_gm_pct,projected_offshore_gm_pct
             FROM pt.version_financial_result WHERE version_id=:version_id'''),
             {'version_id': str(version_id)}).mappings().first()
+
+    def version_financial_snapshot(self, version_id: UUID) -> dict | None:
+        """Immutable submitted-version financial row for approval review surfaces."""
+        row = self.session.execute(
+            text(
+                '''
+                SELECT total_revenue, total_cost, cm_pct, total_projected_gm_pct,
+                       actual_onshore_gm_pct, actual_offshore_gm_pct, actual_overall_gm_pct,
+                       calculated_at
+                FROM pt.version_financial_result
+                WHERE version_id = :version_id
+                ''',
+            ),
+            {'version_id': str(version_id)},
+        ).mappings().first()
+        if row is None:
+            return None
+        out: dict = {}
+        for key, value in dict(row).items():
+            out[key] = str(value) if value is not None and key != 'calculated_at' else value
+        out['source'] = 'version_financial_result'
+        return out
+
+    def submitter_display(self, user_id: UUID | None) -> dict | None:
+        if user_id is None:
+            return None
+        row = self.session.execute(
+            text(
+                '''
+                SELECT id, email,
+                       COALESCE(NULLIF(LTRIM(RTRIM(display_name)), N''), email) AS display_name
+                FROM dbo.auth_users
+                WHERE id = :id
+                ''',
+            ),
+            {'id': str(user_id)},
+        ).mappings().first()
+        if row is None:
+            return None
+        return {
+            'user_id': str(row['id']),
+            'email': row.get('email'),
+            'display_name': row.get('display_name'),
+        }

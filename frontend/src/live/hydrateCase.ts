@@ -37,8 +37,22 @@ import { enrichCaseFromWorkspace, mapDashboardCase, normalizeOpportunityKey, par
 import { resolveSavedCalculationForBundle } from './liveSavedCalculationSnapshot';
 import { applyVersionApprovalView, type VersionApprovalDetail } from './liveApprovalByVersion';
 import { defaultOpenVersionNumber } from './liveVersionLifecycle';
-import { pendingRequestId } from './liveApprovalRoute';
+import { applyLiveApprovalState, pendingRequestId } from './liveApprovalRoute';
 import { applyApprovedQuotesToCase, type ApprovedQuotesPayload } from './liveApprovedQuote';
+
+function pickPendingApprovalDetail(
+  details: Record<number, VersionApprovalDetail | null>,
+): VersionApprovalDetail | null {
+  const nums = Object.keys(details)
+    .map((k) => Number(k))
+    .filter((n) => Number.isFinite(n))
+    .sort((a, b) => b - a);
+  for (const n of nums) {
+    const d = details[n];
+    if (d?.request?.status === 'Pending') return d;
+  }
+  return nums.length ? details[nums[0]] ?? null : null;
+}
 
 async function safeOptional<T>(label: string, run: () => Promise<T>): Promise<T | null> {
   try {
@@ -214,7 +228,11 @@ export async function hydratePricingCase(
       pricingCase = applyVersionApprovalView(pricingCase, num, detail);
     }
   }
-  const approvalDetail = versionApproval as Record<string, unknown> | null;
+  const pendingDetail = pickPendingApprovalDetail(approvalDetailsByVersion);
+  if (pendingDetail?.request) {
+    pricingCase = applyLiveApprovalState(pricingCase, versions, pendingDetail);
+  }
+  const approvalDetail = (pendingDetail ?? versionApproval) as Record<string, unknown> | null;
   const approvedQuotes = (approvedQuotesRaw ?? null) as ApprovedQuotesPayload | null;
   pricingCase = applyApprovedQuotesToCase(pricingCase, approvedQuotes);
   const savedCalc = resolveSavedCalculationForBundle(
@@ -249,7 +267,7 @@ export async function hydratePricingCase(
       caseEvents: caseEventsList,
       openVersionNumber: openVersionN,
       pendingApprovalRequestId: pendingRequestId(
-        approvalDetail as Parameters<typeof pendingRequestId>[0],
+        (pendingDetail ?? versionApproval) as Parameters<typeof pendingRequestId>[0],
       ),
       agreementStatus: agreementStatus as Record<string, unknown> | null,
       versions,

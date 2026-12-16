@@ -34,6 +34,8 @@ class SubmissionContext:
     financial_result: dict[str, Any] | None
     effective_governance_count: int
     provisional_promotion_blocked: bool = True
+    latest_request_status: str | None = None
+    pending_request_for_version: bool = False
 
 
 def assess_business_submission_blockers(ctx: SubmissionContext) -> list[str]:
@@ -53,10 +55,15 @@ def assess_submission_blockers(ctx: SubmissionContext) -> list[str]:
     if ctx.provisional_promotion_blocked:
         blockers.append(WRITE_CONTRACT_BLOCKERS[0])
         blockers.extend(WRITE_CONTRACT_BLOCKERS[1:])
-    elif ctx.version_status == 'Submitted':
-        pending = ctx.version_id and ctx.captured_revision == ctx.current_revision
-        if pending:
-            blockers.append('Pricing version is already submitted for this saved revision')
+    else:
+        if ctx.latest_request_status == 'Pending':
+            blockers.append('An approval request is already pending for this pricing case')
+        if ctx.pending_request_for_version:
+            blockers.append('An approval request is already pending for this pricing version')
+        elif ctx.version_status == 'Submitted':
+            pending = ctx.version_id and ctx.captured_revision == ctx.current_revision
+            if pending:
+                blockers.append('Pricing version is already submitted for this saved revision')
     return blockers
 
 

@@ -145,6 +145,17 @@ SELECT N'approval_request' AS section,
 FROM pt.approval_request AS ar
 WHERE ar.approval_request_id = @RequestId;
 
+SELECT N'route_snapshot_inspection' AS section,
+       ar.route_snapshot,
+       CASE WHEN ar.route_snapshot IS NULL THEN N'null'
+            WHEN ISJSON(ar.route_snapshot) = 1 THEN N'json'
+            ELSE N'opaque_text' END AS snapshot_format,
+       CASE WHEN ar.route_snapshot LIKE N'%' + CAST(@WrongReviewerUserId AS nvarchar(36)) + N'%'
+            THEN N'contains_wrong_reviewer_uuid_operator_metadata_only'
+            ELSE N'no_reviewer_uuid_in_snapshot_apply_will_not_modify' END AS reviewer_uuid_in_snapshot
+FROM pt.approval_request AS ar
+WHERE ar.approval_request_id = @RequestId;
+
 SELECT N'approval_step_pending' AS section,
        s.step_id, s.approval_request_id, s.reviewer_role_key, s.reviewer_user_id, s.status, s.sequence_number
 FROM pt.approval_step AS s
@@ -229,7 +240,8 @@ SELECT N'approval_submitted_event_match' AS section,
 
 SELECT N'approval_submitted_correction_plan' AS section,
        N'append_only' AS strategy,
-       N'OperatorDataRepair case_event links ApprovalSubmitted to version_id (no broad UPDATE)' AS action;
+       N'OperatorDataRepair + optional ApprovalSubmittedVersionLinked case_event (audit only)' AS action,
+       N'CaseEventReadService lists raw pt.case_event rows — does NOT rewrite ApprovalSubmitted.version_id FK/display' AS review_history_api_note;
 
 /* --- Guards summary --- */
 SELECT N'guards' AS section,
@@ -269,5 +281,6 @@ SELECT N'guards' AS section,
            WHERE pv.case_id = @CaseId AND ar.status = N'Pending' AND ar.approval_request_id <> @RequestId
        ) THEN N'ok' ELSE N'other_pending_request' END AS duplicate_pending_guard;
 
-PRINT N'Preview complete. Set @ProposedCaseStatus in apply script after reviewing pricing_case_check_constraints.';
-PRINT N'Recommended apply order: (1) sales assignment repair (2) this pending approval repair.';
+PRINT N'Preview complete.';
+PRINT N'Set @RepairOperatorUserId (active admin) and @ProposedCaseStatus in apply script after reviewing pricing_case_check_constraints.';
+PRINT N'Apply order: (1) local_dev_demo_sales_assignment_repair_apply.sql (2) local_dev_pt5a_pending_approval_repair_apply.sql';

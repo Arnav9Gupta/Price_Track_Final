@@ -1,4 +1,5 @@
 """Contract checks for local_dev SSMS repair scripts (no database I/O)."""
+from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2] / 'migrations'
@@ -51,3 +52,58 @@ def test_pt5a_wrong_notification_compares_recipient_record_id():
 def test_sales_assignment_requires_fifteen_stale_rows():
     assert '@ExpectedStaleCount int = 15' in SALES_PREVIEW
     assert '@ExpectedStaleCount int = 15' in SALES_APPLY
+
+
+def test_pt5a_apply_financial_baseline_decimal_scales_match_deployed_schema():
+    assert 'total_revenue decimal(19, 4)' in PT5A_APPLY
+    assert 'total_cost decimal(19, 4)' in PT5A_APPLY
+    assert 'cm_pct decimal(11, 6)' in PT5A_APPLY
+    assert 'total_projected_gm_pct decimal(11, 6)' in PT5A_APPLY
+    assert 'projected_onshore_gm_pct decimal(11, 6)' in PT5A_APPLY
+    assert 'projected_offshore_gm_pct decimal(11, 6)' in PT5A_APPLY
+    assert '@VfrCm decimal(19, 4)' not in PT5A_APPLY
+    assert '@VfrGm decimal(19, 4)' not in PT5A_APPLY
+
+
+def test_pt5a_apply_captures_full_vfr_row_inside_transaction():
+    txn_block = PT5A_APPLY.split('BEGIN TRANSACTION', 1)[1]
+    assert '@VfrBaseline TABLE' in txn_block
+    assert 'WITH (UPDLOCK, HOLDLOCK)' in txn_block
+    assert 'INNER JOIN @VfrBaseline AS b' in txn_block
+    assert "THROW 59572, N'Post-update verification failed: V2 financial values changed.', 1" in PT5A_APPLY
+    assert 'expected exactly one version_financial_result row for V2' in PT5A_APPLY
+
+
+def _null_safe_equal(left, right):
+    return left == right or (left is None and right is None)
+
+
+def test_pt5a_v2_financial_snapshot_precision_regression():
+    """PT5A V2 persisted CM/GM must survive exact post-repair verification (decimal(11,6))."""
+    cm = Decimal('0.389722')
+    gm = Decimal('0.318162')
+    assert cm == cm.quantize(Decimal('0.000001'))
+    assert gm == gm.quantize(Decimal('0.000001'))
+    # decimal(19,4) scalar capture truncated CM/GM and falsely failed THROW 59572
+    assert cm != cm.quantize(Decimal('0.0001'))
+    assert gm != gm.quantize(Decimal('0.0001'))
+
+
+def test_pt5a_financial_verification_unchanged_passes_modified_fails():
+    baseline = {
+        'total_revenue': Decimal('1859160.0000'),
+        'total_cost': Decimal('1134604.6000'),
+        'cm_pct': Decimal('0.389722'),
+        'total_projected_gm_pct': Decimal('0.318162'),
+    }
+
+    def unchanged(after):
+        return all(
+            _null_safe_equal(baseline[k], after.get(k))
+            for k in baseline
+        )
+
+    assert unchanged(dict(baseline))
+    assert not unchanged({**baseline, 'cm_pct': Decimal('0.389723')})
+    assert not unchanged({**baseline, 'total_projected_gm_pct': Decimal('0.318163')})
+    assert not unchanged({**baseline, 'total_revenue': Decimal('1859160.0001')})

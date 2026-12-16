@@ -147,7 +147,7 @@ class ApprovalReadRepository:
             text(
                 '''
                 SELECT total_revenue, total_cost, cm_pct, total_projected_gm_pct,
-                       actual_onshore_gm_pct, actual_offshore_gm_pct, actual_overall_gm_pct,
+                       projected_onshore_gm_pct, projected_offshore_gm_pct,
                        calculated_at
                 FROM pt.version_financial_result
                 WHERE version_id = :version_id

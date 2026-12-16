@@ -67,9 +67,16 @@ INSERT INTO @ReqColumns (table_name, column_name) VALUES
     (N'pt.notification_attempt', N'notification_recipient_id'),
     (N'pt.notification_attempt', N'attempt_number'), (N'pt.notification_attempt', N'status'),
     (N'pt.notification_attempt', N'error_summary'), (N'pt.notification_attempt', N'attempted_at'),
-    (N'pt.version_financial_result', N'version_id'), (N'pt.version_financial_result', N'total_revenue'),
-    (N'pt.version_financial_result', N'total_cost'), (N'pt.version_financial_result', N'cm_pct'),
+    (N'pt.version_financial_result', N'version_id'),
+    (N'pt.version_financial_result', N'onshore_cost'), (N'pt.version_financial_result', N'offshore_cost'),
+    (N'pt.version_financial_result', N'bench_cost'), (N'pt.version_financial_result', N'additional_cost'),
+    (N'pt.version_financial_result', N'ip_product_cost'), (N'pt.version_financial_result', N'ip_product_revenue'),
+    (N'pt.version_financial_result', N'total_revenue'), (N'pt.version_financial_result', N'total_cost'),
+    (N'pt.version_financial_result', N'cm_pct'),
+    (N'pt.version_financial_result', N'projected_onshore_gm_pct'),
+    (N'pt.version_financial_result', N'projected_offshore_gm_pct'),
     (N'pt.version_financial_result', N'total_projected_gm_pct'),
+    (N'pt.version_financial_result', N'calculator_revision'), (N'pt.version_financial_result', N'calculated_at'),
     (N'pt.case_event', N'event_id'), (N'pt.case_event', N'case_id'),
     (N'pt.case_event', N'actor_user_id'), (N'pt.case_event', N'event_type'),
     (N'pt.case_event', N'details_json'), (N'pt.case_event', N'occurred_at'),
@@ -202,20 +209,8 @@ WHERE ce.case_id = @CaseId
 IF @ApprovalSubmittedEventId IS NULL
     THROW 59559, N'GUARD FAILED: ApprovalSubmitted case_event not found for request_id.', 1;
 
-DECLARE @VfrRevenue decimal(19, 4);
-DECLARE @VfrCost decimal(19, 4);
-DECLARE @VfrCm decimal(19, 4);
-DECLARE @VfrGm decimal(19, 4);
-SELECT
-    @VfrRevenue = vfr.total_revenue,
-    @VfrCost = vfr.total_cost,
-    @VfrCm = vfr.cm_pct,
-    @VfrGm = vfr.total_projected_gm_pct
-FROM pt.version_financial_result AS vfr
-WHERE vfr.version_id = @VersionId;
-
-IF @VfrRevenue IS NULL
-    THROW 59560, N'GUARD FAILED: version_financial_result missing for V2.', 1;
+IF (SELECT COUNT(*) FROM pt.version_financial_result AS vfr WHERE vfr.version_id = @VersionId) <> 1
+    THROW 59560, N'GUARD FAILED: expected exactly one version_financial_result row for V2.', 1;
 
 DECLARE @WrongRecipientUserIdSnapshot uniqueidentifier;
 DECLARE @WrongRecipientStatusSnapshot nvarchar(32);
@@ -241,6 +236,63 @@ IF COL_LENGTH(N'pt.case_event', N'version_id') IS NOT NULL
 
 BEGIN TRY
     BEGIN TRANSACTION;
+
+    DECLARE @VfrBaseline TABLE (
+        version_id uniqueidentifier NOT NULL PRIMARY KEY,
+        onshore_cost decimal(19, 4) NULL,
+        offshore_cost decimal(19, 4) NULL,
+        bench_cost decimal(19, 4) NULL,
+        additional_cost decimal(19, 4) NULL,
+        ip_product_cost decimal(19, 4) NULL,
+        ip_product_revenue decimal(19, 4) NULL,
+        total_cost decimal(19, 4) NULL,
+        total_revenue decimal(19, 4) NULL,
+        cm_pct decimal(11, 6) NULL,
+        projected_onshore_gm_pct decimal(11, 6) NULL,
+        projected_offshore_gm_pct decimal(11, 6) NULL,
+        total_projected_gm_pct decimal(11, 6) NULL,
+        calculator_revision nvarchar(64) NULL,
+        calculated_at datetime2 NULL
+    );
+
+    INSERT INTO @VfrBaseline (
+        version_id,
+        onshore_cost,
+        offshore_cost,
+        bench_cost,
+        additional_cost,
+        ip_product_cost,
+        ip_product_revenue,
+        total_cost,
+        total_revenue,
+        cm_pct,
+        projected_onshore_gm_pct,
+        projected_offshore_gm_pct,
+        total_projected_gm_pct,
+        calculator_revision,
+        calculated_at
+    )
+    SELECT
+        vfr.version_id,
+        vfr.onshore_cost,
+        vfr.offshore_cost,
+        vfr.bench_cost,
+        vfr.additional_cost,
+        vfr.ip_product_cost,
+        vfr.ip_product_revenue,
+        vfr.total_cost,
+        vfr.total_revenue,
+        vfr.cm_pct,
+        vfr.projected_onshore_gm_pct,
+        vfr.projected_offshore_gm_pct,
+        vfr.total_projected_gm_pct,
+        vfr.calculator_revision,
+        vfr.calculated_at
+    FROM pt.version_financial_result AS vfr WITH (UPDLOCK, HOLDLOCK)
+    WHERE vfr.version_id = @VersionId;
+
+    IF @@ROWCOUNT <> 1
+        THROW 59560, N'TXN GUARD FAILED: exactly one version_financial_result row required for V2.', 1;
 
     IF NOT EXISTS (
         SELECT 1 FROM pt.approval_step WITH (UPDLOCK, ROWLOCK)
@@ -385,11 +437,27 @@ BEGIN TRY
         THROW 59571, N'GUARD FAILED: V3 must not exist.', 1;
 
     IF NOT EXISTS (
-        SELECT 1 FROM pt.version_financial_result AS vfr
-        WHERE vfr.version_id = @VersionId
-          AND vfr.total_revenue = @VfrRevenue AND vfr.total_cost = @VfrCost
-          AND (vfr.cm_pct = @VfrCm OR (vfr.cm_pct IS NULL AND @VfrCm IS NULL))
-          AND (vfr.total_projected_gm_pct = @VfrGm OR (vfr.total_projected_gm_pct IS NULL AND @VfrGm IS NULL))
+        SELECT 1
+        FROM pt.version_financial_result AS vfr
+        INNER JOIN @VfrBaseline AS b ON b.version_id = vfr.version_id
+        WHERE (vfr.onshore_cost = b.onshore_cost OR (vfr.onshore_cost IS NULL AND b.onshore_cost IS NULL))
+          AND (vfr.offshore_cost = b.offshore_cost OR (vfr.offshore_cost IS NULL AND b.offshore_cost IS NULL))
+          AND (vfr.bench_cost = b.bench_cost OR (vfr.bench_cost IS NULL AND b.bench_cost IS NULL))
+          AND (vfr.additional_cost = b.additional_cost OR (vfr.additional_cost IS NULL AND b.additional_cost IS NULL))
+          AND (vfr.ip_product_cost = b.ip_product_cost OR (vfr.ip_product_cost IS NULL AND b.ip_product_cost IS NULL))
+          AND (vfr.ip_product_revenue = b.ip_product_revenue OR (vfr.ip_product_revenue IS NULL AND b.ip_product_revenue IS NULL))
+          AND (vfr.total_cost = b.total_cost OR (vfr.total_cost IS NULL AND b.total_cost IS NULL))
+          AND (vfr.total_revenue = b.total_revenue OR (vfr.total_revenue IS NULL AND b.total_revenue IS NULL))
+          AND (vfr.cm_pct = b.cm_pct OR (vfr.cm_pct IS NULL AND b.cm_pct IS NULL))
+          AND (vfr.projected_onshore_gm_pct = b.projected_onshore_gm_pct
+               OR (vfr.projected_onshore_gm_pct IS NULL AND b.projected_onshore_gm_pct IS NULL))
+          AND (vfr.projected_offshore_gm_pct = b.projected_offshore_gm_pct
+               OR (vfr.projected_offshore_gm_pct IS NULL AND b.projected_offshore_gm_pct IS NULL))
+          AND (vfr.total_projected_gm_pct = b.total_projected_gm_pct
+               OR (vfr.total_projected_gm_pct IS NULL AND b.total_projected_gm_pct IS NULL))
+          AND (vfr.calculator_revision = b.calculator_revision
+               OR (vfr.calculator_revision IS NULL AND b.calculator_revision IS NULL))
+          AND (vfr.calculated_at = b.calculated_at OR (vfr.calculated_at IS NULL AND b.calculated_at IS NULL))
     )
         THROW 59572, N'Post-update verification failed: V2 financial values changed.', 1;
 

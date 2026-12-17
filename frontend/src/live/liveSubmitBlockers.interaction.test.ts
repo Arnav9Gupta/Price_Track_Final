@@ -16,6 +16,18 @@ describe('liveSubmitBlockers', () => {
     expect(versionPendingApproval(bundle, 2)).toBe(true);
   });
 
+  it('does not treat ChangesRequested history as pending approval', () => {
+    const bundle = {
+      approvalDetailsByVersion: {
+        2: { request: { status: 'ChangesRequested', approval_request_id: 'r1' } },
+      },
+    } as LiveCaseBundle;
+    expect(versionPendingApproval(bundle, 2)).toBe(false);
+    const draftVersion = { n: 3, state: 'Draft' } as Version;
+    const merged = mergeLiveSubmitBlockers([[true, 'ok']], bundle, baseCase, draftVersion);
+    expect(merged.some((row) => row[1].includes('pending approval'))).toBe(false);
+  });
+
   it('merges backend readiness blockers and pending state', () => {
     const bundle = {
       approvalReadiness: { blockers: ['An approval request is already pending for this pricing case'] },

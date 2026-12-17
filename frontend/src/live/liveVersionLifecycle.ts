@@ -107,8 +107,15 @@ export function assemblePricingVersions(input: {
           stub.n === maxCaptured ? { ...stub, on, off, odc: costs } : stub,
         );
       }
+      const logicalAfterRework = maxCaptured + 1;
+      if (
+        (topState === 'Returned' || topState === 'Approved') &&
+        !stubs.some((s) => s.n === logicalAfterRework)
+      ) {
+        return [...stubs, workingDraftVersion(logicalAfterRework, on, off, costs)];
+      }
       if (draftWorkspaceTouched(on, off, costs)) {
-        return [...stubs, workingDraftVersion(maxCaptured + 1, on, off, costs)];
+        return [...stubs, workingDraftVersion(logicalAfterRework, on, off, costs)];
       }
       return stubs;
     }

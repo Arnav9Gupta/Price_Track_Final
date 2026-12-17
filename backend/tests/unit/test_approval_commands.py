@@ -67,6 +67,27 @@ def test_decision_skips_contract_blockers_when_verified():
     assert not any('unverified' in b.casefold() for b in blockers)
 
 
+def test_submission_blockers_allow_resubmit_after_changes_requested():
+    ctx = SubmissionContext(
+        case_id='c1',
+        draft_id='d1',
+        current_revision='rev2',
+        version_id='v2',
+        version_status='Returned',
+        captured_revision='rev1',
+        saved_revision='rev2',
+        financial_result={'total_projected_gm_pct': '0.31'},
+        effective_governance_count=1,
+        provisional_promotion_blocked=False,
+        latest_request_status='ChangesRequested',
+        pending_request_for_version=False,
+    )
+    blockers = assess_submission_blockers(ctx)
+    assert 'An approval request is already pending for this pricing case' not in blockers
+    assert 'An approval request is already pending for this pricing version' not in blockers
+    assert 'Pricing version is already submitted for this saved revision' not in blockers
+
+
 def test_request_changes_requires_comments():
     actor = uuid4()
     steps = [{'sequence_number': 1, 'status': 'Pending', 'reviewer_user_id': actor}]

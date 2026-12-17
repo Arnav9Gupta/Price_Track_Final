@@ -3,7 +3,7 @@ import { AWAIT } from '../domain/constants';
 import type { ApprovalRoute, PricingCase, Version } from '../domain/types';
 import type { ApiPricingVersion } from './apiTypes';
 
-type ApprovalStepRow = {
+export type ApprovalStepRow = {
   step_id?: string;
   reviewer_role_key?: string;
   reviewer_user_id?: string | null;
@@ -12,14 +12,14 @@ type ApprovalStepRow = {
   status?: string;
 };
 
-type ApprovalDecisionRow = {
+export type ApprovalDecisionRow = {
   step_id?: string;
   decision?: string;
   comments?: string | null;
   decided_at?: string | null;
 };
 
-type ApprovalDetail = {
+export type ApprovalDetail = {
   request?: {
     approval_request_id?: string;
     version_id?: string;
@@ -29,6 +29,66 @@ type ApprovalDetail = {
   steps?: ApprovalStepRow[];
   decisions?: ApprovalDecisionRow[];
 };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+export function normalizeApprovalSteps(steps: unknown): ApprovalStepRow[] {
+  if (!Array.isArray(steps)) return [];
+  const out: ApprovalStepRow[] = [];
+  for (const row of steps) {
+    if (!isRecord(row)) continue;
+    const sequence =
+      typeof row.sequence_number === 'number'
+        ? row.sequence_number
+        : Number(row.sequence_number);
+    out.push({
+      step_id: typeof row.step_id === 'string' ? row.step_id : undefined,
+      reviewer_role_key: typeof row.reviewer_role_key === 'string' ? row.reviewer_role_key : undefined,
+      reviewer_user_id:
+        row.reviewer_user_id != null && String(row.reviewer_user_id).trim() !== ''
+          ? String(row.reviewer_user_id)
+          : null,
+      reviewer_display_name:
+        typeof row.reviewer_display_name === 'string' ? row.reviewer_display_name : null,
+      sequence_number: Number.isFinite(sequence) ? sequence : undefined,
+      status: typeof row.status === 'string' ? row.status : undefined,
+    });
+  }
+  return out;
+}
+
+export function normalizeApprovalDecisions(decisions: unknown): ApprovalDecisionRow[] {
+  if (!Array.isArray(decisions)) return [];
+  const out: ApprovalDecisionRow[] = [];
+  for (const row of decisions) {
+    if (!isRecord(row)) continue;
+    out.push({
+      step_id: typeof row.step_id === 'string' ? row.step_id : undefined,
+      decision: typeof row.decision === 'string' ? row.decision : undefined,
+      comments: typeof row.comments === 'string' ? row.comments : row.comments == null ? null : String(row.comments),
+      decided_at: typeof row.decided_at === 'string' ? row.decided_at : null,
+    });
+  }
+  return out;
+}
+
+export function approvalDetailFromVersionDetail(
+  detail: {
+    request?: ApprovalDetail['request'];
+    steps?: unknown;
+    decisions?: unknown;
+  } | null
+  | undefined,
+): ApprovalDetail | null {
+  if (!detail?.request) return null;
+  return {
+    request: detail.request,
+    steps: normalizeApprovalSteps(detail.steps),
+    decisions: normalizeApprovalDecisions(detail.decisions),
+  };
+}
 
 const ROLE_MAP: Record<string, string> = {
   bu_head: 'BU',

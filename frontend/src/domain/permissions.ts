@@ -122,7 +122,7 @@ export function canEditLiveAdditionalCosts(
 ): boolean {
   if (user.cls === 'hr') return false;
   if (mode === 'live') {
-    if (!canEditLiveWorkingDraft(c, openVersion, bundle)) return false;
+    if (!canEditLiveWorkingDraft(c, openVersion, liveBundle)) return false;
     if (liveBundle?.draftStatus && liveBundle.draftStatus !== 'Editable') return false;
     if (liveBundle?.resourcesWritable !== true) return false;
     return costOk(user, db, mode);
@@ -137,7 +137,7 @@ export function liveAdditionalCostsBlockReason(
   db: AppDatabase,
   liveBundle?: LiveCaseBundle | null,
 ): string {
-  if (!canEditLiveWorkingDraft(c, openVersion, bundle)) return 'Viewing a historical version or non-working draft';
+  if (!canEditLiveWorkingDraft(c, openVersion, liveBundle)) return 'Viewing a historical version or non-working draft';
   if (liveBundle?.draftStatus && liveBundle.draftStatus !== 'Editable') {
     return `Working Draft is ${liveBundle.draftStatus} (server)`;
   }
@@ -195,7 +195,7 @@ export function canEditLiveRateFields(
   liveBundle?: LiveCaseBundle | null,
 ): boolean {
   if (mode !== 'live') return demoRateEditable(c, openVersion, mode);
-  if (!canEditLiveWorkingDraft(c, openVersion, bundle)) return false;
+  if (!canEditLiveWorkingDraft(c, openVersion, liveBundle)) return false;
   if (liveBundle?.draftStatus && liveBundle.draftStatus !== 'Editable') return false;
   if (liveBundle?.resourcesWritable === true) return true;
   if (liveBundle?.effectiveRatesWritable === true) return true;

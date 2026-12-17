@@ -30,6 +30,7 @@ import type { VersionApprovalDetail } from '../../live/liveApprovalByVersion';
 import type { ApprovedQuotesPayload } from '../../live/liveApprovedQuote';
 import { runCaseChecks } from '../../domain/caseChecks';
 import { mergeLiveSubmitBlockers, versionPendingApproval } from '../../live/liveSubmitBlockers';
+import { needsExplicitReworkRevision } from '../../live/liveReworkDraft';
 import { buildCaseCsv } from '../../domain/caseExport';
 import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
 import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
@@ -296,12 +297,18 @@ export function CaseOverlay() {
     if (err) toast(err);
     else toast('HR response validated (Preview Only)');
   };
-  const caseChecks = runCaseChecks(c, v, displayWork, resourcesDirtyLive, db, mode === 'live');
+  const workingVersion = latest(c);
+  const actionVersion =
+    mode === 'live' && (workingVersion.state === 'Draft' || workingVersion.state === 'Working Draft')
+      ? workingVersion
+      : v;
+  const caseChecks = runCaseChecks(c, actionVersion, displayWork, resourcesDirtyLive, db, mode === 'live');
   const blockers =
     mode === 'live' && liveCaseBundle
-      ? mergeLiveSubmitBlockers(caseChecks, liveCaseBundle, c, v)
+      ? mergeLiveSubmitBlockers(caseChecks, liveCaseBundle, c, actionVersion)
       : caseChecks.filter((x) => !x[0]);
-  const submitPendingReview = mode === 'live' && versionPendingApproval(liveCaseBundle, v.n);
+  const submitPendingReview = mode === 'live' && versionPendingApproval(liveCaseBundle, actionVersion.n);
+  const reworkRevisionNeeded = mode === 'live' ? needsExplicitReworkRevision(liveCaseBundle, c) : { required: false as const };
   const longestMo = Math.max(0, ...displayWork.on.concat(displayWork.off).map((r) => +r.mo || 0));
 
   const removeRow = async (side: 'Onshore' | 'Offshore', index: number) => {
@@ -936,20 +943,26 @@ export function CaseOverlay() {
           </span>
           <ActionBar
             c={c}
-            v={v}
+            v={actionVersion}
             user={user}
             ui={ui}
             mode={mode}
             editable={editable}
-            workspaceSavable={workspaceSavable}
+            workspaceSavable={workspaceSavable || (reworkRevisionNeeded.required && resourcesDirtyLive)}
             rateFieldsEditable={rateFieldsEditable}
             liveCaseBundle={liveCaseBundle}
             openVersion={ui.open.v}
             blockers={blockers}
             submitPendingReview={submitPendingReview}
+            reworkRevisionNeeded={reworkRevisionNeeded}
             additionalPending={additionalPending}
             resourcesDirty={resourcesDirtyLive}
             resourceBaselineMissing={resourceBaselineMissing}
+            onCreateRevision={() => {
+              if (mode === 'live' && liveActions && reworkRevisionNeeded.required) {
+                void liveActions.createPricingRevision(reworkRevisionNeeded.sourceVersion);
+              }
+            }}
             onSaveWorkspace={() => {
               if (mode === 'live' && liveActions && ui.work) {
                 void liveActions.saveWorkspaceDraft(ui.work, {
@@ -1478,7 +1491,9 @@ function ActionBar({
   onClose,
   onDecide,
   onRevise,
+  onCreateRevision,
   onColaWaiver,
+  reworkRevisionNeeded = { required: false },
 }: {
   c: import('../../domain/types').PricingCase;
   v: import('../../domain/types').Version;
@@ -1495,12 +1510,14 @@ function ActionBar({
   openVersion: number;
   blockers: ReturnType<typeof runCaseChecks>;
   submitPendingReview?: boolean;
+  reworkRevisionNeeded?: { required: true; sourceVersion: number } | { required: false };
   onSaveWorkspace: () => void;
   onSave: () => void;
   onSubmit: () => void;
   onClose: () => void;
   onDecide: (d: 'Approved' | 'Returned', reason: string) => void;
   onRevise: () => void;
+  onCreateRevision?: () => void;
   onColaWaiver: (d: 'Approved' | 'Returned') => void;
 }) {
   const step = myStep(c, user);
@@ -1655,6 +1672,33 @@ function ActionBar({
         <span className="sp" style={{ flex: 1 }} />
         <button type="button" className="btn p" onClick={onRevise}>
           Create revised draft V{latest(c).n + 1}
+        </button>
+      </>
+    );
+  }
+  if (
+    mode === 'live' &&
+    reworkRevisionNeeded.required &&
+    user.cls === 'est' &&
+    c.est === user.name &&
+    cur
+  ) {
+    return (
+      <>
+        <span className="mut">
+          {c.status === 'Rework Required' || c.status === 'Revision Requested'
+            ? 'Returned for rework — create an editable revised draft, then save and submit.'
+            : liveWorkspaceSaveBlockedReason(liveCaseBundle?.draftStatus, {
+                permitted: liveCaseBundle?.reopenPermitted,
+                blockReason: liveCaseBundle?.reopenBlockReason,
+              })}
+        </span>
+        <span className="sp" style={{ flex: 1 }} />
+        <button type="button" className="btn" onClick={onClose}>
+          Close
+        </button>
+        <button type="button" className="btn p" onClick={() => onCreateRevision?.()}>
+          Create revised draft V{reworkRevisionNeeded.sourceVersion + 1}
         </button>
       </>
     );

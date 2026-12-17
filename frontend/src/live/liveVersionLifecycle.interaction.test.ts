@@ -49,7 +49,7 @@ describe('pricing version lifecycle', () => {
       costs: [],
       financial: null,
     });
-    expect(noEvent.map((v) => v.n)).toEqual([1]);
+    expect(noEvent.map((v) => `${v.n}:${v.state}`)).toEqual(['1:Returned', '2:Draft']);
     const vs = assemblePricingVersions({
       versions,
       draftStatus: 'Editable',
@@ -65,6 +65,23 @@ describe('pricing version lifecycle', () => {
       ],
     });
     expect(vs.map((v) => `${v.n}:${v.state}`)).toEqual(['1:Returned', '2:Draft']);
+  });
+
+  it('shows logical rework draft when server draft is editable after returned capture', () => {
+    const vs = assemblePricingVersions({
+      versions: [
+        {
+          version_number: 2,
+          version_status: 'Returned',
+        },
+      ],
+      draftStatus: 'Editable',
+      on: [{ draft_resource_id: 'r1', role_ref: 'Analyst', people: '1', months: '12' } as never],
+      off: [],
+      costs: [],
+      caseEvents: [],
+    });
+    expect(vs.map((row) => `${row.n}:${row.state}`)).toEqual(['2:Returned', '3:Draft']);
   });
 
   it('maps captured statuses for display', () => {

@@ -51,6 +51,20 @@ function pickPendingApprovalDetail(
     const d = details[n];
     if (d?.request?.status === 'Pending') return d;
   }
+  return null;
+}
+
+function pickApprovalDetailForOpenVersion(
+  details: Record<number, VersionApprovalDetail | null>,
+  openVersionN: number,
+): VersionApprovalDetail | null {
+  if (Object.prototype.hasOwnProperty.call(details, openVersionN)) {
+    return details[openVersionN] ?? null;
+  }
+  const nums = Object.keys(details)
+    .map((k) => Number(k))
+    .filter((n) => Number.isFinite(n))
+    .sort((a, b) => b - a);
   return nums.length ? details[nums[0]] ?? null : null;
 }
 
@@ -229,10 +243,12 @@ export async function hydratePricingCase(
     }
   }
   const pendingDetail = pickPendingApprovalDetail(approvalDetailsByVersion);
-  if (pendingDetail?.request) {
+  if (pendingDetail?.request?.status === 'Pending') {
     pricingCase = applyLiveApprovalState(pricingCase, versions, pendingDetail);
   }
-  const approvalDetail = (pendingDetail ?? versionApproval) as Record<string, unknown> | null;
+  const approvalDetail = (pendingDetail ??
+    pickApprovalDetailForOpenVersion(approvalDetailsByVersion, openVersionN) ??
+    versionApproval) as Record<string, unknown> | null;
   const approvedQuotes = (approvedQuotesRaw ?? null) as ApprovedQuotesPayload | null;
   pricingCase = applyApprovedQuotesToCase(pricingCase, approvedQuotes);
   const savedCalc = resolveSavedCalculationForBundle(
@@ -266,9 +282,7 @@ export async function hydratePricingCase(
       approvedQuotes: approvedQuotes as Record<string, unknown> | null,
       caseEvents: caseEventsList,
       openVersionNumber: openVersionN,
-      pendingApprovalRequestId: pendingRequestId(
-        (pendingDetail ?? versionApproval) as Parameters<typeof pendingRequestId>[0],
-      ),
+      pendingApprovalRequestId: pendingRequestId(pendingDetail as Parameters<typeof pendingRequestId>[0]),
       agreementStatus: agreementStatus as Record<string, unknown> | null,
       versions,
       scenarios: null,

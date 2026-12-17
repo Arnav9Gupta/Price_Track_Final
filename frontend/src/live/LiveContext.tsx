@@ -33,7 +33,9 @@ import {
   fetchVersionSnapshot,
   postCreatePricingRevision,
   fetchApprovalForVersion,
+  fetchApprovalReadiness,
 } from '../services/liveApiAdapter';
+import { needsExplicitReworkRevision } from './liveReworkDraft';
 import { applyVersionApprovalView, type VersionApprovalDetail } from './liveApprovalByVersion';
 import { pendingRequestId } from './liveApprovalRoute';
 import { defaultOpenVersionNumber } from './liveVersionLifecycle';
@@ -652,6 +654,12 @@ export function LiveProvider({
           }
           toast('Working draft revision saved');
           await openCaseHydrated(caseId);
+          try {
+            const readiness = (await fetchApprovalReadiness(caseId)) as Record<string, unknown>;
+            setLiveCaseBundle((b) => (b ? { ...b, approvalReadiness: readiness } : b));
+          } catch {
+            /* readiness is optional UI enrichment */
+          }
         } catch (e) {
           toast(liveApiErrorMessage(e));
         }
@@ -663,6 +671,12 @@ export function LiveProvider({
           await postCreatePricingRevision(caseId, sourceVersionNumber);
           toast(`Editable draft V${sourceVersionNumber + 1} created from V${sourceVersionNumber}`);
           await openCaseHydrated(caseId, 'sec-eff');
+          try {
+            const readiness = (await fetchApprovalReadiness(caseId)) as Record<string, unknown>;
+            setLiveCaseBundle((b) => (b ? { ...b, approvalReadiness: readiness } : b));
+          } catch {
+            /* optional */
+          }
         } catch (e) {
           toast(liveApiErrorMessage(e));
         }
@@ -768,11 +782,27 @@ export function LiveProvider({
           toast('No unsaved workspace changes');
           return;
         }
-        const bundle = liveCaseBundleRef.current;
-        const blocked = liveWorkspaceSaveBlockedReason(bundle?.draftStatus, {
+        let bundle = liveCaseBundleRef.current;
+        let blocked = liveWorkspaceSaveBlockedReason(bundle?.draftStatus, {
           permitted: bundle?.reopenPermitted,
           blockReason: bundle?.reopenBlockReason,
         });
+        const caseRow = findCase(dbRef.current, caseId);
+        const reworkRevision = caseRow ? needsExplicitReworkRevision(bundle, caseRow) : { required: false as const };
+        if (blocked && reworkRevision.required) {
+          try {
+            await postCreatePricingRevision(caseId, reworkRevision.sourceVersion);
+            await openCaseHydrated(caseId, 'sec-eff');
+            bundle = liveCaseBundleRef.current;
+            blocked = liveWorkspaceSaveBlockedReason(bundle?.draftStatus, {
+              permitted: bundle?.reopenPermitted,
+              blockReason: bundle?.reopenBlockReason,
+            });
+          } catch (e) {
+            toast(liveApiErrorMessage(e));
+            return;
+          }
+        }
         if (blocked) {
           toast(blocked);
           return;
@@ -812,8 +842,13 @@ export function LiveProvider({
             },
             catalog,
           );
+          const refreshReadiness = async () => {
+            const readiness = (await fetchApprovalReadiness(caseId)) as Record<string, unknown>;
+            setLiveCaseBundle((b) => (b ? { ...b, approvalReadiness: readiness } : b));
+          };
           if (result.resourcesSaved) {
             await openCaseHydrated(caseId);
+            await refreshReadiness();
           } else if (result.additionalCostsSaved) {
             const costsRaw = await fetchAdditionalCosts(caseId);
             const rows = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];
@@ -848,7 +883,9 @@ export function LiveProvider({
               b ? { ...b, draftRevision: result.currentRevision ?? b.draftRevision } : b,
             );
           }
-          if (draftRevised) {
+          if (reworkRevision.required && result.resourcesSaved) {
+            toast(`Revised draft created from V${reworkRevision.sourceVersion} and workspace saved`);
+          } else if (draftRevised) {
             toast('Working draft reopened and workspace saved');
           } else {
             toast('Draft saved');

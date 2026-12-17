@@ -36,7 +36,11 @@ import { numOrNull } from './liveRenewalReviewState';
 import { enrichCaseFromWorkspace, mapDashboardCase, normalizeOpportunityKey, parseResourceList } from './liveMappers';
 import { resolveSavedCalculationForBundle } from './liveSavedCalculationSnapshot';
 import { applyVersionApprovalView, type VersionApprovalDetail } from './liveApprovalByVersion';
-import { defaultOpenVersionNumber } from './liveVersionLifecycle';
+import {
+  defaultOpenVersionNumber,
+  ensureActiveWorkingVersionStub,
+  resolveOpenVersionNumber,
+} from './liveVersionLifecycle';
 import { applyLiveApprovalState, pendingRequestId } from './liveApprovalRoute';
 import { applyApprovedQuotesToCase, type ApprovedQuotesPayload } from './liveApprovedQuote';
 
@@ -76,9 +80,16 @@ async function safeOptional<T>(label: string, run: () => Promise<T>): Promise<T 
   }
 }
 
+export type HydratePricingCaseOptions = {
+  preferredOpenVersion?: number | null;
+  preserveWorkingVersion?: boolean;
+  previousOpenVersion?: number | null;
+};
+
 export async function hydratePricingCase(
   caseId: string,
   oppIndex: Map<string, ApiOpportunity>,
+  hydrateOpts?: HydratePricingCaseOptions,
 ): Promise<{ pricingCase: PricingCase; bundle: LiveCaseBundle }> {
   const headerRaw = await fetchPricingCase(caseId);
   const header = normalizeApiPricingCase(headerRaw);
@@ -211,7 +222,31 @@ export async function hydratePricingCase(
   } | null;
 
   const historyRows = Array.isArray(history) ? history : [];
-  const openVersionN = defaultOpenVersionNumber(pricingCase.vs);
+  const draftIdentity = draft as {
+    logical_working_version_number?: number | null;
+    latest_captured_version_number?: number | null;
+    latest_captured_version_status?: string | null;
+  } | null;
+  const logicalWorking =
+    draftIdentity?.logical_working_version_number ??
+    null;
+  let vsForOpen = pricingCase.vs;
+  if (
+    typeof logicalWorking === 'number' &&
+    (draft?.draft_status ?? '') === 'Editable' &&
+    !vsForOpen.some((v) => v.n === logicalWorking)
+  ) {
+    vsForOpen = ensureActiveWorkingVersionStub(vsForOpen, logicalWorking, on, off, costs);
+    pricingCase = { ...pricingCase, vs: vsForOpen };
+  }
+  const openVersionN = resolveOpenVersionNumber({
+    assembled: vsForOpen,
+    draftStatus: draft?.draft_status ?? null,
+    logicalWorkingVersionNumber: logicalWorking,
+    preferredVersion: hydrateOpts?.preferredOpenVersion,
+    preserveWorkingVersion: hydrateOpts?.preserveWorkingVersion,
+    previousOpenVersion: hydrateOpts?.previousOpenVersion,
+  });
   const capturedNums = [
     ...new Set(
       versions
@@ -282,6 +317,10 @@ export async function hydratePricingCase(
       approvedQuotes: approvedQuotes as Record<string, unknown> | null,
       caseEvents: caseEventsList,
       openVersionNumber: openVersionN,
+      activeWorkingVersionNumber: logicalWorking ?? openVersionN,
+      logicalWorkingVersionNumber: logicalWorking,
+      latestCapturedVersionNumber: draftIdentity?.latest_captured_version_number ?? null,
+      latestCapturedVersionStatus: draftIdentity?.latest_captured_version_status ?? null,
       pendingApprovalRequestId: pendingRequestId(pendingDetail as Parameters<typeof pendingRequestId>[0]),
       agreementStatus: agreementStatus as Record<string, unknown> | null,
       versions,

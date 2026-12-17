@@ -30,10 +30,29 @@ export function canEditMasterCost(uid: string) {
   return uid === 'asha' || uid === 'evpfinance';
 }
 
-export function canEditLiveWorkingDraft(c: PricingCase, openVersion: number | null): boolean {
-  const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? latest(c) : latest(c);
-  const working = latest(c);
-  return v.n === working.n && (working.state === 'Working Draft' || working.state === 'Draft');
+export function activeWorkingVersionNumber(
+  c: PricingCase,
+  bundle?: LiveCaseBundle | null,
+): number {
+  const logical = bundle?.activeWorkingVersionNumber;
+  if (typeof logical === 'number' && Number.isFinite(logical)) {
+    const match = c.vs.find((v) => v.n === logical);
+    if (match && (match.state === 'Draft' || match.state === 'Working Draft')) return logical;
+  }
+  const tail = latest(c);
+  if (tail.state === 'Draft' || tail.state === 'Working Draft') return tail.n;
+  return tail.n;
+}
+
+export function canEditLiveWorkingDraft(
+  c: PricingCase,
+  openVersion: number | null,
+  bundle?: LiveCaseBundle | null,
+): boolean {
+  const workingN = activeWorkingVersionNumber(c, bundle);
+  const working = c.vs.find((x) => x.n === workingN) ?? latest(c);
+  const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? working : working;
+  return v.n === workingN && (working.state === 'Working Draft' || working.state === 'Draft');
 }
 
 function liveBundleAfterReopen(bundle: LiveCaseBundle): LiveCaseBundle {
@@ -69,7 +88,7 @@ export function canEditLiveResources(
   openVersion: number | null,
   bundle: LiveCaseBundle | null | undefined,
 ): boolean {
-  if (!canEditLiveWorkingDraft(c, openVersion)) return false;
+  if (!canEditLiveWorkingDraft(c, openVersion, bundle)) return false;
   if (bundle?.resourcesWritable !== true) return false;
   if (bundle.draftStatus && bundle.draftStatus !== 'Editable') return false;
   return true;
@@ -80,7 +99,7 @@ export function liveEditBlockReason(
   openVersion: number | null,
   bundle: LiveCaseBundle | null | undefined,
 ): string {
-  if (!canEditLiveWorkingDraft(c, openVersion)) return 'Viewing a historical version or non-working draft';
+  if (!canEditLiveWorkingDraft(c, openVersion, bundle)) return 'Viewing a historical version or non-working draft';
   if (bundle?.draftStatus && bundle.draftStatus !== 'Editable') {
     return `Working Draft is ${bundle.draftStatus} (server)`;
   }
@@ -103,7 +122,7 @@ export function canEditLiveAdditionalCosts(
 ): boolean {
   if (user.cls === 'hr') return false;
   if (mode === 'live') {
-    if (!canEditLiveWorkingDraft(c, openVersion)) return false;
+    if (!canEditLiveWorkingDraft(c, openVersion, bundle)) return false;
     if (liveBundle?.draftStatus && liveBundle.draftStatus !== 'Editable') return false;
     if (liveBundle?.resourcesWritable !== true) return false;
     return costOk(user, db, mode);
@@ -118,7 +137,7 @@ export function liveAdditionalCostsBlockReason(
   db: AppDatabase,
   liveBundle?: LiveCaseBundle | null,
 ): string {
-  if (!canEditLiveWorkingDraft(c, openVersion)) return 'Viewing a historical version or non-working draft';
+  if (!canEditLiveWorkingDraft(c, openVersion, bundle)) return 'Viewing a historical version or non-working draft';
   if (liveBundle?.draftStatus && liveBundle.draftStatus !== 'Editable') {
     return `Working Draft is ${liveBundle.draftStatus} (server)`;
   }
@@ -176,7 +195,7 @@ export function canEditLiveRateFields(
   liveBundle?: LiveCaseBundle | null,
 ): boolean {
   if (mode !== 'live') return demoRateEditable(c, openVersion, mode);
-  if (!canEditLiveWorkingDraft(c, openVersion)) return false;
+  if (!canEditLiveWorkingDraft(c, openVersion, bundle)) return false;
   if (liveBundle?.draftStatus && liveBundle.draftStatus !== 'Editable') return false;
   if (liveBundle?.resourcesWritable === true) return true;
   if (liveBundle?.effectiveRatesWritable === true) return true;

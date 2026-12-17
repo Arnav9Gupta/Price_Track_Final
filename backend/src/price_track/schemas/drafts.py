@@ -29,6 +29,9 @@ class SaveDraftResult(BaseModel):
     saved_by: UUID
     base_scenario_captured: bool | None = None
     saved_calculation: SavedCalculationResult | None = None
+    logical_working_version_number: int | None = None
+    latest_captured_version_number: int | None = None
+    latest_captured_version_status: str | None = None
 
 
 class DraftRevisionResult(BaseModel):
@@ -42,6 +45,9 @@ class DraftRevisionResult(BaseModel):
     draft_saved_at: datetime | None = None
     saved_revision: str | None = None
     saved_calculation: SavedCalculationResult | None = None
+    logical_working_version_number: int | None = None
+    latest_captured_version_number: int | None = None
+    latest_captured_version_status: str | None = None
 
 
 class WorkingDraftReopenResult(DraftRevisionResult):

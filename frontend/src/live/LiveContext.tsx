@@ -67,7 +67,8 @@ import {
 } from './apiNormalize';
 import { emptyLiveDatabase, mapAdditionalCosts, mapDashboardCase, mapOpportunityIndex, normalizeOpportunityKey } from './liveMappers';
 import type { ApiAdditionalCost } from './apiTypes';
-import { hydratePricingCase } from './hydrateCase';
+import { hydratePricingCase, type HydratePricingCaseOptions } from './hydrateCase';
+import { logWorkingDraftDiag } from './liveWorkingDraftDiag';
 import { buildResourceOverrides, overridesToCreateBody } from './liveScenarioPayload';
 import {
   fetchScenarioCatalog,
@@ -447,9 +448,15 @@ export function LiveProvider({
   );
 
   const openCaseHydrated = useCallback(
-    async (id: string, anchor?: string) => {
+    async (id: string, anchor?: string, hydrateOpts?: HydratePricingCaseOptions) => {
       const epoch = personaEpochRef.current;
       if (stalePersona(epoch)) return;
+      const previousOpen = uiRef.current.open?.id === id ? uiRef.current.open.v : null;
+      logWorkingDraftDiag('hydrate_start', {
+        caseId: id,
+        selectedVersion: previousOpen,
+        bundle: liveCaseBundleRef.current,
+      });
       setLiveCaseHydrateError(null);
       setLiveCaseBundle(null);
       setUi((prev) => ({
@@ -461,7 +468,10 @@ export function LiveProvider({
       }));
       setLiveCaseLoading(true);
       try {
-        const { pricingCase: hydrated, bundle } = await hydratePricingCase(id, oppIndexRef.current);
+        const { pricingCase: hydrated, bundle } = await hydratePricingCase(id, oppIndexRef.current, {
+          ...hydrateOpts,
+          previousOpenVersion: hydrateOpts?.previousOpenVersion ?? previousOpen,
+        });
         const openN = bundle.openVersionNumber ?? defaultOpenVersionNumber(hydrated.vs);
         if (stalePersona(epoch)) return;
         const pricingCase = { ...hydrated, vs: hydrated.vs.map((v) => ({ ...v })) };
@@ -491,6 +501,12 @@ export function LiveProvider({
           scenarioOpen: null,
           overlayExpanded: false,
         }));
+        logWorkingDraftDiag('hydrate_complete', {
+          caseId: id,
+          pricingCase,
+          bundle,
+          selectedVersion: openN,
+        });
       } catch (e) {
         const message = liveApiErrorMessage(e);
         if (!stalePersona(epoch)) {
@@ -621,6 +637,12 @@ export function LiveProvider({
           return;
         }
         try {
+          logWorkingDraftDiag('save_draft_revision_start', {
+            caseId,
+            pricingCase: findCase(dbRef.current, caseId),
+            bundle: liveCaseBundleRef.current,
+            selectedVersion: uiRef.current.open?.v ?? null,
+          });
           const saved = (await saveDraftRevision(caseId, rev)) as {
             saved_revision?: string;
             saved_at?: string;
@@ -653,7 +675,18 @@ export function LiveProvider({
             );
           }
           toast('Working draft revision saved');
-          await openCaseHydrated(caseId);
+          const activeN =
+            liveCaseBundleRef.current?.activeWorkingVersionNumber ?? uiRef.current.open?.v ?? null;
+          await openCaseHydrated(caseId, undefined, {
+            preferredOpenVersion: activeN,
+            preserveWorkingVersion: true,
+          });
+          logWorkingDraftDiag('save_draft_revision_complete', {
+            caseId,
+            pricingCase: findCase(dbRef.current, caseId),
+            bundle: liveCaseBundleRef.current,
+            selectedVersion: uiRef.current.open?.v ?? null,
+          });
           try {
             const readiness = (await fetchApprovalReadiness(caseId)) as Record<string, unknown>;
             setLiveCaseBundle((b) => (b ? { ...b, approvalReadiness: readiness } : b));
@@ -670,7 +703,9 @@ export function LiveProvider({
         try {
           await postCreatePricingRevision(caseId, sourceVersionNumber);
           toast(`Editable draft V${sourceVersionNumber + 1} created from V${sourceVersionNumber}`);
-          await openCaseHydrated(caseId, 'sec-eff');
+          await openCaseHydrated(caseId, 'sec-eff', {
+            preferredOpenVersion: sourceVersionNumber + 1,
+          });
           try {
             const readiness = (await fetchApprovalReadiness(caseId)) as Record<string, unknown>;
             setLiveCaseBundle((b) => (b ? { ...b, approvalReadiness: readiness } : b));
@@ -792,7 +827,9 @@ export function LiveProvider({
         if (blocked && reworkRevision.required) {
           try {
             await postCreatePricingRevision(caseId, reworkRevision.sourceVersion);
-            await openCaseHydrated(caseId, 'sec-eff');
+            await openCaseHydrated(caseId, 'sec-eff', {
+              preferredOpenVersion: reworkRevision.sourceVersion + 1,
+            });
             bundle = liveCaseBundleRef.current;
             blocked = liveWorkspaceSaveBlockedReason(bundle?.draftStatus, {
               permitted: bundle?.reopenPermitted,
@@ -846,9 +883,74 @@ export function LiveProvider({
             const readiness = (await fetchApprovalReadiness(caseId)) as Record<string, unknown>;
             setLiveCaseBundle((b) => (b ? { ...b, approvalReadiness: readiness } : b));
           };
-          if (result.resourcesSaved) {
-            await openCaseHydrated(caseId);
+          const captureRevisionAfterWorkspaceSave = async (activeN: number | null | undefined) => {
+            const bundleNow = liveCaseBundleRef.current;
+            const revNow = bundleNow?.draftRevision;
+            if (!revNow || bundleNow?.draftStatus !== 'Editable') return false;
+            if (bundleNow.savedRevision === revNow) return false;
+            if (
+              liveWorkspacePending(
+                uiRef.current.work,
+                uiRef.current.persistedResourceSig,
+                uiRef.current.additionalDraft,
+              )
+            ) {
+              return false;
+            }
+            const saved = (await saveDraftRevision(caseId, revNow)) as {
+              saved_revision?: string;
+              saved_at?: string;
+              saved_calculation?: Record<string, unknown> | null;
+              logical_working_version_number?: number | null;
+            };
+            const savedCalc = resolveSavedCalculationForBundle(
+              caseId,
+              {
+                saved_revision: saved?.saved_revision ?? null,
+                draft_saved_at: saved?.saved_at ?? null,
+                current_revision: saved?.saved_revision ?? revNow,
+              },
+              (saved?.saved_calculation as Record<string, unknown> | null) ?? null,
+            );
+            setLiveCaseBundle((b) =>
+              b
+                ? {
+                    ...b,
+                    draftRevision: saved?.saved_revision ?? b.draftRevision,
+                    savedRevision: savedCalc.savedRevision,
+                    draftSavedAt: savedCalc.draftSavedAt,
+                    savedFinancial: savedCalc.savedFinancial,
+                    logicalWorkingVersionNumber:
+                      saved?.logical_working_version_number ?? b.logicalWorkingVersionNumber,
+                    activeWorkingVersionNumber:
+                      saved?.logical_working_version_number ?? b.activeWorkingVersionNumber,
+                  }
+                : b,
+            );
+            await openCaseHydrated(caseId, undefined, {
+              preferredOpenVersion: activeN ?? saved?.logical_working_version_number ?? undefined,
+              preserveWorkingVersion: true,
+            });
             await refreshReadiness();
+            logWorkingDraftDiag('workspace_save_revision_capture_complete', {
+              caseId,
+              pricingCase: findCase(dbRef.current, caseId),
+              bundle: liveCaseBundleRef.current,
+              selectedVersion: uiRef.current.open?.v ?? null,
+            });
+            return true;
+          };
+          if (result.resourcesSaved) {
+            const activeBefore = liveCaseBundleRef.current?.activeWorkingVersionNumber ?? uiRef.current.open?.v;
+            await openCaseHydrated(caseId, undefined, {
+              preferredOpenVersion: activeBefore,
+              preserveWorkingVersion: true,
+            });
+            await refreshReadiness();
+            const captured = await captureRevisionAfterWorkspaceSave(activeBefore);
+            if (captured) {
+              toast('Draft saved and revision captured — ready for approval when checks pass');
+            }
           } else if (result.additionalCostsSaved) {
             const costsRaw = await fetchAdditionalCosts(caseId);
             const rows = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];

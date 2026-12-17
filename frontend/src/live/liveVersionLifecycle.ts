@@ -156,3 +156,51 @@ export function defaultOpenVersionNumber(versions: Version[]): number {
   if (!versions.length) return 1;
   return versions[versions.length - 1].n;
 }
+
+export function ensureActiveWorkingVersionStub(
+  versions: Version[],
+  activeN: number,
+  on: ResourceRow[],
+  off: ResourceRow[],
+  costs: OdcRow[],
+): Version[] {
+  if (versions.some((v) => v.n === activeN)) {
+    return versions.map((stub) => (stub.n === activeN ? { ...stub, on, off, odc: costs, state: 'Draft' } : stub));
+  }
+  return [...versions, workingDraftVersion(activeN, on, off, costs)];
+}
+
+/** Choose workspace version after hydration; prefer backend logical working version over captured-only latest. */
+export function resolveOpenVersionNumber(input: {
+  assembled: Version[];
+  draftStatus: string | null | undefined;
+  logicalWorkingVersionNumber?: number | null;
+  preferredVersion?: number | null;
+  preserveWorkingVersion?: boolean;
+  previousOpenVersion?: number | null;
+}): number {
+  const { assembled, draftStatus, logicalWorkingVersionNumber, preferredVersion, preserveWorkingVersion, previousOpenVersion } =
+    input;
+  const assembledNums = new Set(assembled.map((v) => v.n));
+  if (preserveWorkingVersion && previousOpenVersion != null && assembledNums.has(previousOpenVersion)) {
+    return previousOpenVersion;
+  }
+  if (preferredVersion != null && assembledNums.has(preferredVersion)) {
+    return preferredVersion;
+  }
+  if (typeof logicalWorkingVersionNumber === 'number' && assembledNums.has(logicalWorkingVersionNumber)) {
+    return logicalWorkingVersionNumber;
+  }
+  if ((draftStatus ?? '').trim() === 'Editable') {
+    const logical = logicalWorkingVersionNumber;
+    if (typeof logical === 'number' && !assembledNums.has(logical)) {
+      const last = assembled[assembled.length - 1];
+      if (last && (last.state === 'Returned' || last.state === 'Approved' || last.state === 'Submitted')) {
+        return logical;
+      }
+    }
+    const draftish = [...assembled].reverse().find((v) => v.state === 'Draft' || v.state === 'Working Draft');
+    if (draftish) return draftish.n;
+  }
+  return defaultOpenVersionNumber(assembled);
+}

@@ -13,6 +13,7 @@ import {
   costOk,
   canEditLiveRateFields,
   latest,
+  activeWorkingVersionNumber,
   myStep,
   revOk,
   stCls,
@@ -171,7 +172,7 @@ export function CaseOverlay() {
     );
   }
   const { case: c, version: v } = open;
-  const workingN = latest(c).n;
+  const workingN = mode === 'live' ? activeWorkingVersionNumber(c, liveCaseBundle) : latest(c).n;
   const viewingHistorical = mode === 'live' && ui.open.v !== workingN;
   const displayWork = viewingHistorical && ui.historicalVersionWork ? ui.historicalVersionWork : ui.work!;
   const editable =
@@ -509,7 +510,7 @@ export function CaseOverlay() {
           >
             {c.vs.map((ver) => (
               <option key={ver.n} value={ver.n}>
-                V{ver.n} — {ver.n === latest(c).n ? 'current' : 'historical'} ({ver.state})
+                V{ver.n} — {ver.n === workingN ? 'current' : 'historical'} ({ver.state})
               </option>
             ))}
           </select>
@@ -518,7 +519,7 @@ export function CaseOverlay() {
             className="btn"
             data-a="editversion"
             disabled={
-              !(user.cls === 'est' && c.est === user.name && v.n === latest(c).n) ||
+              !(user.cls === 'est' && c.est === user.name && v.n === workingN) ||
               (mode === 'live' && viewingHistorical)
             }
             title="Edit current draft; submitted versions require a revised draft"
@@ -558,8 +559,9 @@ export function CaseOverlay() {
           {mode === 'live' &&
           user.cls === 'est' &&
           c.est === user.name &&
-          v.n === latest(c).n &&
-          v.state === 'Returned' ? (
+          v.n === workingN &&
+          v.state === 'Returned' &&
+          reworkRevisionNeeded.required ? (
             <button
               type="button"
               className="btn p sm"
@@ -1716,6 +1718,29 @@ function ActionBar({
             permitted: liveCaseBundle.reopenPermitted,
             blockReason: liveCaseBundle.reopenBlockReason,
           })}
+        </span>
+        <span className="sp" style={{ flex: 1 }} />
+        <button type="button" className="btn" onClick={onClose}>
+          Close
+        </button>
+      </>
+    );
+  }
+  if (
+    mode === 'live' &&
+    liveCaseBundle?.draftStatus === 'Editable' &&
+    !editable &&
+    !workspaceSavable &&
+    !rateFieldsEditable &&
+    cur
+  ) {
+    const target = (liveCaseBundle as { activeWorkingVersionNumber?: number })?.activeWorkingVersionNumber;
+    return (
+      <>
+        <span className="mut">
+          {target != null
+            ? `Switch to V${target} (current working draft) to edit and submit.`
+            : liveEditBlockReason(c, openVersion, liveCaseBundle)}
         </span>
         <span className="sp" style={{ flex: 1 }} />
         <button type="button" className="btn" onClick={onClose}>

@@ -29,6 +29,10 @@ export type LiveCaseBundle = {
   approvalDetail?: Record<string, unknown> | null;
   approvalDetailsByVersion?: Record<string, unknown> | null;
   openVersionNumber?: number | null;
+  activeWorkingVersionNumber?: number | null;
+  logicalWorkingVersionNumber?: number | null;
+  latestCapturedVersionNumber?: number | null;
+  latestCapturedVersionStatus?: string | null;
   approvedQuotes?: Record<string, unknown> | null;
   caseEvents?: Record<string, unknown>[] | null;
   pendingApprovalRequestId?: string | null;

@@ -14,9 +14,21 @@ from price_track.services.resources import ResourceService
 from price_track.services.scenarios import current_revision
 from price_track.services.working_draft_revise import WorkingDraftReviseService
 from price_track.services.draft_saved_calculation import DraftSavedCalculationService
+from price_track.services.working_draft_active_version import draft_workspace_identity
 from price_track.schemas.drafts import SavedCalculationResult
 
 _log = logging.getLogger('price_track.draft_save')
+
+
+def _safe_draft_workspace_identity(session, case_id, *, draft_status: str | None) -> dict:
+    try:
+        return draft_workspace_identity(session, UUID(str(case_id)), draft_status=draft_status)
+    except Exception:
+        return {
+            'logical_working_version_number': None,
+            'latest_captured_version_number': None,
+            'latest_captured_version_status': None,
+        }
 
 
 def _workspace_sql_503(
@@ -105,9 +117,17 @@ class DraftSaveService:
                     )
                     payload['saved_calculation'] = SavedCalculationResult.model_validate(saved_calc)
                 with workspace_sql_phase(_log, 'revision_enrich', case_id, self.session):
-                    return WorkingDraftReviseService(self.session, self.principal, self.repo, self.scope).enrich_revision(
-                        case_id, draft_row, payload,
+                    enriched = WorkingDraftReviseService(
+                        self.session, self.principal, self.repo, self.scope,
+                    ).enrich_revision(case_id, draft_row, payload)
+                    enriched.update(
+                        _safe_draft_workspace_identity(
+                            self.session,
+                            case_id,
+                            draft_status=str(draft_row.get('draft_status') or ''),
+                        ),
                     )
+                    return enriched
         except SQLAlchemyError as exc:
             _workspace_sql_503(
                 exc,
@@ -204,7 +224,7 @@ class DraftSaveService:
                         )
                 except Exception:
                     pass
-                return {
+                result = {
                     'draft_id': str(draft_id),
                     'saved_revision': revision,
                     'saved_at': saved['saved_at'],
@@ -212,6 +232,14 @@ class DraftSaveService:
                     'base_scenario_captured': base_captured,
                     'saved_calculation': SavedCalculationResult.model_validate(saved_calc),
                 }
+                result.update(
+                    _safe_draft_workspace_identity(
+                        self.session,
+                        case_id,
+                        draft_status=str(state['draft'].get('draft_status') or ''),
+                    ),
+                )
+                return result
         except SQLAlchemyError as exc:
             _workspace_sql_503(
                 exc,

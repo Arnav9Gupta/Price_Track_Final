@@ -33,7 +33,14 @@ import { applyVersionColaHydration } from './liveColaHydration';
 import { applyRenewalReviewHydration } from './liveRenewalHydration';
 import type { RenewalReviewApi } from './liveRenewalReviewState';
 import { numOrNull } from './liveRenewalReviewState';
-import { enrichCaseFromWorkspace, mapDashboardCase, normalizeOpportunityKey, parseResourceList } from './liveMappers';
+import {
+  enrichCaseFromWorkspace,
+  mapAdditionalCosts,
+  mapDashboardCase,
+  mapResourceRow,
+  normalizeOpportunityKey,
+  parseResourceList,
+} from './liveMappers';
 import { resolveSavedCalculationForBundle } from './liveSavedCalculationSnapshot';
 import { applyVersionApprovalView, type VersionApprovalDetail } from './liveApprovalByVersion';
 import {
@@ -41,7 +48,7 @@ import {
   ensureActiveWorkingVersionStub,
   resolveOpenVersionNumber,
 } from './liveVersionLifecycle';
-import { applyLiveApprovalState, pendingRequestId } from './liveApprovalRoute';
+import { applyLiveApprovalState, approvalDetailFromVersionDetail, pendingRequestId } from './liveApprovalRoute';
 import { applyApprovedQuotesToCase, type ApprovedQuotesPayload } from './liveApprovedQuote';
 
 function pickPendingApprovalDetail(
@@ -140,9 +147,12 @@ export async function hydratePricingCase(
     safeOptional('case events', () => fetchCaseEvents(caseId)),
   ]);
 
-  const on = parseResourceList(onRaw);
-  const off = parseResourceList(offRaw);
-  const costs = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];
+  const onApi = parseResourceList(onRaw);
+  const offApi = parseResourceList(offRaw);
+  const on = onApi.map(mapResourceRow);
+  const off = offApi.map(mapResourceRow);
+  const costsApi = Array.isArray(costsRaw) ? (costsRaw as ApiAdditionalCost[]) : [];
+  const costs = mapAdditionalCosts(costsApi);
   const versions = Array.isArray(versionsRaw) ? (versionsRaw as ApiPricingVersion[]) : [];
 
   const fin = (financial ?? null) as ApiFinancialPreview | null;
@@ -151,9 +161,9 @@ export async function hydratePricingCase(
     ? ((caseEventsRaw as { events: unknown[] }).events as Record<string, unknown>[])
     : [];
   let pricingCase = enrichCaseFromWorkspace(base, {
-    on,
-    off,
-    costs,
+    on: onApi,
+    off: offApi,
+    costs: costsApi,
     versions,
     financial: fin,
     opp,
@@ -166,33 +176,28 @@ export async function hydratePricingCase(
     pricingCase = applyVersionColaHydration(pricingCase, snapshots);
   }
 
-  let renewalReview: RenewalReviewApi | null = null;
-  let snapMissing = false;
-  try {
-    renewalReview = (await fetchRenewalReview(caseId)) as RenewalReviewApi;
-    snapMissing =
-      renewalReview?.mandatory_cola === true &&
-      numOrNull(renewalReview.version_cola_pct) == null &&
-      renewalReview.client_partner_review !== 'Reviewed';
-  } catch {
-    renewalReview = null;
-  }
+  let renewalReview: RenewalReviewApi | null =
+    ((await safeOptional('renewal review', () => fetchRenewalReview(caseId))) as RenewalReviewApi | null) ??
+    null;
+  let snapMissing =
+    renewalReview?.mandatory_cola === true &&
+    numOrNull(renewalReview.version_cola_pct) == null &&
+    renewalReview.client_partner_review !== 'Reviewed';
   if (snapMissing) {
     try {
       await postRenewalEnsureCola(caseId);
-      renewalReview = (await fetchRenewalReview(caseId)) as RenewalReviewApi;
+      renewalReview =
+        ((await safeOptional('renewal review retry', () => fetchRenewalReview(caseId))) as
+          | RenewalReviewApi
+          | null) ?? renewalReview;
     } catch {
       /* explicit ensure failed — workspace remains read-only */
     }
   }
-  try {
-    if (renewalReview) {
-      const lv = pricingCase.vs[pricingCase.vs.length - 1];
-      if (lv) pricingCase = applyRenewalReviewHydration(pricingCase, lv, renewalReview);
-    }
+  if (renewalReview) {
+    const lv = pricingCase.vs[pricingCase.vs.length - 1];
+    if (lv) pricingCase = applyRenewalReviewHydration(pricingCase, lv, renewalReview);
     void postRenewalEvaluateAlerts(caseId).catch(() => undefined);
-  } catch {
-    renewalReview = null;
   }
 
   let agreementStatus: Record<string, unknown> | null = null;
@@ -278,8 +283,9 @@ export async function hydratePricingCase(
     }
   }
   const pendingDetail = pickPendingApprovalDetail(approvalDetailsByVersion);
-  if (pendingDetail?.request?.status === 'Pending') {
-    pricingCase = applyLiveApprovalState(pricingCase, versions, pendingDetail);
+  const pendingForState = approvalDetailFromVersionDetail(pendingDetail);
+  if (pendingForState?.request?.status === 'Pending') {
+    pricingCase = applyLiveApprovalState(pricingCase, versions, pendingForState);
   }
   const approvalDetail = (pendingDetail ??
     pickApprovalDetailForOpenVersion(approvalDetailsByVersion, openVersionN) ??
@@ -326,7 +332,7 @@ export async function hydratePricingCase(
       versions,
       scenarios: null,
       renewalReview,
-      additionalCostCatalog: costs,
+      additionalCostCatalog: costsApi,
     },
   };
 }

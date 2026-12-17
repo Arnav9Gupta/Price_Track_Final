@@ -71,14 +71,9 @@ function emitLiveFetchTrace(
     hypothesisId: 'D',
     data: { correlationId, method, resolvedUrl, status, error },
   };
-  // region agent log
-  console.info('[live-api]', payload.message, payload.data);
-  fetch('http://127.0.0.1:7574/ingest/aefbde30-533b-4de1-af82-8b35415bf5d2', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '59d6e5' },
-    body: JSON.stringify(payload),
-  }).catch(() => {});
-  // endregion
+  if (isDev) {
+    console.info('[live-api]', payload.message, payload.data);
+  }
 }
 
 export async function api(path: string, options: RequestInit = {}): Promise<unknown> {

@@ -1,6 +1,7 @@
 import { AWAIT } from './constants';
 import type { AppDatabase, DemoUser, PricingCase, Version } from './types';
 import type { LiveCaseBundle } from '../context/AppDataContext';
+import { isWorkingDraftDisplayState } from '../live/liveVersionLifecycle';
 
 export function latest(c: PricingCase): Version {
   return c.vs[c.vs.length - 1];
@@ -53,7 +54,23 @@ export function canEditLiveWorkingDraft(
   const workingN = activeWorkingVersionNumber(c, bundle);
   const working = c.vs.find((x) => x.n === workingN) ?? latest(c);
   const v = openVersion != null ? c.vs.find((x) => x.n === openVersion) ?? working : working;
-  return v.n === workingN && (working.state === 'Working Draft' || working.state === 'Draft');
+  return v.n === workingN && isWorkingDraftDisplayState(working.state);
+}
+
+/** Simulation staging edits the logical working draft, not the historical version selector row. */
+export function canEditSimulationStaging(
+  c: PricingCase,
+  user: DemoUser,
+  bundle: LiveCaseBundle | null | undefined,
+): boolean {
+  if (user.cls === 'hr') return false;
+  if (!bundle?.draftStatus || bundle.draftStatus !== 'Editable') return false;
+  const workingN = activeWorkingVersionNumber(c, bundle);
+  const working = c.vs.find((x) => x.n === workingN) ?? latest(c);
+  if (working.n !== workingN || !isWorkingDraftDisplayState(working.state)) return false;
+  if (bundle.resourcesWritable === true) return true;
+  if (bundle.effectiveRatesWritable === true) return true;
+  return false;
 }
 
 function liveBundleAfterReopen(bundle: LiveCaseBundle): LiveCaseBundle {

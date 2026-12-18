@@ -396,9 +396,10 @@ export function CaseOverlay() {
 
   const switchVersion = async (nextV: number) => {
     if (mode === 'live' && liveActions) {
-      const working = latest(c);
+      const workingN = activeWorkingVersionNumber(c, liveCaseBundle);
+      const working = c.vs.find((x) => x.n === workingN) ?? latest(c);
       if (ui.open && nextV === ui.open.v) return;
-      if (nextV === working.n) {
+      if (nextV === workingN) {
         if (ui.liveWorkingStash) {
           setUi({
             work: ui.liveWorkingStash.work,
@@ -407,24 +408,29 @@ export function CaseOverlay() {
             liveWorkingStash: null,
             historicalVersionWork: null,
             historicalVersionFinancial: null,
-            open: { ...ui.open!, v: working.n },
+            open: { ...ui.open!, v: workingN },
           });
         } else {
           setUi({
             historicalVersionWork: null,
             historicalVersionFinancial: null,
-            open: { ...ui.open!, v: working.n },
+            open: { ...ui.open!, v: workingN },
           });
         }
         return;
       }
-      if (nextV !== working.n || v.n !== nextV) {
+      if (nextV !== workingN || v.n !== nextV) {
         setUi({
           historicalVersionWork: null,
           historicalVersionFinancial: null,
           open: { ...ui.open!, v: nextV },
         });
-        if (nextV < working.n || c.vs.find((x) => x.n === nextV)?.state !== 'Draft') {
+        const nextVer = c.vs.find((x) => x.n === nextV);
+        if (
+          nextV < workingN ||
+          !nextVer ||
+          (nextVer.state !== 'Draft' && nextVer.state !== 'Working Draft' && nextVer.state !== 'Provisional')
+        ) {
           await liveActions.loadHistoricalVersion(nextV);
         }
         await liveActions.syncVersionApproval(nextV);
@@ -510,7 +516,8 @@ export function CaseOverlay() {
           >
             {c.vs.map((ver) => {
               const isCurrentDraft =
-                ver.n === workingN && (ver.state === 'Draft' || ver.state === 'Working Draft');
+                ver.n === workingN &&
+                (ver.state === 'Draft' || ver.state === 'Working Draft' || ver.state === 'Provisional');
               const role = isCurrentDraft ? 'current draft' : 'historical';
               return (
                 <option key={ver.n} value={ver.n}>

@@ -268,7 +268,9 @@ export async function hydratePricingCase(
     logicalWorkingVersionNumber: authoritativeLogical,
     preferredVersion: hydrateOpts?.preferredOpenVersion,
     preserveWorkingVersion: hydrateOpts?.preserveWorkingVersion,
-    previousOpenVersion: hydrateOpts?.previousOpenVersion,
+    previousOpenVersion: hydrateOpts?.preserveWorkingVersion
+      ? hydrateOpts?.previousOpenVersion
+      : null,
   });
   const capturedNums = [
     ...new Set(
@@ -330,7 +332,9 @@ export async function hydratePricingCase(
     logicalWorkingVersionNumber: finalLogical,
     preferredVersion: hydrateOpts?.preferredOpenVersion,
     preserveWorkingVersion: hydrateOpts?.preserveWorkingVersion,
-    previousOpenVersion: hydrateOpts?.previousOpenVersion ?? openVersionN,
+    previousOpenVersion: hydrateOpts?.preserveWorkingVersion
+      ? (hydrateOpts?.previousOpenVersion ?? openVersionN)
+      : null,
   });
   const savedCalc = resolveSavedCalculationForBundle(
     caseId,

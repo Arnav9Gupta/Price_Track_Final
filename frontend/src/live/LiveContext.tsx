@@ -1229,9 +1229,9 @@ export function LiveProvider({
           /* toast shown in refreshScenariosForCase */
         }
       },
-      saveScenarioCapture: async (staging: WorkCopy) => {
+      saveScenarioCapture: async (staging: WorkCopy, committedBaseline?: WorkCopy) => {
         const caseId = ui.open?.id;
-        const committed = ui.work;
+        const committed = committedBaseline ?? ui.work;
         if (!caseId || !committed) return;
         if (scenarioInFlight.current) return;
         const headers = liveCaseBundleRef.current?.scenarios?.headers ?? [];

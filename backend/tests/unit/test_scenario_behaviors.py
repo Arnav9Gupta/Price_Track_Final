@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
-from price_track.schemas.scenarios import ScenarioCreate, ScenarioSave, ScenarioLine
+from price_track.schemas.scenarios import ScenarioCreate, ScenarioCost, ScenarioSave, ScenarioLine
 from price_track.services.scenarios import ScenarioService, current_revision, revision
 from price_track.calculations.saved_additional_costs import APPROVED_COST_CODES
 from price_track.uuid_canonical import coerce_uuid, uuid_key
@@ -97,6 +97,13 @@ class Repo:
                 committed_quantity=row['quantity'],committed_unit_cost=row['unit_cost'],committed_months=row['months'],
                 committed_total_cost=row['total'],saved_by=str(actor),saved_at=datetime(2026,1,2),updated_at=None))
     def mark_applied(self,draft,scenario):self.s.state['draft']['applied_scenario_id']=str(scenario)
+    def draft_save_contract(self):return True
+    def save_draft(self,case_id,draft_id,actor,revision):
+        self.s.state['draft']['saved_revision']=revision;self.s.state['draft']['saved_by']=str(actor)
+        return dict(saved_revision=revision,saved_by=str(actor),saved_at=datetime(2026,1,2))
+    def apply_draft_assumptions(self,draft_id,assumptions):
+        for key,value in assumptions.items():
+            if key in self.s.state['draft']:self.s.state['draft'][key]=value
 
 class _AllowCostsGuard:
     """In-memory scenario tests have no SQL financial grants."""
@@ -116,6 +123,22 @@ def svc(s,actor=None):
 
 def create(s,name='Alternative',overrides=None):
     return svc(s).create(s.case,ScenarioCreate(scenario_name=name,resource_overrides=overrides or {}))
+
+def create_staging(s,name='Staged',*,people=3,remove_second=False,extra_offshore=False):
+    rev=current_revision(s.state)
+    lines=[ScenarioLine.model_validate({**{k:s.input[0][k] for k in s.input[0] if k not in ('draft_resource_id','draft_id')},
+        'scenario_resource_id':uuid4(),'source_draft_resource_id':s.input[0]['draft_resource_id']})]
+    if len(s.input)>1 and not remove_second:
+        lines.append(ScenarioLine.model_validate({**{k:s.input[1][k] for k in s.input[1] if k not in ('draft_resource_id','draft_id')},
+            'scenario_resource_id':uuid4(),'source_draft_resource_id':s.input[1]['draft_resource_id']}))
+    if extra_offshore:
+        lines.append(ScenarioLine(delivery_side='Offshore',category_snapshot='Data Engineering',role_ref='Lead Analyst',
+            experience_snapshot='6-9 yrs',people=1,months=2,billability_pct=D('.5'),unused_capacity_covered=True,
+            effective_cost_rate=20,effective_price_rate=50,rate_currency='USD',scenario_resource_id=uuid4()))
+    if people!=2:
+        lines[0]=lines[0].model_copy(update={'people':D(people)})
+    costs=[ScenarioCost(cost_type_id=s.state['costs'][0]['cost_type_id'],quantity=D(2),unit_cost=D(10),months=D(1))]
+    return svc(s).create(s.case,ScenarioCreate(scenario_name=name,expected_draft_revision=rev,resources=lines,additional_costs=costs))
 
 def save_body(view,people=3):
     rows=deepcopy(view['resources']);rows[0]['people']=D(people)
@@ -172,7 +195,7 @@ def test_explicit_apply_fidelity_cost_isolation_and_staleness():
     saved=svc(s).save(s.case,v['scenario_id'],body)
     before=deepcopy(s.state);unrelated=deepcopy(s.unrelated_resources)
     result=svc(s).apply(s.case,v['scenario_id'],saved['revision'])
-    assert result['status']=='applied' and len(s.input)==2 and s.input[0]['people']==4
+    assert result['status']=='applied' and result.get('saved_revision') and len(s.input)==2 and s.input[0]['people']==4
     assert str(removed) not in result['resource_ids']
     assert s.input[0]['draft_resource_id']==before['resources'][0]['draft_resource_id']
     for field in ('original_cost_rate','original_price_rate','rate_source_ref','notes','experience_snapshot','rate_currency'):
@@ -338,3 +361,20 @@ def test_concurrent_save_apply_stale_guard_and_atomic_rollback():
     original=deepcopy(other.state)
     with pytest.raises(HTTPException) as exc:svc(other).apply(other.case,saved['scenario_id'],saved['revision'])
     assert exc.value.detail['code']=='STALE_CURRENT_DRAFT' and other.state==original
+
+def test_staging_snapshot_create_leaves_working_draft_untouched():
+    s=Store();before=deepcopy(s.state)
+    snapshot=create_staging(s,people=4)
+    assert snapshot['resources'][0]['people']==4
+    assert s.state==before
+
+def test_staging_snapshot_apply_replaces_rows_and_persists_save():
+    s=Store();second=deepcopy(s.input[0]);second['draft_resource_id']=str(uuid4());s.input.append(second)
+    snapshot=create_staging(s,people=5,remove_second=True,extra_offshore=True)
+    before_rev=current_revision(s.state)
+    applied=svc(s).apply(s.case,snapshot['scenario_id'],snapshot['revision'])
+    assert applied['status']=='applied'
+    assert applied['saved_revision']==applied['current_draft_revision']
+    assert applied['current_draft_revision']!=before_rev
+    assert len(s.input)==2 and s.input[0]['people']==5
+    assert s.input[1]['delivery_side']=='Offshore'

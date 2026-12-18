@@ -69,7 +69,7 @@ import { emptyLiveDatabase, mapAdditionalCosts, mapDashboardCase, mapOpportunity
 import type { ApiAdditionalCost } from './apiTypes';
 import { hydratePricingCase, type HydratePricingCaseOptions } from './hydrateCase';
 import { logWorkingDraftDiag } from './liveWorkingDraftDiag';
-import { buildResourceOverrides, overridesToCreateBody } from './liveScenarioPayload';
+import { buildStagingScenarioCreateBody } from './liveScenarioStagingCreate';
 import {
   fetchCurrentDraftEnginePreview,
   fetchScenarioCatalog,
@@ -1235,10 +1235,21 @@ export function LiveProvider({
         if (!caseId || !committed) return;
         if (scenarioInFlight.current) return;
         const headers = liveCaseBundleRef.current?.scenarios?.headers ?? [];
+        const revision = liveCaseBundleRef.current?.draftRevision;
         scenarioInFlight.current = true;
         try {
-          const overrides = buildResourceOverrides(committed, staging);
-          const body = overridesToCreateBody(nextScenarioName(headers), overrides);
+          const catalog = (liveCaseBundleRef.current?.additionalCostCatalog ?? []) as import('./apiTypes').ApiAdditionalCost[];
+          const { body, error } = buildStagingScenarioCreateBody(
+            nextScenarioName(headers),
+            revision ?? '',
+            committed,
+            staging,
+            catalog,
+          );
+          if (error || !body) {
+            toast(error ?? 'Scenario inputs are incomplete');
+            return;
+          }
           await runCreateScenario(caseId, body);
           await refreshScenariosForCase(caseId, uiRef.current.open?.v);
           setUi({ scenarioStagingWork: null });
@@ -1264,7 +1275,7 @@ export function LiveProvider({
           await openCaseHydrated(caseId);
           await refreshScenariosForCase(caseId, uiRef.current.open?.v);
           setUi({ scenarioStagingWork: null, dirty: false, additionalDraft: null });
-          toast(`${scenarioLabel} applied to Working Draft`);
+          toast(`${scenarioLabel} applied and saved to the working draft`);
         } catch (e) {
           toast(liveApiErrorMessage(e));
         } finally {

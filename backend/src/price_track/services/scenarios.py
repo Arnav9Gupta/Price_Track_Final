@@ -20,7 +20,7 @@ from price_track.calculations.financial_assumptions import (
     fin03_mandatory_bench_policy_enabled,
 )
 from price_track.calculations.saved_additional_costs import aggregate_saved_costs, APPROVED_COST_CODES
-from price_track.schemas.scenarios import ScenarioCost, ScenarioLine
+from price_track.schemas.scenarios import ScenarioCost, ScenarioCreate, ScenarioLine
 from price_track.uuid_canonical import coerce_uuid
 
 SNAPSHOT_CONTRACT_VERSION=1
@@ -267,12 +267,104 @@ class ScenarioService:
                     raise HTTPException(409,dict(code='DUPLICATE_SCENARIO_INPUTS',scenario_id=str(h['scenario_id'])))
                 raise HTTPException(409,'Scenario input conflict')
 
+    def _capture_assumptions(self, state, financial_assumptions=None):
+        assumptions = {key: state['draft'][key] for key in ASSUMPTIONS}
+        if financial_assumptions is not None:
+            assumptions.update(financial_assumptions.model_dump(exclude_unset=True))
+        if not assumptions_valid(assumptions):
+            raise HTTPException(409, 'Current Draft financial assumptions are incomplete')
+        return assumptions
+
+    def _resources_from_staging(self, state, lines):
+        draft_by_id = {str(UUID(str(row['draft_resource_id']))): row for row in state['resources']}
+        resources = []
+        seen = set()
+        for line in lines:
+            data = line.model_dump()
+            identifier = str(UUID(str(line.scenario_resource_id or uuid4())))
+            if identifier in seen:
+                raise HTTPException(422, 'Duplicate resource identifier')
+            seen.add(identifier)
+            data['scenario_resource_id'] = identifier
+            source = line.source_draft_resource_id
+            if source is not None:
+                draft_key = str(UUID(str(source)))
+                if draft_key not in draft_by_id:
+                    raise HTTPException(422, 'source_draft_resource_id not in Current Draft')
+                draft_row = draft_by_id[draft_key]
+                for key in IMMUTABLE:
+                    if data.get(key) is None:
+                        data[key] = draft_row.get(key)
+            else:
+                data['source_draft_resource_id'] = None
+            resources.append(string_ids(ScenarioLine.model_validate(data).model_dump()))
+        if not resources:
+            raise HTTPException(422, 'Scenario requires at least one resource')
+        return resources
+
+    def _validated_staging_costs(self, costs_payload):
+        costs = [string_ids(item.model_dump()) for item in costs_payload]
+        try:
+            keys = [coerce_uuid(item['cost_type_id']) for item in costs]
+        except ValueError:
+            raise HTTPException(422, 'Duplicate or unsupported Additional Cost type') from None
+        if len(set(keys)) != len(keys) or not set(keys) <= self.repo.allowed_costs():
+            raise HTTPException(422, 'Duplicate or unsupported Additional Cost type')
+        for cost in costs:
+            cost_total(cost)
+        return costs
+
+    def _insert_scenario(self, case_id, draft, captured, scenario_name, assumptions, resources, costs):
+        f = fingerprint(resources, costs, assumptions)
+        self._duplicate(case_id, f)
+        row = dict(
+            scenario_id=str(uuid4()),
+            case_id=str(case_id),
+            draft_id=str(draft),
+            scenario_name=scenario_name,
+            scenario_kind='Saved',
+            input_fingerprint=f,
+            created_by=str(self.principal.user_id),
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            captured_draft_revision=captured,
+            snapshot_contract_version=SNAPSHOT_CONTRACT_VERSION,
+        )
+        self.repo.insert(row, assumptions, resources, costs)
+        from price_track.services.scenario_financial_persist import finalize_scenario_financials
+
+        finalize_scenario_financials(
+            self.repo,
+            self.session,
+            case_id=case_id,
+            draft_id=draft,
+            scenario_id=row['scenario_id'],
+            assumptions=assumptions,
+            resources=resources,
+            costs=costs,
+            opportunity_reader=self.opportunity_reader,
+        )
+        self.repo.audit(case_id, row['scenario_id'], self.principal.user_id, 'ScenarioCreated')
+        return row['scenario_id']
+
+    def _create_from_staging(self, case_id, draft, payload: ScenarioCreate):
+        state = self.repo.current_state(draft)
+        captured = current_revision(state)
+        if captured != payload.expected_draft_revision:
+            raise HTTPException(409, dict(code='STALE_CURRENT_DRAFT', reason='Current Draft changed since staging began'))
+        assumptions = self._capture_assumptions(state, payload.financial_assumptions)
+        resources = self._resources_from_staging(state, payload.resources)
+        costs = self._validated_staging_costs(payload.additional_costs)
+        scenario_id = self._insert_scenario(case_id, draft, captured, payload.scenario_name, assumptions, resources, costs)
+        return self._financial_guard().apply_scenario_detail(self._detail(case_id, scenario_id))
+
     def create(self,case_id,payload):
         try:
             with price_transaction(self.session):
-                draft=self._scope(case_id,True);state=self.repo.current_state(draft)
-                captured=current_revision(state);a={key:state['draft'][key] for key in ASSUMPTIONS}
-                if not assumptions_valid(a):raise HTTPException(409,'Current Draft financial assumptions are incomplete')
+                draft=self._scope(case_id,True)
+                if payload.resources is not None:
+                    return self._create_from_staging(case_id, draft, payload)
+                state=self.repo.current_state(draft)
+                captured=current_revision(state);a=self._capture_assumptions(state)
                 # SQL Server may return uniqueidentifier values in uppercase. Compare
                 # canonical UUIDs, not case-sensitive string representations.
                 overrides={str(UUID(str(k))):v for k,v in payload.resource_overrides.items()}
@@ -294,27 +386,8 @@ class ScenarioService:
                     if cost_total(cost)!=row['committed_total_cost']:
                         raise HTTPException(409,'Saved cost total cannot be captured losslessly')
                     costs.append(cost)
-                f=fingerprint(resources,costs,a);self._duplicate(case_id,f)
-                row=dict(scenario_id=str(uuid4()),case_id=str(case_id),draft_id=str(draft),scenario_name=payload.scenario_name,
-                    scenario_kind='Saved',input_fingerprint=f,created_by=str(self.principal.user_id),
-                    created_at=datetime.now(timezone.utc).replace(tzinfo=None),captured_draft_revision=captured,
-                    snapshot_contract_version=SNAPSHOT_CONTRACT_VERSION)
-                self.repo.insert(row,a,resources,costs)
-                from price_track.services.scenario_financial_persist import finalize_scenario_financials
-
-                finalize_scenario_financials(
-                    self.repo,
-                    self.session,
-                    case_id=case_id,
-                    draft_id=draft,
-                    scenario_id=row['scenario_id'],
-                    assumptions=a,
-                    resources=resources,
-                    costs=costs,
-                    opportunity_reader=self.opportunity_reader,
-                )
-                self.repo.audit(case_id,row['scenario_id'],self.principal.user_id,'ScenarioCreated')
-                return self._financial_guard().apply_scenario_detail(self._detail(case_id,row['scenario_id']))
+                scenario_id=self._insert_scenario(case_id,draft,captured,payload.scenario_name,a,resources,costs)
+                return self._financial_guard().apply_scenario_detail(self._detail(case_id,scenario_id))
         except IntegrityError:raise HTTPException(409,'Concurrent scenario input conflict') from None
         except (ValueError,ValidationError):raise HTTPException(409,'Snapshot contains inconsistent saved inputs') from None
 
@@ -540,9 +613,11 @@ class ScenarioService:
                 state=self.repo.current_state(draft)
                 if current_revision(state)!=h['captured_draft_revision']:
                     raise HTTPException(409,dict(code='STALE_CURRENT_DRAFT',reason='Current Draft inputs have changed since capture'))
-                # Apply changes resource/cost inputs only. Never silently ignore an assumption mismatch.
-                if canonical({k:state['draft'][k] for k in ASSUMPTIONS})!=canonical(a):
-                    raise HTTPException(409,'Scenario financial assumptions differ from Current Draft; applying assumption changes is not supported')
+                scenario_assumptions={k:a[k] for k in ASSUMPTIONS}
+                draft_assumptions={k:state['draft'][k] for k in ASSUMPTIONS}
+                if canonical(scenario_assumptions)!=canonical(draft_assumptions):
+                    self.repo.apply_draft_assumptions(draft,scenario_assumptions)
+                    state=self.repo.current_state(draft)
                 existing={str(row['draft_resource_id']):row for row in state['resources']}
                 rows=[];used=set()
                 for line in r:
@@ -571,8 +646,15 @@ class ScenarioService:
                 self.repo.mark_applied(draft,scenario_id)
                 self.repo.audit(case_id,scenario_id,self.principal.user_id,'ScenarioApplied')
                 after=self.repo.current_state(draft)
+                new_revision=current_revision(after)
+                if not self.repo.draft_save_contract():
+                    raise HTTPException(503,'Working draft save metadata is unavailable')
+                saved=self.repo.save_draft(case_id,draft,self.principal.user_id,new_revision)
+                if not saved:
+                    raise HTTPException(409,'Working draft could not be saved')
                 return dict(status='applied',case_id=str(case_id),draft_id=str(draft),scenario_id=str(scenario_id),
-                    current_draft_revision=current_revision(after),resource_ids=[row['draft_resource_id'] for row in rows])
+                    current_draft_revision=new_revision,saved_revision=saved['saved_revision'],
+                    resource_ids=[row['draft_resource_id'] for row in rows])
         except (IntegrityError,UnsafeResourceDelete):raise HTTPException(409,'Apply conflicts with protected dependent records or cascading deletes; no changes were committed') from None
 
     def _current(self,case_id):

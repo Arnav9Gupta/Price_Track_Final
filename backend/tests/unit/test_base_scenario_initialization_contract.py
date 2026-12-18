@@ -6,9 +6,11 @@ from price_track.services.scenarios import ScenarioService
 
 def test_create_always_persists_saved_kind_only():
     """POST /scenarios capture path never inserts scenario_kind='Base'."""
-    source = inspect.getsource(ScenarioService.create)
-    assert "scenario_kind='Saved'" in source or 'scenario_kind="Saved"' in source
-    assert "scenario_kind='Base'" not in source
+    create_src = inspect.getsource(ScenarioService.create)
+    insert_src = inspect.getsource(ScenarioService._insert_scenario)
+    assert "scenario_kind='Saved'" in insert_src or 'scenario_kind="Saved"' in insert_src
+    assert "scenario_kind='Base'" not in create_src
+    assert "scenario_kind='Base'" not in insert_src
 
 
 def test_no_service_method_captures_base_snapshot():

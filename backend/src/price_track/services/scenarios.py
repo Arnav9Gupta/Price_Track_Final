@@ -1,6 +1,7 @@
 """Lossless versioned snapshots; Apply is explicit, content-checked and atomic."""
 import hashlib
 import json
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
@@ -8,6 +9,9 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from price_track.db.transactions import price_transaction
+from price_track.diagnostics.approval_sql import approval_sql_phase
+
+_log = logging.getLogger('price_track.services.scenarios')
 from price_track.repositories.scenarios import ScenarioRepository, ASSUMPTIONS, UnsafeResourceDelete
 from price_track.repositories.resources import COLUMNS as DRAFT_RESOURCE_COLUMNS
 from price_track.services.resources import ResourceService
@@ -329,25 +333,29 @@ class ScenarioService:
             captured_draft_revision=captured,
             snapshot_contract_version=SNAPSHOT_CONTRACT_VERSION,
         )
-        self.repo.insert(row, assumptions, resources, costs)
+        with approval_sql_phase(_log, 'scenario_persist_insert', case_id, self.session):
+            self.repo.insert(row, assumptions, resources, costs)
         from price_track.services.scenario_financial_persist import finalize_scenario_financials
 
-        finalize_scenario_financials(
-            self.repo,
-            self.session,
-            case_id=case_id,
-            draft_id=draft,
-            scenario_id=row['scenario_id'],
-            assumptions=assumptions,
-            resources=resources,
-            costs=costs,
-            opportunity_reader=self.opportunity_reader,
-        )
-        self.repo.audit(case_id, row['scenario_id'], self.principal.user_id, 'ScenarioCreated')
+        with approval_sql_phase(_log, 'scenario_finalize_financials', case_id, self.session):
+            finalize_scenario_financials(
+                self.repo,
+                self.session,
+                case_id=case_id,
+                draft_id=draft,
+                scenario_id=row['scenario_id'],
+                assumptions=assumptions,
+                resources=resources,
+                costs=costs,
+                opportunity_reader=self.opportunity_reader,
+            )
+        with approval_sql_phase(_log, 'scenario_audit_created', case_id, self.session):
+            self.repo.audit(case_id, row['scenario_id'], self.principal.user_id, 'ScenarioCreated')
         return row['scenario_id']
 
     def _create_from_staging(self, case_id, draft, payload: ScenarioCreate):
-        state = self.repo.current_state(draft)
+        with approval_sql_phase(_log, 'scenario_staging_current_state', case_id, self.session):
+            state = self.repo.current_state(draft)
         captured = current_revision(state)
         if captured != payload.expected_draft_revision:
             raise HTTPException(409, dict(code='STALE_CURRENT_DRAFT', reason='Current Draft changed since staging began'))
@@ -355,7 +363,8 @@ class ScenarioService:
         resources = self._resources_from_staging(state, payload.resources)
         costs = self._validated_staging_costs(payload.additional_costs)
         scenario_id = self._insert_scenario(case_id, draft, captured, payload.scenario_name, assumptions, resources, costs)
-        return self._financial_guard().apply_scenario_detail(self._detail(case_id, scenario_id))
+        with approval_sql_phase(_log, 'scenario_staging_detail', case_id, self.session):
+            return self._financial_guard().apply_scenario_detail(self._detail(case_id, scenario_id))
 
     def create(self,case_id,payload):
         try:

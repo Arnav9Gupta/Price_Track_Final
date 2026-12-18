@@ -6,6 +6,7 @@ import {
   type LiveCaseBundle,
   type LiveScenarioState,
 } from '../context/AppDataContext';
+import { logScenarioDiag, scenarioCatalogSummary } from './liveScenarioDiagnostics';
 import type { AppDatabase, NavEntry, OdcRow, UiState } from '../domain/types';
 import { defaultUiState } from '../state/defaultUi';
 import { latest } from '../domain/permissions';
@@ -129,6 +130,8 @@ export function LiveProvider({
   const [loading, setLoading] = useState(true);
   const [bootstrapError, setBootstrapError] = useState('');
   const [liveCaseBundle, setLiveCaseBundle] = useState<LiveCaseBundle | null>(null);
+  const [liveScenarioCatalog, setLiveScenarioCatalog] = useState<LiveScenarioState | null>(null);
+  const [liveScenarioCatalogCaseId, setLiveScenarioCatalogCaseId] = useState<string | null>(null);
   const [liveCaseLoading, setLiveCaseLoading] = useState(false);
   const [liveCaseHydrateError, setLiveCaseHydrateError] = useState<string | null>(null);
   const oppIndexRef = useRef(new Map<string, ApiOpportunity>());
@@ -137,6 +140,8 @@ export function LiveProvider({
   const scenarioInFlight = useRef(false);
   const liveCaseBundleRef = useRef<LiveCaseBundle | null>(null);
   liveCaseBundleRef.current = liveCaseBundle;
+  const liveScenarioCatalogRef = useRef<LiveScenarioState | null>(null);
+  liveScenarioCatalogRef.current = liveScenarioCatalog;
   const uiRef = useRef(ui);
   uiRef.current = ui;
   const dbRef = useRef(db);
@@ -446,12 +451,71 @@ export function LiveProvider({
         caseId,
         liveCaseBundleRef.current,
         uiRef.current.open?.v,
+        liveScenarioCatalogRef.current,
       );
       if (floorCatalog) {
         priorCatalog = reconcileScenarioCatalog(priorCatalog, floorCatalog);
       }
+      const draftId = liveCaseBundleRef.current?.workingDraftId ?? null;
+      const commitCatalog = (
+        catalog: LiveScenarioState,
+        source: string,
+        compare: LiveScenarioState['compare'],
+        compareKey: LiveScenarioState['compareKey'],
+        enginePreview: LiveScenarioState['currentDraftEnginePreview'],
+      ) => {
+        const bundleNow = liveCaseBundleRef.current;
+        const targetVersion =
+          versionN ??
+          resolveScenarioMergeVersion(dbRef.current, caseId, bundleNow, uiRef.current.open?.v);
+        logScenarioDiag('scenario_catalog_committed', {
+          caseId,
+          draftId,
+          selectedVersion: uiRef.current.open?.v ?? null,
+          logicalWorkingVersion:
+            bundleNow?.logicalWorkingVersionNumber ?? bundleNow?.activeWorkingVersionNumber ?? null,
+          requestSeq: refreshToken,
+          source,
+          ...scenarioCatalogSummary(catalog),
+        });
+        setLiveScenarioCatalog(catalog);
+        setLiveScenarioCatalogCaseId(caseId);
+        applyScenarioCatalogToState(
+          setDbState,
+          setLiveCaseBundle,
+          caseId,
+          catalog,
+          targetVersion,
+          compare,
+          enginePreview,
+          bundleNow,
+        );
+        return targetVersion;
+      };
       try {
-        const catalog = await fetchScenarioCatalog(caseId);
+        const bundleNow = liveCaseBundleRef.current;
+        const priorCompare = priorCatalog.compare ?? bundleNow?.scenarios?.compare ?? null;
+        const priorCompareKey = priorCatalog.compareKey ?? bundleNow?.scenarios?.compareKey ?? null;
+        const catalog = await fetchScenarioCatalog(caseId, {
+          draftId,
+          onHeaders: (headerCatalog) => {
+            if (stalePersona(epoch)) return;
+            if (!scenarioCatalogRefreshGuard.current.isLatest(caseId, refreshToken)) return;
+            const reconciledHeaders = reconcileScenarioCatalog(priorCatalog, headerCatalog);
+            commitCatalog(
+              {
+                ...reconciledHeaders,
+                compare: priorCompare,
+                compareKey: priorCompareKey,
+                currentDraftEnginePreview: bundleNow?.scenarios?.currentDraftEnginePreview ?? null,
+              },
+              'list_headers',
+              priorCompare,
+              priorCompareKey,
+              bundleNow?.scenarios?.currentDraftEnginePreview ?? null,
+            );
+          },
+        });
         let enginePreview: Record<string, unknown> | null = null;
         try {
           enginePreview = await fetchCurrentDraftEnginePreview(caseId);
@@ -460,27 +524,18 @@ export function LiveProvider({
         }
         if (stalePersona(epoch)) return;
         if (!scenarioCatalogRefreshGuard.current.isLatest(caseId, refreshToken)) return;
-        const bundleNow = liveCaseBundleRef.current;
-        const targetVersion =
-          versionN ??
-          resolveScenarioMergeVersion(dbRef.current, caseId, bundleNow, uiRef.current.open?.v);
-        const priorCompare = priorCatalog.compare ?? bundleNow?.scenarios?.compare ?? null;
-        const priorCompareKey = priorCatalog.compareKey ?? bundleNow?.scenarios?.compareKey ?? null;
         const reconciled = reconcileScenarioCatalog(priorCatalog, {
           ...catalog,
           compare: priorCompare,
           compareKey: priorCompareKey,
           currentDraftEnginePreview: enginePreview,
         });
-        applyScenarioCatalogToState(
-          setDbState,
-          setLiveCaseBundle,
-          caseId,
+        commitCatalog(
           reconciled,
-          targetVersion,
+          'list_details',
           priorCompare,
+          priorCompareKey,
           enginePreview ?? reconciled.currentDraftEnginePreview,
-          bundleNow,
         );
         for (const key of [...compareFailedAtRef.current.keys()]) {
           if (key.startsWith(`${caseId}|`)) compareFailedAtRef.current.delete(key);
@@ -504,7 +559,19 @@ export function LiveProvider({
         selectedVersion: previousOpen,
         bundle: liveCaseBundleRef.current,
       });
+      logScenarioDiag('scenario_hydrate_start', {
+        caseId: id,
+        draftId: liveCaseBundleRef.current?.workingDraftId ?? null,
+        selectedVersion: previousOpen,
+        logicalWorkingVersion: liveCaseBundleRef.current?.logicalWorkingVersionNumber ?? null,
+        ...scenarioCatalogSummary(liveScenarioCatalog),
+        source: 'openCaseHydrated',
+      });
       setLiveCaseHydrateError(null);
+      if (uiRef.current.open?.id !== id) {
+        setLiveScenarioCatalog(null);
+        setLiveScenarioCatalogCaseId(null);
+      }
       setLiveCaseBundle(null);
       setUi((prev) => ({
         ...prev,
@@ -558,6 +625,14 @@ export function LiveProvider({
           bundle,
           selectedVersion: openN,
         });
+        logScenarioDiag('scenario_hydrate_complete', {
+          caseId: id,
+          draftId: bundle.workingDraftId ?? null,
+          selectedVersion: openN,
+          logicalWorkingVersion: bundle.logicalWorkingVersionNumber ?? null,
+          ...scenarioCatalogSummary(liveScenarioCatalog),
+          source: 'openCaseHydrated',
+        });
       } catch (e) {
         const message = liveApiErrorMessage(e);
         if (!stalePersona(epoch)) {
@@ -591,6 +666,8 @@ export function LiveProvider({
 
   const closeCase = useCallback(() => {
     setLiveCaseBundle(null);
+    setLiveScenarioCatalog(null);
+    setLiveScenarioCatalogCaseId(null);
     setLiveCaseHydrateError(null);
     setUiState((prev) => {
       if (prev.open) {
@@ -1277,6 +1354,7 @@ export function LiveProvider({
           caseId,
           liveCaseBundleRef.current,
           uiRef.current.open?.v,
+          liveScenarioCatalogRef.current,
         );
         const headers = catalogFloor.headers;
         const scenarioLabel = nextScenarioName(headers);
@@ -1297,6 +1375,16 @@ export function LiveProvider({
             return;
           }
           const created = (await runCreateScenario(caseId, body)) as import('./apiTypes').ApiScenarioView;
+          logScenarioDiag('scenario_save_response', {
+            caseId,
+            draftId: liveCaseBundleRef.current?.workingDraftId ?? created.draft_id ?? null,
+            selectedVersion: uiRef.current.open?.v ?? null,
+            logicalWorkingVersion: liveCaseBundleRef.current?.logicalWorkingVersionNumber ?? null,
+            scenarioCount: 1,
+            scenarioIds: [created.scenario_id],
+            scenarioNames: [created.scenario_name],
+            source: 'POST_scenarios',
+          });
           const mergeV = resolveScenarioMergeVersion(
             dbRef.current,
             caseId,
@@ -1304,6 +1392,8 @@ export function LiveProvider({
             uiRef.current.open?.v,
           );
           const optimistic = mergeScenarioViewIntoCatalog(catalogFloor, created);
+          setLiveScenarioCatalog(optimistic);
+          setLiveScenarioCatalogCaseId(caseId);
           applyScenarioCatalogToState(
             setDbState,
             setLiveCaseBundle,
@@ -1314,6 +1404,14 @@ export function LiveProvider({
             liveCaseBundleRef.current?.scenarios?.currentDraftEnginePreview ?? null,
             liveCaseBundleRef.current,
           );
+          logScenarioDiag('scenario_catalog_committed', {
+            caseId,
+            draftId: liveCaseBundleRef.current?.workingDraftId ?? null,
+            selectedVersion: uiRef.current.open?.v ?? null,
+            logicalWorkingVersion: liveCaseBundleRef.current?.logicalWorkingVersionNumber ?? null,
+            source: 'save_optimistic',
+            ...scenarioCatalogSummary(optimistic),
+          });
           await refreshScenariosForCase(caseId, mergeV, optimistic);
           toast(`${displayScenarioLabel(created.scenario_name, parseScenarioDisplayNumber(created.scenario_name, 0))} saved successfully · Working Draft unchanged`);
         } catch (e) {
@@ -1454,6 +1552,8 @@ export function LiveProvider({
 
         setLiveCaseLoading(false);
         setLiveCaseBundle(null);
+        setLiveScenarioCatalog(null);
+        setLiveScenarioCatalogCaseId(null);
         setLiveCaseHydrateError(null);
         compareInFlightRef.current = null;
         compareFailedAtRef.current.clear();
@@ -1547,6 +1647,11 @@ export function LiveProvider({
       liveSessionUserId: sessionUserId,
       markNotificationRead,
       liveCaseBundle,
+      liveScenarioCatalog:
+        liveScenarioCatalogCaseId && ui.open?.id === liveScenarioCatalogCaseId
+          ? liveScenarioCatalog
+          : null,
+      liveScenarioCatalogCaseId,
       liveCaseLoading,
       liveCaseHydrateError,
       liveActions,
@@ -1575,6 +1680,8 @@ export function LiveProvider({
       sessionUserId,
       markNotificationRead,
       liveCaseBundle,
+      liveScenarioCatalog,
+      liveScenarioCatalogCaseId,
       liveCaseLoading,
       liveCaseHydrateError,
       liveActions,

@@ -18,6 +18,7 @@ import {
   reconcileScenarioCatalog,
   resolveScenarioCatalogFloor,
   resolveScenarioMergeVersion,
+  scenarioCatalogFromVersionRows,
 } from '../../live/liveScenarioSync';
 import type { ApiScenarioView } from '../../live/apiTypes';
 
@@ -80,6 +81,9 @@ function LiveScenarioHarness() {
     ],
   };
   const [db, setDb] = useState<AppDatabase>({ ...seedDb, cases: [cWithExisting] });
+  const [liveScenarioCatalog, setLiveScenarioCatalog] = useState(() =>
+    scenarioCatalogFromVersionRows(cWithExisting.id, cWithExisting.vs[0].scenarios),
+  );
   const [bundle, setBundle] = useState<LiveCaseBundle>({
     draftStatus: 'Editable',
     draftRevision: 'rev-a',
@@ -97,6 +101,7 @@ function LiveScenarioHarness() {
     const floor = resolveScenarioCatalogFloor(db, caseId, bundle, 2);
     const created = savedView('22222222-2222-2222-2222-222222222222', 'Scenario 2');
     const optimistic = mergeScenarioViewIntoCatalog(floor, created);
+    setLiveScenarioCatalog(optimistic);
     applyScenarioCatalogToState(setDb, setBundle, caseId, optimistic, mergeV, null, null, bundle);
     const reconciled = reconcileScenarioCatalog(optimistic, {
       headers: [],
@@ -105,6 +110,7 @@ function LiveScenarioHarness() {
       compareKey: null,
       currentDraftEnginePreview: null,
     });
+    setLiveScenarioCatalog(reconciled);
     applyScenarioCatalogToState(setDb, setBundle, caseId, reconciled, mergeV, null, null, bundle);
   }, [bundle, cWithExisting.id, db]);
 
@@ -135,6 +141,8 @@ function LiveScenarioHarness() {
       ask: async () => 'n',
       resolveDialog: () => undefined,
       liveCaseBundle: bundle,
+      liveScenarioCatalog,
+      liveScenarioCatalogCaseId: cWithExisting.id,
       liveActions: {
         saveScenarioCapture,
         refreshScenarios: async () => undefined,
@@ -142,7 +150,7 @@ function LiveScenarioHarness() {
         reconcileStagedFinancial: async () => undefined,
       } as AppDataContextValue['liveActions'],
     }),
-    [bundle, cWithExisting.id, db, saveScenarioCapture, user, work],
+    [bundle, cWithExisting.id, db, liveScenarioCatalog, saveScenarioCapture, user, work],
   );
 
   return (

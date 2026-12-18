@@ -32,6 +32,12 @@ RESOURCE_MAP={key:key for key in ('scenario_resource_id','source_draft_resource_
     'rate_source_ref','experience_snapshot','location_type','notes','rate_currency')}
 RESOURCE_MAP.update(effective_cost_rate='cost_rate',effective_price_rate='price_rate')
 ASSUMPTIONS=('hours_per_month','bench_loading_pct','discount_pct','currency_code','calculation_revision')
+CALCULATED_RESULT_COLUMNS=(
+    'total_cost',
+    'total_revenue',
+    'cm_pct',
+    'projected_gm_pct',
+)
 FINANCIAL_SNAPSHOT_COLUMNS=(
     'is_renewal_snapshot',
     'cola_fraction_snapshot',
@@ -138,9 +144,9 @@ class ScenarioRepository:
     def costs(self,scenario_id):
         return [dict(r) for r in self.execute('SELECT cost_type_id,quantity,unit_cost,months FROM pt.scenario_additional_cost WITH (HOLDLOCK) WHERE scenario_id=:s ORDER BY cost_type_id',{'s':str(scenario_id)}).mappings()]
     def result(self,scenario_id):
-        cols=list(ASSUMPTIONS)
+        cols=list(ASSUMPTIONS)+list(CALCULATED_RESULT_COLUMNS)
         if self.financial_snapshot_columns_ok():
-            cols=list(ASSUMPTIONS)+list(FINANCIAL_SNAPSHOT_COLUMNS)
+            cols=list(cols)+list(FINANCIAL_SNAPSHOT_COLUMNS)
         return self.execute(
             'SELECT '+','.join(cols)+' FROM pt.scenario_result WITH (HOLDLOCK) WHERE scenario_id=:s',
             {'s':str(scenario_id)},

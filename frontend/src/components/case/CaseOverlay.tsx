@@ -508,11 +508,16 @@ export function CaseOverlay() {
             value={v.n}
             onChange={(e) => void switchVersion(Number(e.target.value))}
           >
-            {c.vs.map((ver) => (
-              <option key={ver.n} value={ver.n}>
-                V{ver.n} — {ver.n === workingN ? 'current' : 'historical'} ({ver.state})
-              </option>
-            ))}
+            {c.vs.map((ver) => {
+              const isCurrentDraft =
+                ver.n === workingN && (ver.state === 'Draft' || ver.state === 'Working Draft');
+              const role = isCurrentDraft ? 'current draft' : 'historical';
+              return (
+                <option key={ver.n} value={ver.n}>
+                  V{ver.n} — {role} ({ver.state})
+                </option>
+              );
+            })}
           </select>
           <button
             type="button"
@@ -1734,7 +1739,7 @@ function ActionBar({
     !rateFieldsEditable &&
     cur
   ) {
-    const target = (liveCaseBundle as { activeWorkingVersionNumber?: number })?.activeWorkingVersionNumber;
+    const target = activeWorkingVersionNumber(c, liveCaseBundle);
     return (
       <>
         <span className="mut">

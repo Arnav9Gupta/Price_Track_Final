@@ -242,6 +242,7 @@ export function enrichCaseFromWorkspace(
     financial: ApiFinancialPreview | null;
     opp?: ApiOpportunity | null;
     draftStatus?: string | null;
+    backendLogicalWorkingVersion?: number | null;
     caseEvents?: { event_type?: string; details_json?: string | Record<string, unknown> }[] | null;
   },
 ): PricingCase {
@@ -251,6 +252,7 @@ export function enrichCaseFromWorkspace(
   const vs = assemblePricingVersions({
     versions: input.versions,
     draftStatus: input.draftStatus,
+    backendLogicalWorkingVersion: input.backendLogicalWorkingVersion,
     on,
     off,
     costs,

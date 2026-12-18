@@ -2,10 +2,10 @@
   local_dev_legacy_scenario_reclassify_apply.sql
   CONTROLLED APPLY — reclassify three pinned legacy Base rows to LegacyBase.
 
-  Prerequisite: local_dev_scenario_kind_check_apply committed successfully.
+  Prerequisite: CK_scenario_kind permits LegacyBase (committed).
 
   @RepairOperatorUserId — active admin with pricing:admin:write (when seeded)
-  @ConfirmApply = 1
+  @ConfirmApply = 1 after preview
   @Execute = 0 dry-run rollback (default); @Execute = 1 to COMMIT
 
   Cursor does not execute this script.
@@ -27,8 +27,16 @@ DECLARE @OperatorNote nvarchar(512) = N'local_dev_legacy_scenario_reclassify_app
 DECLARE @PermAdminWrite nvarchar(96) = N'pricing:admin:write';
 DECLARE @ExpectedTargetCount int = 3;
 DECLARE @ExpectedLegacySavedCount int = 5;
+DECLARE @ExpectedScenarioScopeCount int = 8;
 DECLARE @NewScenarioKind nvarchar(32) = N'LegacyBase';
 DECLARE @PriorScenarioKind nvarchar(32) = N'Base';
+
+DECLARE @ProposalScope TABLE (proposal_number nvarchar(64) NOT NULL PRIMARY KEY);
+INSERT INTO @ProposalScope (proposal_number) VALUES
+    (N'PT5A-2026-0001'),
+    (N'PT5A-2026-0002'),
+    (N'PT5A-2026-0003'),
+    (N'PT5A-2026-0011');
 
 DECLARE @PinnedTargets TABLE (
     proposal_number nvarchar(64) NOT NULL,
@@ -54,7 +62,7 @@ DECLARE @KindCheck nvarchar(max) = (
 );
 
 IF @KindCheck IS NULL OR @KindCheck NOT LIKE N'%LegacyBase%'
-    THROW 59624, N'CK_scenario_kind must permit LegacyBase — run scenario_kind CHECK migration first.', 1;
+    THROW 59624, N'CK_scenario_kind must permit LegacyBase.', 1;
 
 DECLARE @AdminWriteSeeded bit = CASE
     WHEN EXISTS (SELECT 1 FROM dbo.access_permission WHERE permission_key = @PermAdminWrite) THEN 1
@@ -81,6 +89,19 @@ IF @AdminWriteSeeded = 1 AND NOT EXISTS (
 )
     THROW 59629, N'GUARD FAILED: Repair operator pricing:admin:write grant.', 1;
 
+DECLARE @CaseScope TABLE (
+    proposal_number nvarchar(64) NOT NULL,
+    case_id uniqueidentifier NOT NULL PRIMARY KEY
+);
+
+INSERT INTO @CaseScope (proposal_number, case_id)
+SELECT ps.proposal_number, pc.case_id
+FROM @ProposalScope AS ps
+INNER JOIN pt.pricing_case AS pc ON pc.proposal_number = ps.proposal_number;
+
+IF (SELECT COUNT(*) FROM @CaseScope) <> (SELECT COUNT(*) FROM @ProposalScope)
+    THROW 59630, N'GUARD FAILED: proposal scope case resolution.', 1;
+
 DECLARE @Targets TABLE (
     proposal_number nvarchar(64) NOT NULL,
     scenario_id uniqueidentifier NOT NULL PRIMARY KEY,
@@ -105,18 +126,42 @@ IF (SELECT COUNT(*) FROM @Targets) <> @ExpectedTargetCount
 IF (
     SELECT COUNT(*)
     FROM pt.pricing_scenario AS ps
-    INNER JOIN pt.pricing_case AS pc ON pc.case_id = ps.case_id
-    WHERE pc.proposal_number IN (N'PT5A-2026-0001', N'PT5A-2026-0002', N'PT5A-2026-0003', N'PT5A-2026-0011')
-      AND ps.scenario_kind = N'Saved'
+    INNER JOIN @CaseScope AS cs ON cs.case_id = ps.case_id
+    WHERE ps.scenario_kind = N'Saved'
       AND ps.deleted_at IS NULL
 ) <> @ExpectedLegacySavedCount
     THROW 59633, N'GUARD FAILED: Expected exactly 5 legacy Saved scenarios.', 1;
 
+IF (
+    SELECT COUNT(*)
+    FROM pt.pricing_scenario AS ps
+    INNER JOIN @CaseScope AS cs ON cs.case_id = ps.case_id
+    WHERE ps.scenario_kind = @PriorScenarioKind
+      AND ps.deleted_at IS NULL
+) <> @ExpectedTargetCount
+    THROW 59633, N'GUARD FAILED: Expected exactly 3 Base scenarios in scope.', 1;
+
+IF (
+    SELECT COUNT(*)
+    FROM pt.pricing_scenario AS ps
+    INNER JOIN @CaseScope AS cs ON cs.case_id = ps.case_id
+    WHERE ps.deleted_at IS NULL
+) <> @ExpectedScenarioScopeCount
+    THROW 59633, N'GUARD FAILED: Expected exactly 8 scenario headers in scope.', 1;
+
+IF (
+    SELECT COUNT(*)
+    FROM pt.pricing_scenario AS ps
+    INNER JOIN @CaseScope AS cs ON cs.case_id = ps.case_id
+    WHERE ps.scenario_kind = @NewScenarioKind
+      AND ps.deleted_at IS NULL
+) <> 0
+    THROW 59633, N'GUARD FAILED: LegacyBase rows already present before apply.', 1;
+
 DECLARE @Case0001 uniqueidentifier = (
-    SELECT TOP (1) case_id FROM @Targets WHERE proposal_number = N'PT5A-2026-0001'
+    SELECT case_id FROM @CaseScope WHERE proposal_number = N'PT5A-2026-0001'
 );
 
-/* Independent V2/V3 reference guard (PT5A-2026-0001 official financials) */
 IF NOT EXISTS (
     SELECT 1
     FROM pt.pricing_version AS pv
@@ -146,6 +191,23 @@ BEGIN TRY
 
     IF NOT EXISTS (SELECT 1 FROM dbo.auth_users WHERE id = @RepairOperatorUserId AND status = N'active')
         THROW 59635, N'TXN GUARD FAILED: repair operator inactive.', 1;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM dbo.user_roles AS ur
+        INNER JOIN dbo.access_role AS ar ON ar.role_key = ur.role AND ar.is_active = 1
+        WHERE ur.user_id = @RepairOperatorUserId AND ur.is_active = 1 AND ur.role = N'admin'
+    )
+        THROW 59635, N'TXN GUARD FAILED: repair operator admin role.', 1;
+
+    IF @AdminWriteSeeded = 1 AND NOT EXISTS (
+        SELECT 1
+        FROM dbo.user_roles AS ur
+        INNER JOIN dbo.access_role AS ar ON ar.role_key = ur.role AND ar.is_active = 1
+        INNER JOIN dbo.access_role_permission AS rp ON rp.role_key = ar.role_key AND rp.permission_key = @PermAdminWrite
+        WHERE ur.user_id = @RepairOperatorUserId AND ur.is_active = 1
+    )
+        THROW 59635, N'TXN GUARD FAILED: repair operator pricing:admin:write grant.', 1;
 
     IF (SELECT COUNT(*) FROM @Targets AS t
         INNER JOIN pt.pricing_scenario AS ps WITH (UPDLOCK, HOLDLOCK) ON ps.scenario_id = t.scenario_id
@@ -192,9 +254,11 @@ BEGIN TRY
            ps.input_fingerprint, ps.created_by, ps.created_at, ps.deleted_at,
            ps.captured_draft_revision, ps.snapshot_contract_version
     FROM pt.pricing_scenario AS ps WITH (UPDLOCK, HOLDLOCK)
-    INNER JOIN pt.pricing_case AS pc ON pc.case_id = ps.case_id
-    WHERE pc.proposal_number IN (N'PT5A-2026-0001', N'PT5A-2026-0002', N'PT5A-2026-0003', N'PT5A-2026-0011')
-      AND ps.deleted_at IS NULL;
+    INNER JOIN @CaseScope AS cs ON cs.case_id = ps.case_id
+    WHERE ps.deleted_at IS NULL;
+
+    IF (SELECT COUNT(*) FROM @PsScopeBaseline) <> @ExpectedScenarioScopeCount
+        THROW 59636, N'TXN GUARD FAILED: scenario scope header baseline count.', 1;
 
     DECLARE @SrBaseline TABLE (
         scenario_id uniqueidentifier NOT NULL PRIMARY KEY,
@@ -236,7 +300,7 @@ BEGIN TRY
         sr.offshore_gm_ratio_snapshot,
         sr.overall_gm_ratio_snapshot
     FROM pt.scenario_result AS sr WITH (UPDLOCK, HOLDLOCK)
-    INNER JOIN @Targets AS t ON t.scenario_id = sr.scenario_id;
+    INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = sr.scenario_id;
 
     DECLARE @ResBaseline TABLE (
         scenario_resource_id uniqueidentifier NOT NULL PRIMARY KEY,
@@ -282,7 +346,7 @@ BEGIN TRY
         res.cost_rate,
         res.price_rate
     FROM pt.scenario_resource AS res WITH (UPDLOCK, HOLDLOCK)
-    INNER JOIN @Targets AS t ON t.scenario_id = res.scenario_id;
+    INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = res.scenario_id;
 
     DECLARE @SacBaseline TABLE (
         scenario_cost_id uniqueidentifier NOT NULL PRIMARY KEY,
@@ -296,35 +360,89 @@ BEGIN TRY
     INSERT INTO @SacBaseline
     SELECT sac.scenario_cost_id, sac.scenario_id, sac.cost_type_id, sac.quantity, sac.unit_cost, sac.months
     FROM pt.scenario_additional_cost AS sac WITH (UPDLOCK, HOLDLOCK)
-    INNER JOIN @Targets AS t ON t.scenario_id = sac.scenario_id;
+    INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = sac.scenario_id;
 
     DECLARE @ResourceCountBaseline TABLE (scenario_id uniqueidentifier NOT NULL PRIMARY KEY, resource_count bigint NOT NULL);
     INSERT INTO @ResourceCountBaseline
-    SELECT t.scenario_id, COUNT_BIG(res.scenario_resource_id)
-    FROM @Targets AS t
-    LEFT JOIN pt.scenario_resource AS res WITH (UPDLOCK, HOLDLOCK) ON res.scenario_id = t.scenario_id
-    GROUP BY t.scenario_id;
+    SELECT b.scenario_id, COUNT_BIG(res.scenario_resource_id)
+    FROM @PsScopeBaseline AS b
+    LEFT JOIN pt.scenario_resource AS res WITH (UPDLOCK, HOLDLOCK) ON res.scenario_id = b.scenario_id
+    GROUP BY b.scenario_id;
 
     DECLARE @CostCountBaseline TABLE (scenario_id uniqueidentifier NOT NULL PRIMARY KEY, cost_count bigint NOT NULL);
     INSERT INTO @CostCountBaseline
-    SELECT t.scenario_id, COUNT_BIG(sac.scenario_cost_id)
-    FROM @Targets AS t
-    LEFT JOIN pt.scenario_additional_cost AS sac WITH (UPDLOCK, HOLDLOCK) ON sac.scenario_id = t.scenario_id
-    GROUP BY t.scenario_id;
+    SELECT b.scenario_id, COUNT_BIG(sac.scenario_cost_id)
+    FROM @PsScopeBaseline AS b
+    LEFT JOIN pt.scenario_additional_cost AS sac WITH (UPDLOCK, HOLDLOCK) ON sac.scenario_id = b.scenario_id
+    GROUP BY b.scenario_id;
 
-    DECLARE @VfrBaseline TABLE (
-        version_number int NOT NULL PRIMARY KEY,
-        total_revenue decimal(19, 4) NULL,
-        total_cost decimal(19, 4) NULL,
-        cm_pct decimal(11, 6) NULL,
-        total_projected_gm_pct decimal(11, 6) NULL
+    DECLARE @PvBaseline TABLE (
+        version_id uniqueidentifier NOT NULL PRIMARY KEY,
+        case_id uniqueidentifier NOT NULL,
+        version_number int NOT NULL,
+        version_status nvarchar(32) NOT NULL,
+        captured_at datetime2(3) NULL,
+        captured_by uniqueidentifier NULL,
+        source_draft_id uniqueidentifier NULL,
+        captured_draft_revision nvarchar(128) NULL,
+        submitted_at datetime2(3) NULL,
+        submitted_by uniqueidentifier NULL,
+        governance_version_id uniqueidentifier NULL
     );
 
-    INSERT INTO @VfrBaseline
-    SELECT pv.version_number, vfr.total_revenue, vfr.total_cost, vfr.cm_pct, vfr.total_projected_gm_pct
+    INSERT INTO @PvBaseline
+    SELECT
+        pv.version_id,
+        pv.case_id,
+        pv.version_number,
+        pv.version_status,
+        pv.captured_at,
+        pv.captured_by,
+        pv.source_draft_id,
+        pv.captured_draft_revision,
+        pv.submitted_at,
+        pv.submitted_by,
+        pv.governance_version_id
     FROM pt.pricing_version AS pv WITH (UPDLOCK, HOLDLOCK)
-    INNER JOIN pt.version_financial_result AS vfr WITH (UPDLOCK, HOLDLOCK) ON vfr.version_id = pv.version_id
-    WHERE pv.case_id = @Case0001 AND pv.version_number IN (2, 3);
+    INNER JOIN @CaseScope AS cs ON cs.case_id = pv.case_id;
+
+    DECLARE @VfrScopeBaseline TABLE (
+        version_id uniqueidentifier NOT NULL PRIMARY KEY,
+        onshore_cost decimal(19, 4) NULL,
+        offshore_cost decimal(19, 4) NULL,
+        bench_cost decimal(19, 4) NULL,
+        additional_cost decimal(19, 4) NULL,
+        ip_product_cost decimal(19, 4) NULL,
+        ip_product_revenue decimal(19, 4) NULL,
+        total_cost decimal(19, 4) NULL,
+        total_revenue decimal(19, 4) NULL,
+        cm_pct decimal(11, 6) NULL,
+        projected_onshore_gm_pct decimal(11, 6) NULL,
+        projected_offshore_gm_pct decimal(11, 6) NULL,
+        total_projected_gm_pct decimal(11, 6) NULL,
+        calculator_revision nvarchar(64) NULL,
+        calculated_at datetime2(3) NULL
+    );
+
+    INSERT INTO @VfrScopeBaseline
+    SELECT
+        vfr.version_id,
+        vfr.onshore_cost,
+        vfr.offshore_cost,
+        vfr.bench_cost,
+        vfr.additional_cost,
+        vfr.ip_product_cost,
+        vfr.ip_product_revenue,
+        vfr.total_cost,
+        vfr.total_revenue,
+        vfr.cm_pct,
+        vfr.projected_onshore_gm_pct,
+        vfr.projected_offshore_gm_pct,
+        vfr.total_projected_gm_pct,
+        vfr.calculator_revision,
+        vfr.calculated_at
+    FROM pt.version_financial_result AS vfr WITH (UPDLOCK, HOLDLOCK)
+    INNER JOIN @PvBaseline AS pb ON pb.version_id = vfr.version_id;
 
     DECLARE @RepairAudit TABLE (
         scenario_id uniqueidentifier NOT NULL PRIMARY KEY,
@@ -355,6 +473,14 @@ BEGIN TRY
     IF @@ROWCOUNT <> @ExpectedTargetCount
         THROW 59638, N'Audit insert row count mismatch.', 1;
 
+    IF (
+        SELECT COUNT(*)
+        FROM pt.case_event AS ce
+        INNER JOIN @RepairAudit AS r ON r.audit_event_id = ce.event_id
+        WHERE ce.event_type = N'OperatorDataRepair' AND ce.actor_user_id = @RepairOperatorUserId
+    ) <> @ExpectedTargetCount
+        THROW 59638, N'Audit verification by event_id failed before update.', 1;
+
     UPDATE ps SET ps.scenario_kind = @NewScenarioKind
     FROM pt.pricing_scenario AS ps
     INNER JOIN @Targets AS t ON t.scenario_id = ps.scenario_id
@@ -364,6 +490,22 @@ BEGIN TRY
         THROW 59639, N'UPDATE row count mismatch.', 1;
 
     /* --- Post-update verification --- */
+    IF (
+        SELECT COUNT(*)
+        FROM pt.pricing_scenario AS ps
+        INNER JOIN @PinnedTargets AS pt ON pt.scenario_id = ps.scenario_id
+        WHERE ps.scenario_kind = @NewScenarioKind AND ps.deleted_at IS NULL
+    ) <> @ExpectedTargetCount
+        THROW 59640, N'Post-update failed: pinned targets must be LegacyBase.', 1;
+
+    IF (
+        SELECT COUNT(*)
+        FROM pt.pricing_scenario AS ps
+        INNER JOIN @CaseScope AS cs ON cs.case_id = ps.case_id
+        WHERE ps.scenario_kind = @NewScenarioKind AND ps.deleted_at IS NULL
+    ) <> @ExpectedTargetCount
+        THROW 59640, N'Post-update failed: LegacyBase count in scope.', 1;
+
     IF EXISTS (
         SELECT b.scenario_id, b.case_id, b.draft_id, b.scenario_name, b.input_fingerprint, b.created_by, b.created_at,
                b.deleted_at, b.captured_draft_revision, b.snapshot_contract_version
@@ -371,7 +513,8 @@ BEGIN TRY
         INNER JOIN pt.pricing_scenario AS ps ON ps.scenario_id = b.scenario_id
         WHERE ps.case_id <> b.case_id OR ps.draft_id <> b.draft_id OR ps.scenario_name <> b.scenario_name
            OR ps.input_fingerprint <> b.input_fingerprint OR ps.created_by <> b.created_by OR ps.created_at <> b.created_at
-           OR (ps.deleted_at IS NULL) <> (b.deleted_at IS NULL)
+           OR (ps.deleted_at IS NULL AND b.deleted_at IS NOT NULL)
+           OR (ps.deleted_at IS NOT NULL AND b.deleted_at IS NULL)
            OR (ps.deleted_at IS NOT NULL AND b.deleted_at IS NOT NULL AND ps.deleted_at <> b.deleted_at)
            OR (ps.captured_draft_revision IS NULL AND b.captured_draft_revision IS NOT NULL)
            OR (ps.captured_draft_revision IS NOT NULL AND b.captured_draft_revision IS NULL)
@@ -379,8 +522,17 @@ BEGIN TRY
            OR (ps.snapshot_contract_version IS NULL AND b.snapshot_contract_version IS NOT NULL)
            OR (ps.snapshot_contract_version IS NOT NULL AND b.snapshot_contract_version IS NULL)
            OR (ps.snapshot_contract_version IS NOT NULL AND b.snapshot_contract_version IS NOT NULL AND ps.snapshot_contract_version <> b.snapshot_contract_version)
+           OR ps.scenario_kind <> @NewScenarioKind
     )
         THROW 59641, N'Post-update failed: target pricing_scenario columns changed besides scenario_kind.', 1;
+
+    IF (
+        SELECT COUNT(*)
+        FROM pt.pricing_scenario AS ps
+        INNER JOIN @CaseScope AS cs ON cs.case_id = ps.case_id
+        WHERE ps.deleted_at IS NULL
+    ) <> @ExpectedScenarioScopeCount
+        THROW 59651, N'Post-update failed: scenario header count in scope changed.', 1;
 
     IF EXISTS (
         SELECT b.scenario_id, b.case_id, b.draft_id, b.scenario_name, b.scenario_kind, b.input_fingerprint,
@@ -391,15 +543,17 @@ BEGIN TRY
         SELECT ps.scenario_id, ps.case_id, ps.draft_id, ps.scenario_name, ps.scenario_kind, ps.input_fingerprint,
                ps.created_by, ps.created_at, ps.deleted_at, ps.captured_draft_revision, ps.snapshot_contract_version
         FROM pt.pricing_scenario AS ps
-        INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = ps.scenario_id
-        WHERE ps.scenario_id NOT IN (SELECT scenario_id FROM @Targets)
+        INNER JOIN @CaseScope AS cs ON cs.case_id = ps.case_id
+        WHERE ps.deleted_at IS NULL
+          AND ps.scenario_id NOT IN (SELECT scenario_id FROM @Targets)
     )
     OR EXISTS (
         SELECT ps.scenario_id, ps.case_id, ps.draft_id, ps.scenario_name, ps.scenario_kind, ps.input_fingerprint,
                ps.created_by, ps.created_at, ps.deleted_at, ps.captured_draft_revision, ps.snapshot_contract_version
         FROM pt.pricing_scenario AS ps
-        INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = ps.scenario_id
-        WHERE ps.scenario_id NOT IN (SELECT scenario_id FROM @Targets)
+        INNER JOIN @CaseScope AS cs ON cs.case_id = ps.case_id
+        WHERE ps.deleted_at IS NULL
+          AND ps.scenario_id NOT IN (SELECT scenario_id FROM @Targets)
         EXCEPT
         SELECT b.scenario_id, b.case_id, b.draft_id, b.scenario_name, b.scenario_kind, b.input_fingerprint,
                b.created_by, b.created_at, b.deleted_at, b.captured_draft_revision, b.snapshot_contract_version
@@ -420,7 +574,7 @@ BEGIN TRY
                sr.calculated_at, sr.is_renewal_snapshot, sr.cola_fraction_snapshot, sr.project_vertical_snapshot,
                sr.onshore_gm_ratio_snapshot, sr.offshore_gm_ratio_snapshot, sr.overall_gm_ratio_snapshot
         FROM pt.scenario_result AS sr
-        INNER JOIN @Targets AS t ON t.scenario_id = sr.scenario_id
+        INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = sr.scenario_id
     )
     OR EXISTS (
         SELECT sr.scenario_id, sr.hours_per_month, sr.bench_loading_pct, sr.discount_pct, sr.currency_code,
@@ -428,7 +582,7 @@ BEGIN TRY
                sr.calculated_at, sr.is_renewal_snapshot, sr.cola_fraction_snapshot, sr.project_vertical_snapshot,
                sr.onshore_gm_ratio_snapshot, sr.offshore_gm_ratio_snapshot, sr.overall_gm_ratio_snapshot
         FROM pt.scenario_result AS sr
-        INNER JOIN @Targets AS t ON t.scenario_id = sr.scenario_id
+        INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = sr.scenario_id
         EXCEPT
         SELECT scenario_id, hours_per_month, bench_loading_pct, discount_pct, currency_code, calculation_revision,
                total_cost, total_revenue, cm_pct, projected_gm_pct, calculated_at,
@@ -436,7 +590,7 @@ BEGIN TRY
                onshore_gm_ratio_snapshot, offshore_gm_ratio_snapshot, overall_gm_ratio_snapshot
         FROM @SrBaseline
     )
-        THROW 59642, N'Post-update failed: scenario_result row changed.', 1;
+        THROW 59642, N'Post-update failed: scenario_result row changed in scope.', 1;
 
     IF EXISTS (
         SELECT scenario_resource_id, scenario_id, source_draft_resource_id, delivery_side, category_snapshot, role_ref,
@@ -449,7 +603,7 @@ BEGIN TRY
                res.unused_capacity_covered, res.original_cost_rate, res.original_price_rate, res.rate_source_ref,
                res.experience_snapshot, res.location_type, res.notes, res.rate_currency, res.cost_rate, res.price_rate
         FROM pt.scenario_resource AS res
-        INNER JOIN @Targets AS t ON t.scenario_id = res.scenario_id
+        INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = res.scenario_id
     )
     OR EXISTS (
         SELECT res.scenario_resource_id, res.scenario_id, res.source_draft_resource_id, res.delivery_side,
@@ -457,71 +611,104 @@ BEGIN TRY
                res.unused_capacity_covered, res.original_cost_rate, res.original_price_rate, res.rate_source_ref,
                res.experience_snapshot, res.location_type, res.notes, res.rate_currency, res.cost_rate, res.price_rate
         FROM pt.scenario_resource AS res
-        INNER JOIN @Targets AS t ON t.scenario_id = res.scenario_id
+        INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = res.scenario_id
         EXCEPT
         SELECT scenario_resource_id, scenario_id, source_draft_resource_id, delivery_side, category_snapshot, role_ref,
                people, months, billability_pct, unused_capacity_covered, original_cost_rate, original_price_rate,
                rate_source_ref, experience_snapshot, location_type, notes, rate_currency, cost_rate, price_rate
         FROM @ResBaseline
     )
-        THROW 59643, N'Post-update failed: scenario_resource snapshot changed.', 1;
+        THROW 59643, N'Post-update failed: scenario_resource snapshot changed in scope.', 1;
 
     IF EXISTS (
         SELECT scenario_cost_id, scenario_id, cost_type_id, quantity, unit_cost, months FROM @SacBaseline
         EXCEPT
         SELECT sac.scenario_cost_id, sac.scenario_id, sac.cost_type_id, sac.quantity, sac.unit_cost, sac.months
         FROM pt.scenario_additional_cost AS sac
-        INNER JOIN @Targets AS t ON t.scenario_id = sac.scenario_id
+        INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = sac.scenario_id
     )
     OR EXISTS (
         SELECT sac.scenario_cost_id, sac.scenario_id, sac.cost_type_id, sac.quantity, sac.unit_cost, sac.months
         FROM pt.scenario_additional_cost AS sac
-        INNER JOIN @Targets AS t ON t.scenario_id = sac.scenario_id
+        INNER JOIN @PsScopeBaseline AS b ON b.scenario_id = sac.scenario_id
         EXCEPT
         SELECT scenario_cost_id, scenario_id, cost_type_id, quantity, unit_cost, months FROM @SacBaseline
     )
-        THROW 59644, N'Post-update failed: scenario_additional_cost snapshot changed.', 1;
+        THROW 59644, N'Post-update failed: scenario_additional_cost snapshot changed in scope.', 1;
 
     IF EXISTS (
         SELECT b.scenario_id, COUNT_BIG(res.scenario_resource_id) AS resource_count
-        FROM @Targets AS b
+        FROM @PsScopeBaseline AS b
         LEFT JOIN pt.scenario_resource AS res ON res.scenario_id = b.scenario_id
         GROUP BY b.scenario_id
         EXCEPT
         SELECT scenario_id, resource_count FROM @ResourceCountBaseline
     )
-        THROW 59652, N'Post-update failed: scenario_resource_id counts changed.', 1;
+        THROW 59652, N'Post-update failed: scenario_resource_id counts changed in scope.', 1;
 
     IF EXISTS (
         SELECT b.scenario_id, COUNT_BIG(sac.scenario_cost_id) AS cost_count
-        FROM @Targets AS b
+        FROM @PsScopeBaseline AS b
         LEFT JOIN pt.scenario_additional_cost AS sac ON sac.scenario_id = b.scenario_id
         GROUP BY b.scenario_id
         EXCEPT
         SELECT scenario_id, cost_count FROM @CostCountBaseline
     )
-        THROW 59653, N'Post-update failed: scenario_cost_id counts changed.', 1;
+        THROW 59653, N'Post-update failed: scenario_cost_id counts changed in scope.', 1;
 
     IF EXISTS (
-        SELECT version_number, total_revenue, total_cost, cm_pct, total_projected_gm_pct FROM @VfrBaseline
+        SELECT version_id, case_id, version_number, version_status, captured_at, captured_by, source_draft_id,
+               captured_draft_revision, submitted_at, submitted_by, governance_version_id
+        FROM @PvBaseline
         EXCEPT
-        SELECT pv.version_number, vfr.total_revenue, vfr.total_cost, vfr.cm_pct, vfr.total_projected_gm_pct
+        SELECT pv.version_id, pv.case_id, pv.version_number, pv.version_status, pv.captured_at, pv.captured_by,
+               pv.source_draft_id, pv.captured_draft_revision, pv.submitted_at, pv.submitted_by, pv.governance_version_id
         FROM pt.pricing_version AS pv
-        INNER JOIN pt.version_financial_result AS vfr ON vfr.version_id = pv.version_id
-        WHERE pv.case_id = @Case0001 AND pv.version_number IN (2, 3)
+        INNER JOIN @CaseScope AS cs ON cs.case_id = pv.case_id
     )
     OR EXISTS (
-        SELECT pv.version_number, vfr.total_revenue, vfr.total_cost, vfr.cm_pct, vfr.total_projected_gm_pct
+        SELECT pv.version_id, pv.case_id, pv.version_number, pv.version_status, pv.captured_at, pv.captured_by,
+               pv.source_draft_id, pv.captured_draft_revision, pv.submitted_at, pv.submitted_by, pv.governance_version_id
         FROM pt.pricing_version AS pv
-        INNER JOIN pt.version_financial_result AS vfr ON vfr.version_id = pv.version_id
-        WHERE pv.case_id = @Case0001 AND pv.version_number IN (2, 3)
+        INNER JOIN @CaseScope AS cs ON cs.case_id = pv.case_id
         EXCEPT
-        SELECT version_number, total_revenue, total_cost, cm_pct, total_projected_gm_pct FROM @VfrBaseline
+        SELECT version_id, case_id, version_number, version_status, captured_at, captured_by, source_draft_id,
+               captured_draft_revision, submitted_at, submitted_by, governance_version_id
+        FROM @PvBaseline
     )
-        THROW 59647, N'Post-update failed: PT5A-0001 V2/V3 official financials changed.', 1;
+        THROW 59655, N'Post-update failed: pricing_version rows in proposal scope changed.', 1;
+
+    IF EXISTS (
+        SELECT version_id, onshore_cost, offshore_cost, bench_cost, additional_cost, ip_product_cost, ip_product_revenue,
+               total_cost, total_revenue, cm_pct, projected_onshore_gm_pct, projected_offshore_gm_pct,
+               total_projected_gm_pct, calculator_revision, calculated_at
+        FROM @VfrScopeBaseline
+        EXCEPT
+        SELECT vfr.version_id, vfr.onshore_cost, vfr.offshore_cost, vfr.bench_cost, vfr.additional_cost,
+               vfr.ip_product_cost, vfr.ip_product_revenue, vfr.total_cost, vfr.total_revenue, vfr.cm_pct,
+               vfr.projected_onshore_gm_pct, vfr.projected_offshore_gm_pct, vfr.total_projected_gm_pct,
+               vfr.calculator_revision, vfr.calculated_at
+        FROM pt.version_financial_result AS vfr
+        INNER JOIN @PvBaseline AS pb ON pb.version_id = vfr.version_id
+    )
+    OR EXISTS (
+        SELECT vfr.version_id, vfr.onshore_cost, vfr.offshore_cost, vfr.bench_cost, vfr.additional_cost,
+               vfr.ip_product_cost, vfr.ip_product_revenue, vfr.total_cost, vfr.total_revenue, vfr.cm_pct,
+               vfr.projected_onshore_gm_pct, vfr.projected_offshore_gm_pct, vfr.total_projected_gm_pct,
+               vfr.calculator_revision, vfr.calculated_at
+        FROM pt.version_financial_result AS vfr
+        INNER JOIN @PvBaseline AS pb ON pb.version_id = vfr.version_id
+        EXCEPT
+        SELECT version_id, onshore_cost, offshore_cost, bench_cost, additional_cost, ip_product_cost, ip_product_revenue,
+               total_cost, total_revenue, cm_pct, projected_onshore_gm_pct, projected_offshore_gm_pct,
+               total_projected_gm_pct, calculator_revision, calculated_at
+        FROM @VfrScopeBaseline
+    )
+        THROW 59647, N'Post-update failed: version_financial_result rows in proposal scope changed.', 1;
 
     IF (
-        SELECT COUNT(*) FROM pt.case_event AS ce
+        SELECT COUNT(*)
+        FROM pt.case_event AS ce
         INNER JOIN @RepairAudit AS r ON r.audit_event_id = ce.event_id
         WHERE ce.event_type = N'OperatorDataRepair' AND ce.actor_user_id = @RepairOperatorUserId
     ) <> @ExpectedTargetCount
@@ -529,7 +716,10 @@ BEGIN TRY
 
     SELECT N'pre_commit_verification' AS section,
            @Execute AS execute_flag,
-           (SELECT COUNT(*) FROM pt.pricing_scenario WHERE scenario_kind = @NewScenarioKind AND scenario_id IN (SELECT scenario_id FROM @Targets)) AS legacy_base_targets,
+           @ExpectedScenarioScopeCount AS scenario_headers_in_scope,
+           (SELECT COUNT(*) FROM pt.pricing_scenario AS ps
+            INNER JOIN @PinnedTargets AS pt ON pt.scenario_id = ps.scenario_id
+            WHERE ps.scenario_kind = @NewScenarioKind) AS pinned_legacy_base_targets,
            (SELECT STRING_AGG(CAST(audit_event_id AS nvarchar(36)), N', ') FROM @RepairAudit) AS audit_event_ids;
 
     IF @Execute = 1

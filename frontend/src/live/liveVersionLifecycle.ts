@@ -35,6 +35,20 @@ export function mapCapturedVersionState(versionStatus: string | null | undefined
   return raw;
 }
 
+/** Editable working-draft workspace states (includes in-progress captured cohabitation). */
+export function isWorkingDraftDisplayState(state: string | null | undefined): boolean {
+  const s = (state ?? '').trim();
+  return s === 'Draft' || s === 'Working Draft' || s === 'Provisional';
+}
+
+export function isCurrentWorkingDraftVersion(
+  versionNumber: number,
+  versionState: string,
+  workingN: number,
+): boolean {
+  return versionNumber === workingN && isWorkingDraftDisplayState(versionState);
+}
+
 function draftWorkspaceTouched(on: ResourceRow[], off: ResourceRow[], costs: OdcRow[]): boolean {
   if (on.length > 0 || off.length > 0) return true;
   return costs.some((row) =>
@@ -120,8 +134,7 @@ export function buildVersionDropdownOptions(
   workingN: number,
 ): VersionDropdownOption[] {
   return pricingCase.vs.map((ver) => {
-    const isCurrentDraft =
-      ver.n === workingN && (ver.state === 'Draft' || ver.state === 'Working Draft');
+    const isCurrentDraft = isCurrentWorkingDraftVersion(ver.n, ver.state, workingN);
     const role = isCurrentDraft ? 'current draft' : 'historical';
     return {
       n: ver.n,
@@ -168,8 +181,13 @@ export function assemblePricingVersions(input: {
       const top = sorted[sorted.length - 1];
       const topState = mapCapturedVersionState(top.version_status);
       if (topState === 'Draft') {
+        const capturedStatus = (sorted[sorted.length - 1]?.version_status ?? '').trim();
+        const workingState =
+          capturedStatus === 'Provisional' ? 'Working Draft' : 'Draft';
         return stubs.map((stub) =>
-          stub.n === maxCaptured ? { ...stub, on, off, odc: costs } : stub,
+          stub.n === maxCaptured
+            ? { ...stub, state: workingState, on, off, odc: costs }
+            : stub,
         );
       }
       const logicalAfterRework = maxCaptured + 1;
@@ -247,7 +265,11 @@ export function resolveOpenVersionNumber(input: {
   const { assembled, draftStatus, logicalWorkingVersionNumber, preferredVersion, preserveWorkingVersion, previousOpenVersion } =
     input;
   const assembledNums = new Set(assembled.map((v) => v.n));
-  if (preserveWorkingVersion && previousOpenVersion != null && assembledNums.has(previousOpenVersion)) {
+  if (
+    preserveWorkingVersion === true &&
+    previousOpenVersion != null &&
+    assembledNums.has(previousOpenVersion)
+  ) {
     return previousOpenVersion;
   }
   if (preferredVersion != null && assembledNums.has(preferredVersion)) {

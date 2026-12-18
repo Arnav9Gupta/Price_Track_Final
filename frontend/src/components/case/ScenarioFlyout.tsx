@@ -2,7 +2,16 @@ import { useEffect, useMemo, useRef } from 'react';
 import { VALUE_POLICY } from '../../domain/constants';
 import { esc, fT, money, pc } from '../../domain/format';
 import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
-import { costOk, canEditCase, revOk, demoRateEditable, canEditLiveRateFields } from '../../domain/permissions';
+import {
+  activeWorkingVersionNumber,
+  canEditCase,
+  canEditLiveRateFields,
+  canEditSimulationStaging,
+  costOk,
+  demoRateEditable,
+  latest,
+  revOk,
+} from '../../domain/permissions';
 import { applyDemoRateFieldChange } from '../../live/liveRateInput';
 import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
 import {
@@ -27,6 +36,7 @@ import { useOpenCase, usePreview } from '../../preview/PreviewContext';
 import {
   applyScenario,
   deleteScenarioAt,
+  openCaseWork,
   saveScenario,
 } from '../../preview/previewActions';
 import type { AppDatabase, DemoUser, ScenarioEntry } from '../../domain/types';
@@ -129,7 +139,14 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   }, [mode, stagingShownIndex, stagingFinancialSig, liveActions, stagingLiveWork]);
 
   if (!open || !ui.work || !c || !v) return null;
-  const editable = canEditCase(c, user, ui.open!.v, mode, liveCaseBundle);
+  const workingN = mode === 'live' ? activeWorkingVersionNumber(c, liveCaseBundle) : latest(c).n;
+  const workingVer =
+    mode === 'live' ? c.vs.find((x) => x.n === workingN) ?? c.vs[c.vs.length - 1] : latest(c);
+  const committedWork =
+    mode === 'live' && workingVer ? openCaseWork(c, workingVer) : ui.work;
+  const simulationEditable =
+    mode === 'live' ? canEditSimulationStaging(c, user, liveCaseBundle) : canEditCase(c, user, ui.open!.v, mode, liveCaseBundle);
+  const editable = simulationEditable;
   const base =
     mode === 'live'
       ? v.baseScenarioMissing || v.baseScenarioDeleted
@@ -147,7 +164,9 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   const work = ui.work;
   const editingCurrentDraft = shown === -2;
   const stagingWork =
-    mode === 'live' && editingCurrentDraft ? (ui.scenarioStagingWork ?? work) : work;
+    mode === 'live' && editingCurrentDraft
+      ? (ui.scenarioStagingWork ?? committedWork)
+      : work;
   const current =
     mode === 'live'
       ? currentDraftScenarioResult(liveCaseBundle?.financial ?? null)
@@ -155,6 +174,11 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   const comparePayload = liveCaseBundle?.scenarios?.compare;
   const currentRowResult = useMemo(() => {
     if (mode === 'live') {
+      const stagedActive = editingCurrentDraft && ui.scenarioStagingWork;
+      if (stagedActive && liveCaseBundle?.financial) {
+        const fromStaging = financialToResult(liveCaseBundle.financial as import('../../live/apiTypes').ApiFinancialPreview);
+        if (fromStaging.cost != null || fromStaging.rev != null || fromStaging.cm != null) return fromStaging;
+      }
       const enginePreview = liveCaseBundle?.scenarios?.currentDraftEnginePreview;
       if (enginePreview) {
         const fromEngine = financialToResult(enginePreview as import('../../live/apiTypes').ApiFinancialPreview);
@@ -162,7 +186,14 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       }
     }
     return current;
-  }, [mode, liveCaseBundle?.scenarios?.currentDraftEnginePreview, current]);
+  }, [
+    mode,
+    editingCurrentDraft,
+    ui.scenarioStagingWork,
+    liveCaseBundle?.financial,
+    liveCaseBundle?.scenarios?.currentDraftEnginePreview,
+    current,
+  ]);
   const fpBasis = editingCurrentDraft && mode === 'live' ? stagingWork : work;
   const fpCurrent = scenarioFingerprint(makeScenario(c, v, fpBasis).inputs);
   const draftFinancialBlockers =
@@ -198,7 +229,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
 
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
     if (mode === 'live' && !editingCurrentDraft) return;
-    const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+    const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWork)) : work;
     const next = { ...base, on: [...base.on], off: [...base.off] };
     const arr = side === 'Onshore' ? next.on : next.off;
     let row = { ...arr[index] } as (typeof arr)[0];
@@ -231,7 +262,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       }
       if (scenarioBusy.current) return;
       scenarioBusy.current = true;
-      void liveActions.saveScenarioCapture(stagingWork).finally(() => {
+      void liveActions.saveScenarioCapture(stagingWork, committedWork).finally(() => {
         scenarioBusy.current = false;
       });
       return;
@@ -264,7 +295,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       if (
         (await ask(
           'Apply scenario',
-          `Apply ${label} to the Working Draft? Save is separate — resource rows change only after Apply.`,
+          `Apply ${label} to the Working Draft? This replaces resources and saves the working draft immediately.`,
           [
             { label: 'Cancel', value: 'n' },
             { label: 'Apply', value: 'y', className: 'p' },
@@ -532,7 +563,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                         setUi({
                           scenarioShown: opening ? { caseId: c.id, version: v.n, index: -2 } : null,
                           ...(opening && mode === 'live'
-                            ? { scenarioStagingWork: ui.scenarioStagingWork ?? clone(work) }
+                            ? { scenarioStagingWork: ui.scenarioStagingWork ?? clone(committedWork) }
                             : { scenarioStagingWork: null }),
                         });
                       }}
@@ -568,11 +599,11 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     {editable || demoRateEditable(c, ui.open!.v) ? 'Editable' : 'Read-only'}
                   </span>
                   {editable && (
-                    <button type="button" className="btn sm" onClick={save}>
+                    <button type="button" className="btn sm p" onClick={save}>
                       Save Scenario
                     </button>
                   )}
-                  {ui.scenarioStagingWork && mode === 'live' && (
+                  {editable && ui.scenarioStagingWork && mode === 'live' && (
                     <span className="bd wa" role="status">
                       Unsaved scenario edits (not applied)
                     </span>
@@ -586,24 +617,24 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     rows={stagingWork.on}
                     work={stagingWork}
                     editable={editable}
-                    demoRateEd={canEditLiveRateFields(c, user, ui.open!.v, mode, liveCaseBundle)}
+                    demoRateEd={canEditLiveRateFields(c, user, workingN, mode, liveCaseBundle)}
                     liveEstimationDropdowns={mode === 'live'}
                     liveRoleText={false}
                     user={user}
                     db={db}
                     onChange={editRow}
                     onAdd={() => {
-                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWork)) : work;
                       touchStagingResources(addResourceRow(base, 'Onshore'));
                     }}
                     onDup={(i) => {
-                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWork)) : work;
                       const next = { ...base, on: [...base.on] };
                       next.on.splice(i + 1, 0, { ...clone(base.on[i]), id: newRowId() });
                       touchStagingResources(next);
                     }}
                     onDel={(i) => {
-                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWork)) : work;
                       touchStagingResources({ ...base, on: base.on.filter((_, j) => j !== i) });
                     }}
                   />
@@ -614,24 +645,24 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     rows={stagingWork.off}
                     work={stagingWork}
                     editable={editable}
-                    demoRateEd={canEditLiveRateFields(c, user, ui.open!.v, mode, liveCaseBundle)}
+                    demoRateEd={canEditLiveRateFields(c, user, workingN, mode, liveCaseBundle)}
                     liveEstimationDropdowns={mode === 'live'}
                     liveRoleText={false}
                     user={user}
                     db={db}
                     onChange={editRow}
                     onAdd={() => {
-                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWork)) : work;
                       touchStagingResources(addResourceRow(base, 'Offshore'));
                     }}
                     onDup={(i) => {
-                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWork)) : work;
                       const next = { ...base, off: [...base.off] };
                       next.off.splice(i + 1, 0, { ...clone(base.off[i]), id: newRowId() });
                       touchStagingResources(next);
                     }}
                     onDel={(i) => {
-                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWork)) : work;
                       touchStagingResources({ ...base, off: base.off.filter((_, j) => j !== i) });
                     }}
                   />
@@ -645,7 +676,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     pending={
                       mode === 'live'
                         ? !!ui.scenarioStagingWork &&
-                          JSON.stringify(ui.scenarioStagingWork.odc) !== JSON.stringify(work.odc)
+                          JSON.stringify(ui.scenarioStagingWork.odc) !== JSON.stringify(committedWork.odc)
                         : !!ui.additionalDraft && JSON.stringify(ui.additionalDraft) !== JSON.stringify(work.odc)
                     }
                     user={user}
@@ -653,7 +684,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     onToggle={() => setUi({ additionalExpanded: !ui.additionalExpanded })}
                     onField={(index, key, value) => {
                       if (mode === 'live') {
-                        const base = ui.scenarioStagingWork ?? clone(work);
+                        const base = ui.scenarioStagingWork ?? clone(committedWork);
                         const odc = clone(base.odc);
                         (odc[index] as Record<string, string>)[key] = value;
                         setUi({ scenarioStagingWork: { ...base, odc } });

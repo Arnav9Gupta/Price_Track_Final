@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { assemblePricingVersions, mapCapturedVersionState } from './liveVersionLifecycle';
+import {
+  assemblePricingVersions,
+  buildVersionDropdownOptions,
+  mapCapturedVersionState,
+  resolveOpenVersionNumber,
+} from './liveVersionLifecycle';
 import { odcDefaults } from '../domain/odc';
 import { latest } from '../domain/permissions';
 import type { ApiPricingVersion } from './apiTypes';
@@ -111,6 +116,41 @@ describe('pricing version lifecycle', () => {
     expect(vs).toHaveLength(1);
     expect(vs[0].n).toBe(1);
     expect(vs[0].on).toHaveLength(1);
-    expect(vs[0].state).toBe('Draft');
+    expect(vs[0].state).toBe('Working Draft');
+  });
+
+  it('labels Provisional cohabiting V1 as current draft in the dropdown', () => {
+    const vs = [
+      {
+        n: 1,
+        state: 'Working Draft',
+        on: [],
+        off: [],
+        bench: 0,
+        by: '—',
+        ts: '',
+        savedSig: null,
+        savedRes: null,
+        odc: odcDefaults(),
+      },
+    ];
+    const opts = buildVersionDropdownOptions({ vs } as import('../domain/types').PricingCase, 1);
+    expect(opts[0]?.isCurrentDraft).toBe(true);
+    expect(opts[0]?.label).toContain('current draft');
+  });
+
+  it('opens logical working version instead of stale previous selection', () => {
+    const assembled = [
+      { n: 1, state: 'Working Draft' },
+      { n: 2, state: 'Draft' },
+    ] as import('../domain/types').Version[];
+    const openN = resolveOpenVersionNumber({
+      assembled,
+      draftStatus: 'Editable',
+      logicalWorkingVersionNumber: 1,
+      previousOpenVersion: 2,
+      preserveWorkingVersion: false,
+    });
+    expect(openN).toBe(1);
   });
 });

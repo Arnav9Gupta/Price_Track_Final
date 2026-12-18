@@ -273,7 +273,8 @@ def test_view_edit_persistence_and_incomplete_legacy_guards():
 def test_delete_protects_base_applied_current():
     s=Store();v=create(s);id=v['scenario_id'];s.headers[id]['scenario_kind']='Base'
     with pytest.raises(HTTPException):svc(s).delete(s.case,id,v['revision'])
-    with pytest.raises(HTTPException):svc(s).apply(s.case,id,v['revision'])
+    applied=svc(s).apply(s.case,id,v['revision'])
+    assert applied['status']=='applied'
     s.headers[id]['scenario_kind']='Saved';s.state['draft']['applied_scenario_id']=id
     with pytest.raises(HTTPException):svc(s).delete(s.case,id,v['revision'])
     s.state['draft']['applied_scenario_id']=None;svc(s).delete(s.case,id,v['revision'])

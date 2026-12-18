@@ -5,7 +5,12 @@ import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
 import { costOk, canEditCase, revOk, demoRateEditable, canEditLiveRateFields } from '../../domain/permissions';
 import { applyDemoRateFieldChange } from '../../live/liveRateInput';
 import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
-import { currentDraftScenarioResult, formatScenarioMetric } from '../../live/liveScenarioMappers';
+import {
+  currentDraftScenarioResult,
+  financialToResult,
+  formatScenarioMetric,
+  scenarioPreviewFromCompareSide,
+} from '../../live/liveScenarioMappers';
 import { displayScenarioLabel } from '../../live/liveScenarioNaming';
 import {
   normalizeScenarioCompareSelection,
@@ -27,8 +32,13 @@ import {
 } from '../../preview/previewActions';
 import type { AppDatabase, DemoUser, ScenarioEntry } from '../../domain/types';
 import { scenarioComparisonRows } from './scenarioUi';
-import { liveCompareSourceNote, liveScenarioComparisonRows } from './scenarioUi.live';
+import { liveScenarioComparisonRows } from './scenarioUi.live';
 import { describeSnapshotFinancialUnavailable } from '../../live/liveScenarioFinancial';
+import {
+  scenarioSnapshotApplyReady,
+  userFacingScenarioBlockers,
+  userFacingScenarioWarnings,
+} from '../../live/liveScenarioUserMessages';
 import { ResourceTable } from './ResourceTable';
 import { AdditionalCosts } from './AdditionalCosts';
 import { clone } from '../../domain/format';
@@ -117,6 +127,20 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     mode === 'live'
       ? currentDraftScenarioResult(liveCaseBundle?.financial ?? null)
       : scenarioResult(c, v, work);
+  const comparePayload = liveCaseBundle?.scenarios?.compare;
+  const currentRowResult = useMemo(() => {
+    if (mode !== 'live' || !comparePayload) return current;
+    const side =
+      compare.from === 'current'
+        ? comparePayload.left
+        : compare.to === 'current'
+          ? comparePayload.right
+          : null;
+    if (!side) return current;
+    const fromEngine = financialToResult(scenarioPreviewFromCompareSide(side));
+    if (fromEngine.cost != null || fromEngine.rev != null || fromEngine.cm != null) return fromEngine;
+    return current;
+  }, [mode, comparePayload, compare.from, compare.to, current]);
   const fpBasis = editingCurrentDraft && mode === 'live' ? stagingWork : work;
   const fpCurrent = scenarioFingerprint(makeScenario(c, v, fpBasis).inputs);
   const draftFinancialBlockers =
@@ -132,7 +156,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       : [];
     const cmSource = editingCurrentDraft ? stagingWork : work;
     const cm = resolveLiveOverallCmForWarning(c, v, cmSource, db, liveCaseBundle?.financial ?? null);
-    return liveFinancialWarningsForDisplay(raw, cm);
+    return userFacingScenarioWarnings(liveFinancialWarningsForDisplay(raw, cm));
   }, [mode, liveCaseBundle?.financial, c, v, editingCurrentDraft, stagingWork, work, db]);
 
   const scenarioLowCmWarning =
@@ -236,6 +260,10 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       ui.appliedScenario.version === v.n &&
       (index === -1 ? ui.appliedScenario.id === 'base' : ui.appliedScenario.id === snap.scenarioId);
     const active = fpCurrent === scenarioFingerprint(snap.inputs) && (index === -1 ? applied || !ui.appliedScenario : applied);
+    const applyEligible =
+      mode === 'live'
+        ? editable && scenarioSnapshotApplyReady(snap)
+        : editable && (index >= 0 || (index === -1 && Boolean(base)));
     return (
       <tr key={name} className={shown === index ? 'scenario-active' : ''}>
         <td>
@@ -269,15 +297,17 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
           >
             {shown === index ? '▾' : '▸'} View
           </button>{' '}
+          {applyEligible ? (
+            active ? (
+              <span className="bd ok">Applied</span>
+            ) : (
+              <button type="button" className="btn sm" onClick={() => applyIndex(index)}>
+                Apply
+              </button>
+            )
+          ) : null}{' '}
           {editable && index >= 0 && (
             <>
-              {active ? (
-                <span className="bd ok">Applied</span>
-              ) : (
-                <button type="button" className="btn sm" onClick={() => applyIndex(index)}>
-                  Apply
-                </button>
-              )}{' '}
               <button
                 type="button"
                 className="btn sm d"
@@ -313,16 +343,12 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
               </button>
             </>
           )}
-          {editable && index === -1 && base && mode !== 'live' && (
-            <>{active ? <span className="bd ok">Applied</span> : <button type="button" className="btn sm" onClick={() => applyIndex(-1)}>Apply</button>}</>
-          )}
         </td>
       </tr>
     );
   };
 
-  const comparePayload = liveCaseBundle?.scenarios?.compare;
-  const compareBlockers = comparePayload?.comparison_blockers ?? [];
+  const compareBlockers = userFacingScenarioBlockers(comparePayload?.comparison_blockers ?? []);
   const compareFinancialNote =
     mode === 'live' && compareBlockers.length
       ? describeSnapshotFinancialUnavailable(compareBlockers)
@@ -381,13 +407,13 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
           ) : null}
           {mode === 'live' && (
             <>
-              <ScenarioFinancialNotice blockers={draftFinancialBlockers} warnings={draftFinancialWarnings} />
+              <ScenarioFinancialNotice
+                blockers={userFacingScenarioBlockers(draftFinancialBlockers)}
+                warnings={draftFinancialWarnings}
+              />
               {compareBlockers.length ? (
                 <ScenarioFinancialNotice blockers={compareBlockers} warnings={[]} />
               ) : null}
-              <p className="mut" style={{ fontSize: 12, margin: '4px 0 8px' }}>
-                {liveCompareSourceNote(compare, !!comparePayload)}
-              </p>
               {compareFinancialNote ? (
                 <p className="mut" style={{ fontSize: 12, margin: '0 0 8px' }}>
                   {compareFinancialNote}
@@ -438,7 +464,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       'Base Scenario',
                       base,
                       -1,
-                      mode === 'live' ? 'FastAPI Base scenario · Read-only' : 'Original assumptions · Read-only',
+                      'Original saved assumptions · read-only',
                     )
                   : mode === 'live' && v.baseScenarioMissing ? (
                     <tr>
@@ -458,15 +484,11 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     <b>Current Draft</b>
                     <small>
                       {editable ? 'Editable' : 'Read-only'}
-                      {mode === 'live' && liveCaseBundle?.draftRevision
-                        ? ` · rev ${liveCaseBundle.draftRevision.slice(0, 8)}…`
-                        : ''}
-                      {mode === 'live' ? ' · financial-summary (Working Draft)' : ''}
                     </small>
                   </td>
-                  <td className="r">{cell(current.cost, 'cost', user, db, mode)}</td>
-                  <td className="r">{cell(current.rev, 'rev', user, db, mode)}</td>
-                  <td className="r">{cell(current.cm, 'cm', user, db, mode)}</td>
+                  <td className="r">{cell(currentRowResult.cost, 'cost', user, db, mode)}</td>
+                  <td className="r">{cell(currentRowResult.rev, 'rev', user, db, mode)}</td>
+                  <td className="r">{cell(currentRowResult.cm, 'cm', user, db, mode)}</td>
                   <td className="r">{scenarioGm(VALUE_POLICY.onshoreExpectedGM)}</td>
                   <td className="r">{scenarioGm(VALUE_POLICY.offshoreExpectedGM)}</td>
                   <td>
@@ -615,12 +637,12 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
           )}
           <p className="scenario-note mut">
             {mode === 'live'
-              ? 'Save captures committed draft resources plus overrides via POST /scenarios. Apply is explicit via POST /scenarios/{id}/apply. Additional Costs in scenarios reflect SQL committed rows only.'
+              ? 'Save Scenario captures a named snapshot from the Current Draft view. Apply restores a snapshot to the working draft — use Save draft in the pricing workspace to persist official inputs.'
               : 'GM reference: Onshore ' +
                 Math.round(VALUE_POLICY.onshoreExpectedGM * 100) +
                 '% · Offshore ' +
                 Math.round(VALUE_POLICY.offshoreExpectedGM * 100) +
-                '% (fixed · not calculated)'}
+                '% (reference · not achieved GM)'}
           </p>
         </div>
       </div>
@@ -680,7 +702,7 @@ function ScenarioReadonlyDetail({
         </b>
         <span className="bd mu">Read-only</span>
       </div>
-      <ScenarioFinancialNotice blockers={entry.financialBlockers} />
+      <ScenarioFinancialNotice blockers={userFacingScenarioBlockers(entry.financialBlockers)} />
       <div className="scenario-metrics fin" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, margin: '8px 0', fontSize: 12 }}>
         <span>
           <small className="mut">Total cost</small>

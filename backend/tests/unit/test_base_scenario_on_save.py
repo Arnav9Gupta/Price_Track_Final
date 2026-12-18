@@ -287,5 +287,5 @@ def test_base_update_delete_apply_remain_protected():
     s.headers[sid]['scenario_kind'] = 'Base'
     with pytest.raises(HTTPException):
         svc(s).delete(s.case, sid, v['revision'])
-    with pytest.raises(HTTPException):
-        svc(s).apply(s.case, sid, v['revision'])
+    applied = svc(s).apply(s.case, sid, v['revision'])
+    assert applied['status'] == 'applied'

@@ -8,10 +8,45 @@ SALES_PREVIEW = (ROOT / 'local_dev_demo_sales_assignment_repair_preview.sql').re
 SALES_APPLY = (ROOT / 'local_dev_demo_sales_assignment_repair_apply.sql').read_text(encoding='utf-8')
 PT5A_PREVIEW = (ROOT / 'local_dev_pt5a_pending_approval_repair_preview.sql').read_text(encoding='utf-8')
 PT5A_APPLY = (ROOT / 'local_dev_pt5a_pending_approval_repair_apply.sql').read_text(encoding='utf-8')
+LEGACY_PREVIEW = (ROOT / 'local_dev_legacy_scenario_reclassify_preview.sql').read_text(encoding='utf-8')
+LEGACY_APPLY = (ROOT / 'local_dev_legacy_scenario_reclassify_apply.sql').read_text(encoding='utf-8')
+LEGACY_VERIFY = (ROOT / 'local_dev_legacy_scenario_reclassify_verify.sql').read_text(encoding='utf-8')
 
 
 def test_sales_scripts_do_not_reference_fictitious_audit_table():
     assert 'dbo.pt_assignment_audit' not in SALES_APPLY
+
+
+def test_legacy_reclassify_scoped_to_three_base_examples():
+    assert '37D97962-98B4-55B2-BB59-A4B95CD48C01' in LEGACY_PREVIEW
+    assert 'Base example 1' in LEGACY_APPLY
+    assert '@ExpectedTargetCount int = 3' in LEGACY_PREVIEW
+    assert '@ExpectedTargetCount int = 3' in LEGACY_APPLY
+    assert 'UPDATE ps' in LEGACY_APPLY
+    assert 'ps.scenario_kind = N''Base''' not in LEGACY_APPLY.split('UPDATE ps', 1)[1].split('THROW', 1)[0]
+
+
+def test_legacy_apply_requires_operator_and_try_catch():
+    assert '@RepairOperatorUserId uniqueidentifier = NULL' in LEGACY_APPLY
+    assert '@ConfirmApply bit = 0' in LEGACY_APPLY
+    assert '@Execute bit = 0' in LEGACY_APPLY
+    assert 'SET XACT_ABORT ON' in LEGACY_APPLY
+    assert 'BEGIN TRY' in LEGACY_APPLY
+    assert 'IF @@TRANCOUNT > 0' in LEGACY_APPLY
+    assert 'UPDLOCK, HOLDLOCK' in LEGACY_APPLY
+    assert 'OperatorDataRepair' in LEGACY_APPLY
+    assert 'THROW 59624' in LEGACY_APPLY
+
+
+def test_legacy_apply_does_not_broad_update_incomplete_bases():
+    assert 'snapshot_contract_version IS NULL' not in LEGACY_APPLY.split('UPDATE ps', 1)[0]
+    apply_update = LEGACY_APPLY.split('UPDATE ps', 1)[1].split('IF @@ROWCOUNT', 1)[0]
+    assert 'INNER JOIN @Targets' in apply_update
+
+
+def test_legacy_verify_is_read_only():
+    assert 'UPDATE ' not in LEGACY_VERIFY.upper()
+    assert 'INSERT INTO pt.pricing_scenario' not in LEGACY_VERIFY
 
 
 def test_apply_scripts_require_repair_operator_not_sales_lead():

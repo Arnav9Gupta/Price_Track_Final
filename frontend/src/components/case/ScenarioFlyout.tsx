@@ -117,6 +117,14 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       : v.baseScenarioDeleted
         ? null
         : ensureScenarioBase(c, v);
+  const baseRowTitle =
+    mode === 'live' && v.baseScenarioKind === 'LegacyBase'
+      ? 'Base Scenario (legacy snapshot)'
+      : 'Base Scenario';
+  const baseRowHint =
+    mode === 'live' && v.baseScenarioKind === 'LegacyBase'
+      ? 'Legacy snapshot · read-only · cannot apply'
+      : 'Original saved assumptions · read-only';
   const shown = ui.scenarioShown?.caseId === c.id && ui.scenarioShown.version === v.n ? ui.scenarioShown.index : null;
   const work = ui.work;
   const editingCurrentDraft = shown === -2;
@@ -457,10 +465,10 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
               <tbody>
                 {base
                   ? rowLine(
-                      'Base Scenario',
+                      baseRowTitle,
                       base,
                       -1,
-                      'Original saved assumptions · read-only',
+                      baseRowHint,
                     )
                   : mode === 'live' && v.baseScenarioMissing ? (
                     <tr>

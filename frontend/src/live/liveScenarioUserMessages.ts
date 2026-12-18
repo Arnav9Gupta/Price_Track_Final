@@ -50,11 +50,18 @@ export function scenarioSnapshotApplyReady(entry: {
   revision?: string;
   stale?: boolean;
   financialBlockers?: string[] | null;
+  result?: { cost: number | null; rev: number | null; cm: number | null };
 }): boolean {
   if (!entry.apiScenarioId || !entry.revision || entry.stale) return false;
   const blockers = entry.financialBlockers ?? [];
   if (blockers.some((b) => b.includes(LEGACY_INCOMPLETE) || b.toLowerCase().includes('legacy/incomplete'))) {
     return false;
   }
-  return true;
+  const facing = userFacingScenarioBlockers(blockers);
+  if (facing.length) return false;
+  const totals = entry.result;
+  const hasTotals =
+    totals != null &&
+    [totals.cost, totals.rev, totals.cm].some((v) => v != null && Number.isFinite(v));
+  return hasTotals;
 }

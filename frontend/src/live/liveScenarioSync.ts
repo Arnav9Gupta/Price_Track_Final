@@ -1,6 +1,7 @@
 import type { AppDatabase, PricingCase, WorkCopy } from '../domain/types';
-import type { LiveScenarioState } from '../context/AppDataContext';
+import type { LiveCaseBundle, LiveScenarioState } from '../context/AppDataContext';
 import type { ApiScenarioHeader, ApiScenarioView } from './apiTypes';
+import { activeWorkingVersionNumber } from '../domain/permissions';
 import {
   compareScenarios,
   createScenario,
@@ -28,6 +29,96 @@ function stubScenarioView(header: ApiScenarioHeader): ApiScenarioView {
     current_draft_revision: '',
     stale: true,
   } as ApiScenarioView;
+}
+
+export const EMPTY_SCENARIO_STATE: LiveScenarioState = {
+  headers: [],
+  viewsById: {},
+  compare: null,
+  compareKey: null,
+  currentDraftEnginePreview: null,
+};
+
+export function resolveScenarioMergeVersion(
+  db: AppDatabase,
+  caseId: string,
+  bundle: LiveCaseBundle | null | undefined,
+  openVersion?: number | null,
+): number | undefined {
+  const c = findCase(db, caseId);
+  if (!c) return openVersion ?? undefined;
+  const working = activeWorkingVersionNumber(c, bundle);
+  return working ?? openVersion ?? latest(c).n;
+}
+
+function headerFromView(view: ApiScenarioView): ApiScenarioHeader {
+  return {
+    scenario_id: view.scenario_id,
+    case_id: view.case_id,
+    draft_id: view.draft_id,
+    scenario_name: view.scenario_name,
+    scenario_kind: view.scenario_kind,
+    input_fingerprint: view.input_fingerprint,
+    created_by: view.created_by,
+    created_at: view.created_at,
+    deleted_at: view.deleted_at ?? null,
+    captured_draft_revision: view.captured_draft_revision,
+    snapshot_contract_version: view.snapshot_contract_version,
+  };
+}
+
+function scenarioHeaderOrder(a: ApiScenarioHeader, b: ApiScenarioHeader): number {
+  const rank = (h: ApiScenarioHeader) =>
+    h.scenario_kind === 'LegacyBase' ? 0 : h.scenario_kind === 'Base' ? 1 : 2;
+  const dr = rank(a) - rank(b);
+  if (dr !== 0) return dr;
+  const at = String(a.created_at ?? '');
+  const bt = String(b.created_at ?? '');
+  if (at !== bt) return at < bt ? -1 : 1;
+  return String(a.scenario_id).localeCompare(String(b.scenario_id));
+}
+
+/** Merge one authoritative scenario view into an in-memory catalog (immediate post-create UI). */
+export function mergeScenarioViewIntoCatalog(
+  catalog: LiveScenarioState,
+  view: ApiScenarioView,
+): LiveScenarioState {
+  const header = headerFromView(view);
+  const headers = [
+    ...catalog.headers.filter((h) => h.scenario_id !== header.scenario_id),
+    header,
+  ].sort(scenarioHeaderOrder);
+  return {
+    ...catalog,
+    headers,
+    viewsById: { ...catalog.viewsById, [view.scenario_id]: view },
+  };
+}
+
+export function applyScenarioCatalogToState(
+  setDb: (fn: (d: AppDatabase) => AppDatabase) => void,
+  setBundle: (fn: (b: LiveCaseBundle | null) => LiveCaseBundle | null) => void,
+  caseId: string,
+  catalog: LiveScenarioState,
+  versionN: number | undefined,
+  preserveCompare?: LiveScenarioState['compare'],
+  preserveEnginePreview?: LiveScenarioState['currentDraftEnginePreview'],
+) {
+  const mergedCatalog: LiveScenarioState = {
+    ...catalog,
+    compare: preserveCompare ?? catalog.compare,
+    compareKey: catalog.compareKey,
+    currentDraftEnginePreview: preserveEnginePreview ?? catalog.currentDraftEnginePreview,
+  };
+  setDb((d) => mergeScenariosIntoCase(d, caseId, mergedCatalog, versionN));
+  setBundle((b) =>
+    b
+      ? {
+          ...b,
+          scenarios: mergedCatalog,
+        }
+      : b,
+  );
 }
 
 export async function fetchScenarioCatalog(caseId: string): Promise<LiveScenarioState> {

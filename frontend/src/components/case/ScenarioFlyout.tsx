@@ -140,6 +140,8 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
 
   if (!open || !ui.work || !c || !v) return null;
   const workingN = mode === 'live' ? activeWorkingVersionNumber(c, liveCaseBundle) : latest(c).n;
+  const simV =
+    mode === 'live' ? c.vs.find((x) => x.n === workingN) ?? v : v;
   const workingVer =
     mode === 'live' ? c.vs.find((x) => x.n === workingN) ?? c.vs[c.vs.length - 1] : latest(c);
   const committedWork =
@@ -149,13 +151,13 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   const editable = simulationEditable;
   const base =
     mode === 'live'
-      ? v.baseScenarioMissing || v.baseScenarioDeleted
+      ? simV.baseScenarioMissing || simV.baseScenarioDeleted
         ? null
-        : (v.scenarioBase ?? null)
+        : (simV.scenarioBase ?? null)
       : v.baseScenarioDeleted
         ? null
         : ensureScenarioBase(c, v);
-  const legacyBase = mode === 'live' ? (v.scenarioLegacyBase ?? null) : null;
+  const legacyBase = mode === 'live' ? (simV.scenarioLegacyBase ?? null) : null;
   const baseRowTitle = 'Base Scenario';
   const baseRowHint = 'Current valid baseline · read-only';
   const legacyRowTitle = 'Base Scenario (legacy snapshot)';
@@ -283,7 +285,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       return;
     }
     if (mode === 'live' && liveActions) {
-      const snap = index === -1 ? base : v.scenarios?.[index];
+      const snap = index === -1 ? base : simV.scenarios?.[index];
       if (!snap?.apiScenarioId || !snap.revision) {
         toast('Scenario revision unavailable — reload the simulator');
         return;
@@ -376,7 +378,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                 onClick={() => {
                   void (async () => {
                     if (mode === 'live' && liveActions) {
-                      const snap = v.scenarios?.[index];
+                      const snap = simV.scenarios?.[index];
                       if (!snap?.apiScenarioId || !snap.revision) {
                         toast('Scenario revision unavailable');
                         return;
@@ -455,7 +457,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       <option value={legacyBase.apiScenarioId}>{legacyRowTitle}</option>
                     ) : null}
                     <option value="current">Current Draft</option>
-                    {(v.scenarios || []).map((s) => (
+                    {(simV.scenarios || []).map((s) => (
                       <option key={scenarioCompareOptionValue(s)} value={scenarioCompareOptionValue(s)}>
                         {displayScenarioLabel(s.scenarioName, s.scenarioId ?? 0)}
                       </option>
@@ -529,7 +531,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                   : null}
                 {base
                   ? rowLine(baseRowTitle, base, -1, baseRowHint)
-                  : mode === 'live' && v.baseScenarioMissing && !legacyBase ? (
+                  : mode === 'live' && simV.baseScenarioMissing && !legacyBase ? (
                     <tr>
                       <td colSpan={7}>
                         <span className="note i" style={{ display: 'block', padding: 8 }}>
@@ -539,7 +541,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       </td>
                     </tr>
                   ) : null}
-                {(v.scenarios || []).map((s, i) =>
+                {(simV.scenarios || []).map((s, i) =>
                   rowLine(displayScenarioLabel(s.scenarioName, s.scenarioId ?? i + 1), s, i, 'Read-only snapshot'),
                 )}
                 <tr className={`scenario-working ${shown === -2 ? 'scenario-active' : ''}`}>
@@ -581,10 +583,10 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
           {shown === -1 && base ? (
             <ScenarioReadonlyDetail label="Base Scenario" entry={base} user={user} db={db} mode={mode} />
           ) : null}
-          {shown != null && shown >= 0 && v.scenarios?.[shown] ? (
+          {shown != null && shown >= 0 && simV.scenarios?.[shown] ? (
             <ScenarioReadonlyDetail
-              label={'Scenario ' + v.scenarios[shown].scenarioId}
-              entry={v.scenarios[shown]}
+              label={'Scenario ' + simV.scenarios[shown].scenarioId}
+              entry={simV.scenarios[shown]}
               user={user}
               db={db}
               mode={mode}

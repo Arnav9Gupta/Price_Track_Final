@@ -1,5 +1,6 @@
 import { odcDefaults } from '../domain/odc';
 import { parseScenarioDisplayNumber } from './liveScenarioNaming';
+import { userFacingScenarioBlockers } from './liveScenarioUserMessages';
 import { mapAdditionalCosts } from './liveMappers';
 import type { OdcRow, ResourceRow, ScenarioEntry, ScenarioResult, WorkCopy } from '../domain/types';
 import type {
@@ -57,18 +58,46 @@ export function mapScenarioResourceLine(row: ApiScenarioResource): ResourceRow {
   };
 }
 
+function numOrNull(raw: unknown): number | null {
+  if (raw == null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function financialToResult(fp: ApiFinancialPreview | null | undefined): ScenarioResult {
   if (!fp) return { cost: null, rev: null, cm: null, gm: null };
   return {
-    cost: fp.provisional_total_cost != null ? Number(fp.provisional_total_cost) : null,
+    cost: numOrNull(fp.provisional_total_cost),
     rev:
-      fp.provisional_net_revenue != null
-        ? Number(fp.provisional_net_revenue)
-        : fp.provisional_total_revenue != null
-          ? Number(fp.provisional_total_revenue)
-          : null,
-    cm: fp.provisional_overall_cm_pct != null ? Number(fp.provisional_overall_cm_pct) : null,
+      numOrNull(fp.provisional_net_revenue) ??
+      numOrNull(fp.provisional_total_revenue) ??
+      null,
+    cm: numOrNull(fp.provisional_overall_cm_pct),
     gm: null,
+  };
+}
+
+/** Persisted pt.scenario_result totals (authoritative when preview is redacted or recalc-blocked). */
+export function storedResultToScenarioResult(stored: Record<string, unknown> | null | undefined): ScenarioResult {
+  const row = stored ?? {};
+  return {
+    cost: numOrNull(row.total_cost),
+    rev: numOrNull(row.total_revenue),
+    cm: numOrNull(row.cm_pct),
+    gm: numOrNull(row.projected_gm_pct),
+  };
+}
+
+export function resolveScenarioResult(
+  view: Pick<ApiScenarioView, 'financial_preview' | 'stored_result'>,
+): ScenarioResult {
+  const fromPreview = financialToResult(view.financial_preview);
+  const fromStored = storedResultToScenarioResult(view.stored_result);
+  return {
+    cost: fromPreview.cost ?? fromStored.cost,
+    rev: fromPreview.rev ?? fromStored.rev,
+    cm: fromPreview.cm ?? fromStored.cm,
+    gm: fromPreview.gm ?? fromStored.gm,
   };
 }
 
@@ -84,10 +113,13 @@ export function formatScenarioMetric(
   entry: ScenarioEntry,
   field: 'cost' | 'rev' | 'cm',
   render: (val: number, field: 'cost' | 'rev' | 'cm') => string,
+  opts?: { blockers?: string[] },
 ): string {
   const val = entry.result[field];
   if (val != null && Number.isFinite(val)) return render(val, field);
   if (entry.stale) return 'Stale snapshot';
+  const blockers = userFacingScenarioBlockers(opts?.blockers ?? entry.financialBlockers);
+  if (blockers.length) return blockers[0];
   return 'Unavailable';
 }
 
@@ -141,7 +173,7 @@ export function scenarioViewToEntry(
       gm: null,
       gmSource: '',
     },
-    result: financialToResult(view.financial_preview),
+    result: resolveScenarioResult(view),
   };
 }
 

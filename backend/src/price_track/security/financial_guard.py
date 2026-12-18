@@ -99,11 +99,25 @@ class FinancialGuard:
             return rows
         return [self.redact_resource_row(r) for r in rows]
 
+    @staticmethod
+    def redact_stored_result(row: dict[str, Any] | None) -> dict[str, Any]:
+        if not row:
+            return {}
+        out = dict(row)
+        for key in list(out.keys()):
+            low = key.lower()
+            if any(token in low for token in ('cost', 'cm', 'gm', 'margin')) and 'revenue' not in low:
+                out[key] = None
+        return out
+
     def apply_scenario_detail(self, detail: dict) -> dict:
         if self.can_view_costs():
             return detail
         out = deepcopy(detail)
         out['financial_preview'] = self.redact_financial_preview(out.get('financial_preview'))
+        stored = out.get('stored_result')
+        if isinstance(stored, dict):
+            out['stored_result'] = self.redact_stored_result(stored)
         resources = out.get('resources')
         if isinstance(resources, list):
             out['resources'] = [self.redact_resource_row(r) for r in resources]

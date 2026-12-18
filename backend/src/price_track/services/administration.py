@@ -11,7 +11,14 @@ from price_track.repositories.access_control import AccessControlRepository
 from price_track.policies.governance_band import inclusive_bit, normalize_governance_band
 from price_track.repositories.administration import AdministrationRepository
 from price_track.repositories.financial_access import FinancialAccessRepository
-from price_track.security.case_permissions import PRICING_ADMIN_READ, PRICING_ADMIN_WRITE, PRICING_FINANCIAL_VIEW
+from price_track.security.case_permissions import (
+    PRICING_ADMIN_READ,
+    PRICING_ADMIN_WRITE,
+    PRICING_CASE_READ,
+    PRICING_CASE_WRITE,
+    PRICING_FINANCIAL_VIEW,
+    TECH_COE_ASSIGNMENT_ROLE,
+)
 
 ADMIN_AREAS = (
     'Users & Access',
@@ -104,6 +111,24 @@ class AdministrationService:
             return
         raise HTTPException(403, 'Administration access is not granted for this identity')
 
+    def authorize_pricing_master_read(self) -> None:
+        """Read-only pricing master for workspace/Simulation dropdowns without admin write access."""
+        try:
+            self.authorize()
+            return
+        except HTTPException:
+            pass
+        uid = self.principal.user_id
+        for perm in (PRICING_CASE_WRITE, PRICING_CASE_READ):
+            if self.access_control.user_has_permission(uid, perm):
+                return
+        roles = {str(r).lower().replace(' ', '_') for r in self.repo.user_roles(uid)}
+        if roles & {'tech_coe', 'estimator', 'sales', 'client_partner', 'bu_head'}:
+            return
+        if TECH_COE_ASSIGNMENT_ROLE.replace(' ', '_').lower() in roles:
+            return
+        raise HTTPException(403, 'Administration access is not granted for this identity')
+
     def meta(self) -> dict:
         self.authorize()
         return {
@@ -172,7 +197,7 @@ class AdministrationService:
         from price_track.repositories.cola_rules import ColaRuleRepository
         from price_track.security.financial_guard import FinancialGuard
 
-        self.authorize()
+        self.authorize_pricing_master_read()
         guard = FinancialGuard(self.session, self.principal)
         side = delivery_side if delivery_side in ('Onshore', 'Offshore') else 'Onshore'
         table, rate_rows = self.repo.discover_master_rate_rows()

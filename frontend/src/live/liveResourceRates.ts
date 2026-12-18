@@ -1,4 +1,4 @@
-import { resolveReferenceCost, resolveReferencePrice } from '../domain/calc';
+import { resolveEffectiveResourceRates } from '../domain/calc';
 import type { AppDatabase, ResourceRow } from '../domain/types';
 import { normalizeLiveExperience } from './liveResourceOptions';
 
@@ -9,46 +9,13 @@ export function resourceRowLabel(row: ResourceRow, side: 'Onshore' | 'Offshore')
   return `${side} — ${cat} ${role} (${exp})`;
 }
 
-/** Rates eligible for API persistence (snapshot, manual entry, or authorized pricing master). */
+/** Same effective rates as ResourceTable / calcRow (master, snapshot, manual, approved fallbacks). */
 export function resolvePersistableRates(
   row: ResourceRow,
   side: 'Onshore' | 'Offshore',
   db: AppDatabase,
 ): { cost: number | null; price: number | null; fromMaster: boolean } {
-  const role = (row.role || row.roleLabel || '').trim();
-  const snapCost = row.rateSnapshot?.cost;
-  const snapPrice = row.rateSnapshot?.price;
-  const manualCost = row.demoRateInputs?.cost;
-  const manualPrice = row.demoRateInputs?.price;
-
-  let cost: number | null =
-    manualCost != null && Number.isFinite(Number(manualCost))
-      ? Number(manualCost)
-      : snapCost != null && Number.isFinite(Number(snapCost))
-        ? Number(snapCost)
-        : null;
-  let price: number | null =
-    manualPrice != null && Number.isFinite(Number(manualPrice))
-      ? Number(manualPrice)
-      : snapPrice != null && Number.isFinite(Number(snapPrice))
-        ? Number(snapPrice)
-        : null;
-
-  if (cost != null && price != null) {
-    return { cost, price, fromMaster: false };
-  }
-
-  if (!row.cat.trim() || !role || !normalizeLiveExperience(row.exp)) {
-    return { cost, price, fromMaster: false };
-  }
-
-  const refCost = resolveReferenceCost(side, row.cat, role, row.exp, db);
-  const refPrice = resolveReferencePrice(side, row.cat, role, row.exp, db);
-  if (refCost != null && refPrice != null) {
-    return { cost: refCost.refCostPerHour, price: refPrice, fromMaster: true };
-  }
-
-  return { cost, price, fromMaster: false };
+  return resolveEffectiveResourceRates(side, row, db);
 }
 
 export function validateResourceRates(

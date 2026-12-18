@@ -277,6 +277,36 @@ function effectiveRates(
   return { cost: null, price: null, fromMaster: null };
 }
 
+export type EffectiveResourceRates = {
+  cost: number | null;
+  price: number | null;
+  fromMaster: boolean;
+};
+
+/** Authoritative effective $/hr for display, validation, and scenario persistence. */
+export function resolveEffectiveResourceRates(
+  side: 'Onshore' | 'Offshore',
+  r: ResourceRow,
+  db?: AppDatabase,
+): EffectiveResourceRates {
+  const rates = effectiveRates(side, r, db);
+  let cost = rates.cost;
+  let price = rates.price;
+  if (r.demoRateInputs) {
+    if (r.demoRateInputs.cost != null && Number.isFinite(Number(r.demoRateInputs.cost))) {
+      cost = Number(r.demoRateInputs.cost);
+    }
+    if (r.demoRateInputs.price != null && Number.isFinite(Number(r.demoRateInputs.price))) {
+      price = Number(r.demoRateInputs.price);
+    }
+  }
+  return {
+    cost: cost != null && Number.isFinite(cost) ? cost : null,
+    price: price != null && Number.isFinite(price) ? price : null,
+    fromMaster: rates.fromMaster != null,
+  };
+}
+
 export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDatabase): CalcRowResult {
   const role = (r.role || r.roleLabel || '').trim();
   const manualRates = hasManualRateInput(r);
@@ -292,17 +322,7 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
     return { err: 'select' };
   }
 
-  const rates = effectiveRates(side, r, db);
-  let effCost = rates.cost;
-  let effPrice = rates.price;
-  if (r.demoRateInputs) {
-    if (r.demoRateInputs.cost != null && Number.isFinite(Number(r.demoRateInputs.cost))) {
-      effCost = Number(r.demoRateInputs.cost);
-    }
-    if (r.demoRateInputs.price != null && Number.isFinite(Number(r.demoRateInputs.price))) {
-      effPrice = Number(r.demoRateInputs.price);
-    }
-  }
+  const { cost: effCost, price: effPrice } = resolveEffectiveResourceRates(side, r, db);
 
   const bad =
     [r.ppl, r.mo, r.bill].some((x) => x === '' || x == null || isNaN(+x) || +x < 0) ||

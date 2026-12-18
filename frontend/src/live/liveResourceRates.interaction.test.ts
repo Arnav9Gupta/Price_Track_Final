@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppDatabase, ResourceRow } from '../domain/types';
+import { calcRow } from '../domain/calc';
+import { effectiveCostPrice } from './resourceTableColumns';
 import { applyMasterDefaultsOnEdit } from './liveMasterDefaults';
 import { rowToCreatePayload, validateResourceRow } from './liveResourcePayload';
 import { resolvePersistableRates, validateResourceRates } from './liveResourceRates';
@@ -66,12 +68,56 @@ describe('Simulation resource rate capture', () => {
     expect(next.scenarioPinnedRate).toBe(false);
   });
 
-  it('blocks save payload when master and manual rates are absent', () => {
+  it('accepts table-visible prototype rates when pricing master is configured but has no row', () => {
+    const row: ResourceRow = {
+      id: 'draft-clone',
+      cat: 'Data Engineering',
+      role: 'Lead Analyst',
+      exp: '3-5 yrs',
+      ppl: '3',
+      mo: '6',
+      bill: '100',
+      covered: 'No',
+      notes: '',
+    };
+    const db = { cases: [], users: [], costMasterConfigured: true, costMaster: {} } as AppDatabase;
+    const displayed = effectiveCostPrice(calcRow('Onshore', row, db));
+    expect(displayed.cost).toBe(80);
+    expect(displayed.price).toBe(156);
+    expect(validateResourceRates(row, 'Onshore', db)).toBeNull();
+    const body = rowToCreatePayload(row, 'Onshore', db);
+    expect(body.effective_cost_rate).toBe('80');
+    expect(body.effective_price_rate).toBe('156');
+  });
+
+  it('serializes decimal manual overrides matching validation', () => {
+    const row: ResourceRow = {
+      id: 'n',
+      cat: 'Analytics',
+      role: 'Analyst',
+      exp: '3-5 yrs',
+      ppl: '1',
+      mo: '1',
+      bill: '100',
+      covered: 'No',
+      notes: '',
+      demoRateOverride: true,
+      demoRateInputs: { cost: 26.5, price: 55.65 },
+      rateSnapshot: { cost: 26.5, price: 55.65 },
+    };
+    const db = { cases: [], users: [], costMasterConfigured: true, costMaster: {} } as AppDatabase;
+    expect(validateResourceRates(row, 'Onshore', db)).toBeNull();
+    const body = rowToCreatePayload(row, 'Onshore', db);
+    expect(body.effective_cost_rate).toBe('26.5');
+    expect(body.effective_price_rate).toBe('55.65');
+  });
+
+  it('blocks save payload when classification is incomplete (no displayable rates)', () => {
     const row: ResourceRow = {
       id: 'new',
-      cat: 'BI',
-      role: 'Analyst',
-      exp: '10+ yrs',
+      cat: 'Data Engineering',
+      role: 'Lead Analyst',
+      exp: '',
       ppl: '3',
       mo: '3',
       bill: '100',
@@ -80,7 +126,7 @@ describe('Simulation resource rate capture', () => {
     };
     const db = { cases: [], users: [], costMasterConfigured: true, costMaster: {} } as AppDatabase;
     expect(validateResourceRates(row, 'Onshore', db)).toMatch(/Cost \$\/hr and Price \$\/hr are required/);
-    expect(validateResourceRow(row, 'Onshore')).toBeNull();
+    expect(validateResourceRow(row, 'Onshore')).toMatch(/Experience/);
     expect(resolvePersistableRates(row, 'Onshore', db).cost).toBeNull();
   });
 

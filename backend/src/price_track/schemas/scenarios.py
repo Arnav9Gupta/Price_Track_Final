@@ -66,7 +66,7 @@ class ScenarioHeader(BaseModel):
     case_id: UUID
     draft_id: UUID
     scenario_name: str
-    scenario_kind: Literal['Base','Saved']
+    scenario_kind: Literal['Base','LegacyBase','Saved']
     input_fingerprint: str
     created_by: UUID
     created_at: datetime

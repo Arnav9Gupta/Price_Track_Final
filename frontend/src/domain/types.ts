@@ -66,6 +66,8 @@ export type Version = {
   baseScenarioDeleted?: boolean;
   /** Live: no Base scenario in SQL (historical case or not yet captured). */
   baseScenarioMissing?: boolean;
+  /** Live API: Base vs legacy incomplete Base snapshot (read-only, non-blocking for new capture). */
+  baseScenarioKind?: 'Base' | 'LegacyBase';
   scenarioNext?: number;
   discount?: number;
   colaSnapshot?: { pct?: number | null; region?: string } | null;

@@ -82,10 +82,13 @@ export function mergeScenariosIntoCase(
     version.scenarioBase = scenarioViewToEntry(state.viewsById[baseHeader.scenario_id], 0);
     version.baseScenarioDeleted = false;
     version.baseScenarioMissing = false;
+    version.baseScenarioKind =
+      baseHeader.scenario_kind === 'LegacyBase' ? 'LegacyBase' : 'Base';
   } else {
     version.scenarioBase = undefined;
     version.baseScenarioDeleted = false;
     version.baseScenarioMissing = true;
+    version.baseScenarioKind = undefined;
   }
   version.scenarios = savedHeaders.map((h, i) => {
     const view = state.viewsById[h.scenario_id];

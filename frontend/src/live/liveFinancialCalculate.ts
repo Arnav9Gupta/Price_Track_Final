@@ -1,14 +1,18 @@
-import type { WorkCopy } from '../domain/types';
+import type { AppDatabase, WorkCopy } from '../domain/types';
 import { isPersistedResourceId, rowToCreatePayload, validateResourceRow } from './liveResourcePayload';
 
-export function buildFinancialCalculateBody(work: WorkCopy, hoursPerMonth?: number | string) {
+export function buildFinancialCalculateBody(
+  work: WorkCopy,
+  db?: AppDatabase,
+  hoursPerMonth?: number | string,
+) {
   const resources: Record<string, unknown>[] = [];
   for (const side of ['Onshore', 'Offshore'] as const) {
     const rows = side === 'Onshore' ? work.on : work.off;
     for (const row of rows) {
       const err = validateResourceRow(row, side);
       if (err) continue;
-      const payload = rowToCreatePayload(row, side);
+      const payload = rowToCreatePayload(row, side, db);
       if (isPersistedResourceId(row.id)) payload.draft_resource_id = row.id;
       resources.push(payload);
     }

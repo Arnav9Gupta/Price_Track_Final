@@ -93,16 +93,26 @@ export function FinancialSummary({
           ? 'Saved with incomplete inputs (unavailable)'
           : `Revenue ${money(v.savedRes.rev)}${cost && v.savedRes.cm != null ? ` · CM ${pc(v.savedRes.cm)}` : ''} · saved ${fT(v.savedRes.ts)}`
         : 'Not saved yet';
-  const useClientTotals = mode === 'live' && cost;
+  const preferEngineTotals =
+    mode === 'live' &&
+    liveFin != null &&
+    (liveFin.provisionalRevenue != null ||
+      liveFin.totalRevenue != null ||
+      (liveFin.blockers.length > 0 && !permissionBlockers.length));
+  const useClientTotals = mode === 'live' && cost && !preferEngineTotals;
+  const engineRevenue = liveFin?.provisionalRevenue ?? liveFin?.totalRevenue ?? null;
   const finMoney = (n: number | null | undefined) =>
     n == null || !Number.isFinite(n) ? null : displayMoney(n, mode);
-  const heroRevenue = useClientTotals
-    ? t.rev == null
-      ? 'Not calculated'
-      : finMoney(t.rev)!
-    : t.rev == null
-      ? 'Not calculated'
-      : finMoney(t.rev)!;
+  const heroRevenue =
+    preferEngineTotals && engineRevenue != null
+      ? formatLiveMoney(engineRevenue)!
+      : useClientTotals
+        ? t.rev == null
+          ? 'Not calculated'
+          : finMoney(t.rev)!
+        : t.rev == null
+          ? 'Not calculated'
+          : finMoney(t.rev)!;
   const heroCost = useClientTotals
     ? t.cost == null
       ? 'Not calculated'
@@ -125,14 +135,17 @@ export function FinancialSummary({
       : t.cm != null && Number.isFinite(t.cm)
         ? t.cm
         : null;
+  const engineCm = liveFin?.provisionalCm ?? liveFin?.cm ?? null;
   const heroCm =
-    useClientTotals
-      ? formatLiveCm(heroCmFraction)
-      : cost
-        ? mode === 'live'
-          ? formatLiveCm(heroCmFraction)
-          : pc(t.cm)
-        : 'Restricted';
+    preferEngineTotals && engineCm != null
+      ? formatLiveCm(engineCm)
+      : useClientTotals
+        ? formatLiveCm(heroCmFraction)
+        : cost
+          ? mode === 'live'
+            ? formatLiveCm(heroCmFraction)
+            : pc(t.cm)
+          : 'Restricted';
   const heroCmNode = lowCmWarning ? (
     <span className="low-cm-warn" style={{ color: '#9b2323', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
       {CM_WARN_ICON}

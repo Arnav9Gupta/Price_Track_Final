@@ -94,7 +94,7 @@ def test_missing_effective_rate():
     )
 
     assert any(
-        "Missing effective rates" in blocker
+        "Missing effective rates" in blocker or "Cost $/hr and Price $/hr are required" in blocker
         for blocker in result.blockers
     )
 

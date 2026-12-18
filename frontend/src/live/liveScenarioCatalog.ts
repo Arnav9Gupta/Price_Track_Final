@@ -41,7 +41,14 @@ export function filterScenarioHeaders(
   return headers.filter((h) => {
     if (h.deleted_at) return false;
     if (opts?.caseId && h.case_id && h.case_id !== opts.caseId) return false;
-    if (opts?.draftId && h.draft_id && h.draft_id !== opts.draftId) return false;
+    if (
+      opts?.draftId &&
+      h.draft_id &&
+      h.draft_id !== opts.draftId &&
+      h.scenario_kind !== 'Saved'
+    ) {
+      return false;
+    }
     return true;
   });
 }

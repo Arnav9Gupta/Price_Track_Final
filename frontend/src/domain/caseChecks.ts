@@ -1,5 +1,7 @@
 import { calcRow } from './calc';
 import type { AppDatabase, PricingCase, Version, WorkCopy } from './types';
+import type { RenewalReviewApi } from '../live/liveRenewalReviewState';
+import { numOrNull } from '../live/liveRenewalReviewState';
 import { isRenewal } from './deckHelpers';
 import { validRegionalPct } from './renewalCola';
 import {
@@ -17,6 +19,7 @@ export function runCaseChecks(
   dirty: boolean,
   db?: AppDatabase,
   liveMode?: boolean,
+  renewalReview?: RenewalReviewApi | null,
 ): CaseCheck[] {
   const out: CaseCheck[] = [];
   if (!work.on.length && !work.off.length) out.push([false, 'Add resource requirements', 'sec-eff']);
@@ -40,15 +43,21 @@ export function runCaseChecks(
   }
   if (dirty) out.push([false, liveMode ? 'Save resource changes first' : 'Save draft first', 'sec-eff']);
   if (isRenewal(c)) {
-    if (v.mandatoryCola) {
-      if (!validRegionalPct(v.colaSnapshot?.pct)) {
+    const mandatoryCola = v.mandatoryCola || renewalReview?.mandatory_cola === true;
+    const snapPct = validRegionalPct(v.colaSnapshot?.pct)
+      ? v.colaSnapshot!.pct!
+      : validRegionalPct(numOrNull(renewalReview?.version_cola_pct))
+        ? numOrNull(renewalReview!.version_cola_pct)!
+        : null;
+    if (mandatoryCola) {
+      if (!validRegionalPct(snapPct)) {
         out.push([
           false,
           `Working-draft Regional COLA snapshot missing for ${c.region}; reload the case or save draft to capture the active master`,
           'sec-eff',
         ]);
       }
-    } else if (v.colaSnapshot?.pct == null) {
+    } else if (snapPct == null) {
       out.push([false, 'COLA awaits Finance definition', 'sec-eff']);
     }
   }

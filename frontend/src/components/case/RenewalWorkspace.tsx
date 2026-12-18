@@ -11,6 +11,7 @@ import { markRenewalColaReviewed, persistRegionalCola } from '../../preview/prev
 import {
   colaCalculationLabel,
   resolveMasterColaPct,
+  resolveVersionColaPct,
   type RenewalReviewApi,
 } from '../../live/liveRenewalReviewState';
 import { canManageRegionalColaLive, hideRenewalReviewForUser } from '../../live/liveRenewalPermissions';
@@ -61,11 +62,22 @@ export function RenewalWorkspace({
   const masterPct = resolveMasterColaPct(master?.pct, renewalApi);
   const colaIdx = db.cola?.findIndex((r) => r.region === c.region) ?? -1;
   const canManageCola = live ? canManageRegionalColaLive(user) : adminAreas(uiUid).length > 0;
-  const pct = v.colaSnapshot?.pct;
+  const mandatoryCola = v.mandatoryCola || renewalApi?.mandatory_cola === true;
+  const pct = resolveVersionColaPct(c, v, renewalApi);
   const defined = validRegionalPct(pct);
-  const historical = !v.mandatoryCola;
+  const historical = !mandatoryCola;
   const review = renewalApi?.client_partner_review?.trim() || v.renewal?.review;
-  const t = totalsWithRenewalCola(c, v, work, db);
+  const versionForTotals: Version = mandatoryCola
+    ? {
+        ...v,
+        mandatoryCola: true,
+        colaSnapshot: {
+          region: v.colaSnapshot?.region ?? c.region ?? undefined,
+          pct: defined ? pct : (v.colaSnapshot?.pct ?? null),
+        },
+      }
+    : v;
+  const t = totalsWithRenewalCola(c, versionForTotals, work, db);
   const colaAmount = 'colaAmount' in t ? t.colaAmount : null;
   const util = computeUtilization({
     contractedWeeklyHours: c.sow != null && Number.isFinite(Number(c.sow)) ? Number(c.sow) : null,
@@ -122,8 +134,19 @@ export function RenewalWorkspace({
       <div className="renewal-caption">
         <b>Renewal review</b>
         <span>
-          Contract ends {esc(c.contractEndDate || renewalApi?.contract_end_date?.toString().slice(0, 10) || c.expectedCloseDate || 'TBC')}
+          SOW expires{' '}
+          {c.contractEndDate || renewalApi?.contract_end_date
+            ? esc(String(c.contractEndDate || renewalApi?.contract_end_date).slice(0, 10))
+            : 'SOW expiry date not available'}
         </span>
+        {renewalApi?.salesforce_close_date ? (
+          <span className="mu">
+            {' '}
+            · Salesforce Close Date {esc(String(renewalApi.salesforce_close_date).slice(0, 10))}
+          </span>
+        ) : c.expectedCloseDate ? (
+          <span className="mu"> · Salesforce Close Date {esc(c.expectedCloseDate)}</span>
+        ) : null}
       </div>
       <div className="renewal-tables">
         {showColaSection ? (
@@ -191,7 +214,7 @@ export function RenewalWorkspace({
               </tr>
               <tr>
                 <th>Calculation</th>
-                <td>{colaCalculationLabel(!!v.mandatoryCola, defined ? pct : null)}</td>
+                <td>{colaCalculationLabel(mandatoryCola, defined ? pct : null)}</td>
               </tr>
               <tr>
                 <th>Client Partner review</th>

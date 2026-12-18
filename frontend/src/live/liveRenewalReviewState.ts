@@ -12,6 +12,8 @@ export type RenewalReviewApi = {
   mandatory_cola?: boolean;
   client_partner_review?: string | null;
   contract_end_date?: string | null;
+  contract_end_date_only?: string | null;
+  salesforce_close_date?: string | null;
   prior_sow_weekly_hours?: number | string | null;
   actual_weekly_hours?: number | string | null;
   utilization_unavailable_reason?: string | null;

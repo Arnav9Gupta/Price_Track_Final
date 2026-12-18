@@ -27,12 +27,27 @@ export function userFacingScenarioBlocker(message: string): string | null {
   return line;
 }
 
+function isUuidMissingRateBlocker(line: string): boolean {
+  return line.startsWith('Missing effective rates for resource ');
+}
+
+function isHumanMissingRateBlocker(line: string): boolean {
+  return line.includes('Cost $/hr and Price $/hr are required');
+}
+
 export function userFacingScenarioBlockers(blockers: string[] | null | undefined): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
+  let hasHumanRateBlocker = false;
+  for (const raw of blockers ?? []) {
+    const mapped = userFacingScenarioBlocker(raw);
+    if (!mapped) continue;
+    if (isHumanMissingRateBlocker(mapped)) hasHumanRateBlocker = true;
+  }
   for (const raw of blockers ?? []) {
     const mapped = userFacingScenarioBlocker(raw);
     if (!mapped || seen.has(mapped)) continue;
+    if (hasHumanRateBlocker && isUuidMissingRateBlocker(mapped)) continue;
     seen.add(mapped);
     out.push(mapped);
   }

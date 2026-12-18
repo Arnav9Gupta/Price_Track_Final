@@ -31,6 +31,7 @@ import type {
 import type { ApiVersionColaSnapshot } from './apiTypes';
 import { applyVersionColaHydration } from './liveColaHydration';
 import { applyRenewalReviewHydration } from './liveRenewalHydration';
+import { latest } from '../domain/permissions';
 import type { RenewalReviewApi } from './liveRenewalReviewState';
 import { numOrNull } from './liveRenewalReviewState';
 import {
@@ -209,7 +210,11 @@ export async function hydratePricingCase(
     }
   }
   if (renewalReview) {
-    const lv = pricingCase.vs[pricingCase.vs.length - 1];
+    const targetN =
+      renewalReview.version_number != null ? Number(renewalReview.version_number) : Number.NaN;
+    const lv = Number.isFinite(targetN)
+      ? pricingCase.vs.find((row) => row.n === targetN) ?? latest(pricingCase)
+      : latest(pricingCase);
     if (lv) pricingCase = applyRenewalReviewHydration(pricingCase, lv, renewalReview);
     void postRenewalEvaluateAlerts(caseId).catch(() => undefined);
   }

@@ -303,7 +303,15 @@ export function CaseOverlay() {
     mode === 'live' && (workingVersion.state === 'Draft' || workingVersion.state === 'Working Draft')
       ? workingVersion
       : v;
-  const caseChecks = runCaseChecks(c, actionVersion, displayWork, resourcesDirtyLive, db, mode === 'live');
+  const caseChecks = runCaseChecks(
+    c,
+    actionVersion,
+    displayWork,
+    resourcesDirtyLive,
+    db,
+    mode === 'live',
+    mode === 'live' ? (liveCaseBundle?.renewalReview as import('../../live/liveRenewalReviewState').RenewalReviewApi | null) : null,
+  );
   const blockers =
     mode === 'live' && liveCaseBundle
       ? mergeLiveSubmitBlockers(caseChecks, liveCaseBundle, c, actionVersion)

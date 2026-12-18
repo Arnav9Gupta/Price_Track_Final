@@ -107,8 +107,7 @@ class RenewalReviewService:
         defined = 'cola_pct' in snap and snap_pct is not None
         util = self.repo.optional_case_utilization(case_id)
         contract_end = util.get('contract_end_date')
-        if not contract_end and opportunity:
-            contract_end = opportunity.get('close_date')
+        salesforce_close = opportunity.get('close_date') if opportunity else None
         bu_head_missing = self.repo.assigned_bu_head_user_id(case_id) is None
         return {
             'region': region,
@@ -122,6 +121,8 @@ class RenewalReviewService:
             'mandatory_cola': True,
             'client_partner_review': self.snapshots.review_status(case_id, version_number, defined),
             'contract_end_date': contract_end,
+            'contract_end_date_only': contract_end,
+            'salesforce_close_date': salesforce_close,
             'prior_sow_weekly_hours': util.get('prior_sow_weekly_hours'),
             'actual_weekly_hours': util.get('actual_weekly_hours'),
             'utilization_unavailable_reason': (

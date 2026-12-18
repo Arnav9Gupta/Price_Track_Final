@@ -1,4 +1,5 @@
-import type { WorkCopy } from '../domain/types';
+import type { AppDatabase, WorkCopy } from '../domain/types';
+import { validateResourceRates } from './liveResourceRates';
 import type { ApiAdditionalCost } from './apiTypes';
 import { attachPt5bCostTypeIds } from './liveAdditionalCostCatalog';
 import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
@@ -42,6 +43,7 @@ export function buildStagingScenarioCreateBody(
   committed: WorkCopy,
   staging: WorkCopy,
   catalog: ApiAdditionalCost[] = [],
+  db?: AppDatabase,
 ): { body: StagingScenarioCreateBody; error: string | null } {
   if (!/^[0-9a-f]{64}$/i.test(expectedDraftRevision)) {
     return { body: null as unknown as StagingScenarioCreateBody, error: 'Working draft revision is unavailable — refresh and try again.' };
@@ -55,7 +57,11 @@ export function buildStagingScenarioCreateBody(
     for (const row of rows) {
       const err = validateResourceRow(row, side);
       if (err) return { body: null as unknown as StagingScenarioCreateBody, error: err };
-      const payload = rowToCreatePayload(row, side);
+      if (db) {
+        const rateErr = validateResourceRates(row, side, db);
+        if (rateErr) return { body: null as unknown as StagingScenarioCreateBody, error: rateErr };
+      }
+      const payload = rowToCreatePayload(row, side, db);
       payload.scenario_resource_id = crypto.randomUUID();
       if (isPersistedResourceId(row.id)) {
         payload.source_draft_resource_id = row.id.toLowerCase();

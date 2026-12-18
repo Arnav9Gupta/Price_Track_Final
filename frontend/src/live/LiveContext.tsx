@@ -1257,6 +1257,7 @@ export function LiveProvider({
             committed,
             staging,
             catalog,
+            dbRef.current,
           );
           if (error || !body) {
             toast(error ?? 'Scenario inputs are incomplete');

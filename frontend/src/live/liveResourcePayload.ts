@@ -1,4 +1,5 @@
-import type { ResourceRow } from '../domain/types';
+import type { AppDatabase, ResourceRow } from '../domain/types';
+import { resolvePersistableRates } from './liveResourceRates';
 import {
   isLiveCategory,
   isLiveExperience,
@@ -54,7 +55,11 @@ export function validateResourceRow(row: ResourceRow, side: 'Onshore' | 'Offshor
   return null;
 }
 
-export function rowToCreatePayload(row: ResourceRow, side: 'Onshore' | 'Offshore') {
+export function rowToCreatePayload(
+  row: ResourceRow,
+  side: 'Onshore' | 'Offshore',
+  db?: AppDatabase,
+) {
   const bill = billabilityFraction(row);
   const err = validateResourceRow(row, side);
   if (err) throw new Error(err);
@@ -70,12 +75,24 @@ export function rowToCreatePayload(row: ResourceRow, side: 'Onshore' | 'Offshore
     unused_capacity_covered: row.covered === 'Yes' || bill === 1,
     notes: row.notes?.trim() || null,
   };
-  const cost = row.rateSnapshot?.cost ?? row.demoRateInputs?.cost;
-  const price = row.rateSnapshot?.price ?? row.demoRateInputs?.price;
+  let cost = row.rateSnapshot?.cost ?? row.demoRateInputs?.cost;
+  let price = row.rateSnapshot?.price ?? row.demoRateInputs?.price;
+  let fromMaster = false;
+  if (db && (cost == null || price == null || !Number.isFinite(Number(cost)) || !Number.isFinite(Number(price)))) {
+    const resolved = resolvePersistableRates(row, side, db);
+    if (cost == null || !Number.isFinite(Number(cost))) cost = resolved.cost;
+    if (price == null || !Number.isFinite(Number(price))) price = resolved.price;
+    fromMaster = resolved.fromMaster;
+  }
   if (cost != null && Number.isFinite(Number(cost))) payload.effective_cost_rate = String(cost);
   if (price != null && Number.isFinite(Number(price))) payload.effective_price_rate = String(price);
   const hasRate =
-    payload.effective_cost_rate !== undefined || payload.effective_price_rate !== undefined;
+    payload.effective_cost_rate !== undefined && payload.effective_price_rate !== undefined;
+  if (hasRate && (fromMaster || row.source === 'Pricing Master')) {
+    payload.rate_source_ref = 'Pricing Master';
+    const loc = (row.location ?? '').trim();
+    payload.location_type = loc || side;
+  }
   const storedCurrency = row.rateCurrency?.trim().toUpperCase();
   if (storedCurrency && storedCurrency.length === 3) {
     payload.rate_currency = storedCurrency;

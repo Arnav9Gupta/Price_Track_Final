@@ -74,6 +74,15 @@ class ScenarioCreate(BaseModel):
             raise ValueError('expected_draft_revision is required for snapshot capture')
         if self.additional_costs is None:
             raise ValueError('additional_costs is required for snapshot capture')
+        for line in self.resources:
+            if line.effective_cost_rate is None or line.effective_price_rate is None:
+                side = line.delivery_side
+                cat = line.category_snapshot or '—'
+                role = line.role_ref or '—'
+                exp = line.experience_snapshot or '—'
+                raise ValueError(
+                    f'{side} — {cat} {role} ({exp}): Cost $/hr and Price $/hr are required.',
+                )
         return self
 
 class ScenarioSave(ScenarioCreate):

@@ -247,7 +247,6 @@ export function PricingApprovalReviewPage({
           draftSavedAt={liveCaseBundle?.draftSavedAt ?? null}
           editable={false}
           onBench={() => undefined}
-          onOpenSimulation={() => undefined}
           approvedQuote={undefined}
         />
       </CollapsibleSection>

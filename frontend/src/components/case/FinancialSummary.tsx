@@ -24,14 +24,6 @@ const CM_WARN_ICON = (
   </svg>
 );
 
-const SIMULATION_ICON = (
-  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="3" y="4" width="7" height="7" rx="1.5" />
-    <rect x="14" y="4" width="7" height="7" rx="1.5" />
-    <path d="M5 17h14m-4-3 4 3-4 3" />
-  </svg>
-);
-
 function unavail(why: string) {
   return (
     <span className="miss" title={why}>
@@ -61,7 +53,6 @@ export function FinancialSummary({
   savedFinancial,
   draftSavedAt,
   onBench,
-  onOpenSimulation,
   approvedQuote,
 }: {
   c: PricingCase;
@@ -75,7 +66,6 @@ export function FinancialSummary({
   savedFinancial?: Record<string, unknown> | null;
   draftSavedAt?: string | null;
   onBench: (v: string) => void;
-  onOpenSimulation: () => void;
   /** Captured approved version total_revenue (not working-draft preview). */
   approvedQuote?: number | null;
 }) {
@@ -396,16 +386,6 @@ export function FinancialSummary({
       <div className="fin-details-full saved-compact">
         <span className="fin-metric-label">Saved Calculation</span>
         <span className="saved-value">{savedText}</span>
-        <button
-          type="button"
-          className="btn sm simulation-launch"
-          id="scenario-launch"
-          title="Open Simulation"
-          aria-label="Open Simulation"
-          onClick={onOpenSimulation}
-        >
-          {SIMULATION_ICON}
-        </button>
       </div>
     </>
   );

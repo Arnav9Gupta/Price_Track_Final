@@ -864,7 +864,6 @@ export function CaseOverlay() {
                       draftSavedAt={liveCaseBundle?.draftSavedAt ?? null}
                       editable={editable}
                       onBench={(bench) => markResourceWork({ ...ui.work!, bench })}
-                      onOpenSimulation={openSimulation}
                       approvedQuote={approvedQuoteDisplay}
                     />
                   )}

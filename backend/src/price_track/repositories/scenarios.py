@@ -2,9 +2,28 @@
 import json
 from datetime import datetime, timezone
 from uuid import uuid4
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
+
 from price_track.repositories.resources import COLUMNS as DRAFT_RESOURCE_COLUMNS
+from price_track.repositories.scenario_result_decimal import (
+    ASSUMPTION_INSERT_COLUMNS,
+    SCENARIO_RESULT_DECIMAL_SPECS,
+    SCENARIO_RESULT_FQ,
+    TABLE_KEY,
+    ScenarioResultDecimalSchema,
+    normalize_working_draft_assumptions,
+    prepare_assumption_binds,
+    prepare_calculated_totals_binds,
+    prepare_snapshot_binds,
+    typed_scenario_result_update,
+)
+from price_track.repositories.sql_decimal_persistence import (
+    sqlalchemy_numeric_type,
+    typed_insert_statement,
+)
 from price_track.uuid_canonical import coerce_uuid, uuid_key
+
+_SCENARIO_RESULT_DECIMAL_SCHEMA = ScenarioResultDecimalSchema()
 
 HEADER=('scenario_id','case_id','draft_id','scenario_name','scenario_kind','input_fingerprint',
         'created_by','created_at','deleted_at','captured_draft_revision','snapshot_contract_version')
@@ -44,31 +63,36 @@ class ScenarioRepository:
         cm_pct,
         projected_gm_pct=None,
     ):
-        self.execute(
-            '''UPDATE pt.scenario_result
-               SET total_cost=:cost, total_revenue=:rev, cm_pct=:cm,
-                   projected_gm_pct=:gm, calculated_at=SYSUTCDATETIME()
-               WHERE scenario_id=:s''',
-            {
-                's': str(scenario_id),
-                'cost': total_cost,
-                'rev': total_revenue,
-                'cm': cm_pct,
-                'gm': projected_gm_pct,
-            },
+        binds = prepare_calculated_totals_binds(
+            total_cost=total_cost,
+            total_revenue=total_revenue,
+            cm_pct=cm_pct,
+            projected_gm_pct=projected_gm_pct,
+            scenario_id=scenario_id,
         )
+        # Alias binds to legacy parameter names expected by SQL column order.
+        payload = {
+            'total_cost': binds['total_cost'],
+            'total_revenue': binds['total_revenue'],
+            'cm_pct': binds['cm_pct'],
+            'projected_gm_pct': binds['projected_gm_pct'],
+            's': binds['s'],
+        }
+        stmt = typed_scenario_result_update(
+            ('total_cost', 'total_revenue', 'cm_pct', 'projected_gm_pct'),
+            trailing_sql='calculated_at=SYSUTCDATETIME()',
+        )
+        self.session.execute(stmt, payload)
 
     def upsert_financial_snapshot(self,scenario_id,snapshot:dict):
         if not self.financial_snapshot_columns_ok():
             return
-        binds={k:snapshot.get(k) for k in FINANCIAL_SNAPSHOT_COLUMNS}
-        binds['s']=str(scenario_id)
-        self.execute(
-            'UPDATE pt.scenario_result SET '
-            +','.join(f'{c}=:{c}' for c in FINANCIAL_SNAPSHOT_COLUMNS)
-            +' WHERE scenario_id=:s',
-            binds,
-        )
+        normalized = prepare_snapshot_binds(snapshot)
+        binds = {k: normalized.get(k) for k in FINANCIAL_SNAPSHOT_COLUMNS}
+        binds['s'] = str(scenario_id)
+        set_cols = tuple(FINANCIAL_SNAPSHOT_COLUMNS)
+        stmt = typed_scenario_result_update(set_cols)
+        self.session.execute(stmt, binds)
     def draft_save_contract(self):
         """Verify deployed save columns at runtime; no schema mutation or assumptions."""
         rows=self.execute("SELECT name,system_type_id,max_length FROM sys.columns WHERE object_id=OBJECT_ID(N'pt.working_draft') AND name IN (N'saved_at',N'saved_by',N'saved_revision')",{}).mappings().all()
@@ -171,7 +195,23 @@ class ScenarioRepository:
         cols=[x for x in HEADER if x!='deleted_at']
         self.execute('INSERT INTO pt.pricing_scenario ('+','.join(cols)+') VALUES ('+','.join(':'+x for x in cols)+')',row)
         self.insert_children(row['scenario_id'],resources,costs)
-        self.execute('INSERT INTO pt.scenario_result (scenario_id,'+','.join(ASSUMPTIONS)+',calculated_at) VALUES (:s,'+','.join(':'+k for k in ASSUMPTIONS)+',:time)',dict(assumptions,s=row['scenario_id'],time=row['created_at']))
+        norm = prepare_assumption_binds(assumptions)
+        result_payload = dict(
+            scenario_id=row['scenario_id'],
+            calculated_at=row['created_at'],
+            hours_per_month=norm.get('hours_per_month'),
+            bench_loading_pct=norm.get('bench_loading_pct'),
+            discount_pct=norm.get('discount_pct'),
+            currency_code=assumptions.get('currency_code'),
+            calculation_revision=assumptions.get('calculation_revision'),
+        )
+        stmt = typed_insert_statement(
+            SCENARIO_RESULT_FQ,
+            result_payload,
+            _SCENARIO_RESULT_DECIMAL_SCHEMA,
+            TABLE_KEY,
+        )
+        self.session.execute(stmt, result_payload)
     def insert_children(self,scenario_id,resources,costs):
         for r in resources:
             cols=['scenario_id']+list(RESOURCE_MAP.values())
@@ -229,7 +269,9 @@ class ScenarioRepository:
         self.execute('UPDATE pt.working_draft SET applied_scenario_id=:s,updated_at=SYSUTCDATETIME() WHERE draft_id=:d',{'s':str(scenario_id),'d':str(draft_id)})
 
     def apply_draft_assumptions(self, draft_id, assumptions: dict):
-        self.execute(
+        norm = normalize_working_draft_assumptions(assumptions)
+        binds = dict(norm, draft_id=str(draft_id))
+        stmt = text(
             '''UPDATE pt.working_draft
                SET hours_per_month=:hours_per_month,
                    bench_loading_pct=:bench_loading_pct,
@@ -238,8 +280,13 @@ class ScenarioRepository:
                    calculation_revision=:calculation_revision,
                    updated_at=SYSUTCDATETIME()
                WHERE draft_id=:draft_id''',
-            dict(assumptions, draft_id=str(draft_id)),
         )
+        decimal_params = [
+            bindparam(col, type_=sqlalchemy_numeric_type(SCENARIO_RESULT_DECIMAL_SPECS[col]))
+            for col in ASSUMPTION_INSERT_COLUMNS
+        ]
+        decimal_params.append(bindparam('draft_id'))
+        self.session.execute(stmt.bindparams(*decimal_params), binds)
     def audit(self,case_id,scenario_id,actor,kind):
         self.execute('INSERT INTO pt.case_event (event_id,case_id,actor_user_id,event_type,details_json,occurred_at) VALUES (:id,:c,:a,:k,:j,:t)',dict(id=str(uuid4()),c=str(case_id),a=str(actor),k=kind,j=json.dumps({'scenario_id':str(scenario_id)}),t=datetime.now(timezone.utc).replace(tzinfo=None)))
     def modified(self,case_id,scenario_id):

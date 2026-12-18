@@ -34,6 +34,12 @@ def test_legacy_reclassify_scoped_to_three_pinned_scenario_ids():
     assert 'COUNT_BIG(sac.scenario_cost_id)' in LEGACY_APPLY
     assert '1859160.0000' in LEGACY_APPLY
     assert '3142056.0000' in LEGACY_APPLY
+    assert '(ps.deleted_at IS NULL) <>' not in LEGACY_APPLY
+    assert '@CaseScope' in LEGACY_APPLY
+    assert '@ExpectedScenarioScopeCount int = 8' in LEGACY_APPLY
+    assert '@PvBaseline' in LEGACY_APPLY
+    assert '@VfrScopeBaseline' in LEGACY_APPLY
+    assert 'ps.deleted_at IS NULL AND b.deleted_at IS NOT NULL' in LEGACY_APPLY
 
 
 def test_legacy_apply_requires_operator_and_try_catch():

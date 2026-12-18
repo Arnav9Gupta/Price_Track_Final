@@ -2,9 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { ApiScenarioHeader, ApiScenarioView } from './apiTypes';
 import { resolveScenarioResult } from './liveScenarioMappers';
 import {
+  createScenarioCatalogRefreshGuard,
+  EMPTY_SCENARIO_STATE,
   mergeScenarioViewIntoCatalog,
   mergeScenariosIntoCase,
+  reconcileScenarioCatalog,
+  preserveScenarioFieldsOnHydrate,
+  resolveScenarioCatalogFloor,
   resolveScenarioMergeVersion,
+  scenarioCatalogFromVersionRows,
 } from './liveScenarioSync';
 import type { AppDatabase, PricingCase, Version } from '../domain/types';
 import type { LiveCaseBundle } from '../context/AppDataContext';
@@ -109,5 +115,97 @@ describe('Save Scenario immediate catalog merge', () => {
     expect(scenarios).toHaveLength(2);
     expect(scenarios[0].scenarioName).toBe('Scenario 1');
     expect(scenarios[1].scenarioName).toBe('Scenario 2');
+  });
+
+  it('reconcile keeps confirmed scenarios when a lagging list response is empty', () => {
+    const prior = mergeScenarioViewIntoCatalog(EMPTY_SCENARIO_STATE, savedView('a', 'Scenario 1', {}));
+    const staleEmpty = {
+      headers: [],
+      viewsById: {},
+      compare: null,
+      compareKey: null,
+      currentDraftEnginePreview: null,
+    };
+    const merged = reconcileScenarioCatalog(prior, staleEmpty);
+    expect(merged.headers).toHaveLength(1);
+    expect(merged.headers[0].scenario_name).toBe('Scenario 1');
+  });
+
+  it('ignores stale catalog refresh completion after a newer refresh starts', () => {
+    const guard = createScenarioCatalogRefreshGuard();
+    const t1 = guard.begin('case-1');
+    const t2 = guard.begin('case-1');
+    expect(guard.isLatest('case-1', t2)).toBe(true);
+    expect(guard.isLatest('case-1', t1)).toBe(false);
+  });
+
+  it('merges scenarios onto logical working version when open version differs', () => {
+    const v1: Version = { n: 1, scenarios: [], state: 'Approved' } as Version;
+    const v2: Version = { n: 2, scenarios: [], state: 'Approved' } as Version;
+    const v3: Version = { n: 3, scenarios: [], state: 'Working Draft', on: [], off: [], odc: [] } as Version;
+    const pc: PricingCase = { id: 'case-1', vs: [v1, v2, v3] } as PricingCase;
+    const db: AppDatabase = { cases: [pc], users: [] } as AppDatabase;
+    const bundle: LiveCaseBundle = {
+      draftStatus: 'Editable',
+      logicalWorkingVersionNumber: 3,
+    } as LiveCaseBundle;
+    const state = mergeScenarioViewIntoCatalog(EMPTY_SCENARIO_STATE, savedView('s1', 'Scenario 1', {}));
+    const next = mergeScenariosIntoCase(db, 'case-1', state, 3, bundle);
+    const working = next.cases[0].vs.find((x) => x.n === 3);
+    expect(working?.scenarios).toHaveLength(1);
+    expect(working?.scenarios?.[0].scenarioName).toBe('Scenario 1');
+    const historical = next.cases[0].vs.find((x) => x.n === 2);
+    expect(historical?.scenarios ?? []).toHaveLength(0);
+  });
+
+  it('scenarioCatalogFloor reads saved rows from the working version when bundle.scenarios is null', () => {
+    const version: Version = {
+      n: 2,
+      scenarios: [
+        {
+          scenarioId: 1,
+          apiScenarioId: '11111111-1111-1111-1111-111111111111',
+          scenarioName: 'Scenario 1',
+          inputs: { on: [], off: [], bench: 0, odc: [], legacyODC: false, discount: 0, gm: null, gmSource: '' },
+          result: { cost: 1, rev: 2, cm: 0.1, gm: null },
+          created: '',
+        },
+      ],
+    } as Version;
+    const db: AppDatabase = {
+      cases: [{ id: 'case-1', vs: [version] } as PricingCase],
+      users: [],
+    } as AppDatabase;
+    const floor = resolveScenarioCatalogFloor(db, 'case-1', { scenarios: null } as LiveCaseBundle, 2);
+    expect(floor.headers).toHaveLength(1);
+    const rebuilt = scenarioCatalogFromVersionRows('case-1', version.scenarios);
+    expect(rebuilt.headers[0].scenario_name).toBe('Scenario 1');
+  });
+
+  it('preserveScenarioFieldsOnHydrate keeps version scenarios across workspace reload', () => {
+    const hydrated: PricingCase = {
+      id: 'case-1',
+      vs: [{ n: 2, scenarios: [], state: 'Working Draft' } as Version],
+    } as PricingCase;
+    const prior: PricingCase = {
+      id: 'case-1',
+      vs: [
+        {
+          n: 2,
+          scenarios: [
+            {
+              scenarioId: 1,
+              scenarioName: 'Scenario 1',
+              inputs: { on: [], off: [], bench: 0, odc: [], legacyODC: false, discount: 0, gm: null, gmSource: '' },
+              result: { cost: 1, rev: 2, cm: 0.1, gm: null },
+              created: '',
+            },
+          ],
+          state: 'Working Draft',
+        } as Version,
+      ],
+    } as PricingCase;
+    const next = preserveScenarioFieldsOnHydrate(prior, hydrated);
+    expect(next.vs[0].scenarios).toHaveLength(1);
   });
 });

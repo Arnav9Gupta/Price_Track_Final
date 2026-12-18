@@ -14,8 +14,10 @@ from price_track.services.resources import ResourceService
 from price_track.services.financial import preview_inputs
 from price_track.calculations.approved_core import CALCULATION_REVISION_LABEL
 from price_track.calculations.financial_assumptions import (
+    BENCH_ASSUMPTION_BLOCKER,
+    bench_assumption_blockers,
     calculation_revision_metadata_warning,
-    draft_assumption_blockers,
+    fin03_mandatory_bench_policy_enabled,
 )
 from price_track.calculations.saved_additional_costs import aggregate_saved_costs, APPROVED_COST_CODES
 from price_track.schemas.scenarios import ScenarioCost, ScenarioLine
@@ -150,9 +152,10 @@ def provisional(
         )
     except (ValueError,ValidationError,HTTPException):
         return None,['Invalid or incomplete snapshot financial inputs']
-    unsupported = list(draft_assumption_blockers(assumptions))
-    if unsupported:
-        # Never let the fixed-policy engine silently ignore a saved assumption.
+    hard_blockers: list[str] = []
+    if assumptions.get('currency_code') != 'USD':
+        hard_blockers.append('Snapshot reporting currency requires an approved FX source')
+    if hard_blockers:
         for field in (
             'provisional_regions',
             'provisional_bench_cost',
@@ -163,7 +166,14 @@ def provisional(
             'provisional_overall_cm_pct',
         ):
             setattr(preview, field, None)
-        preview.blockers.extend(unsupported)
+        preview.blockers.extend(hard_blockers)
+    elif fin03_mandatory_bench_policy_enabled():
+        bench_blockers = bench_assumption_blockers(assumptions.get('bench_loading_pct'))
+        if bench_blockers == (BENCH_ASSUMPTION_BLOCKER,):
+            preview.warnings.append(
+                'Stored bench_loading_pct differs from the FIN-03 calculation rate; '
+                'totals use the approved Step 6E bench policy via preview_inputs.',
+            )
     revision_warning = calculation_revision_metadata_warning(assumptions.get('calculation_revision'))
     if revision_warning:
         preview.warnings.append(revision_warning)
@@ -196,26 +206,8 @@ class ScenarioService:
         return dict(h),self.repo.resources(scenario_id),self.repo.costs(scenario_id),dict(self.repo.result(scenario_id) or {})
 
     def _complete(self,h,r,c,a):
-        if h.get('snapshot_contract_version')!=SNAPSHOT_CONTRACT_VERSION:return False
-        captured=h.get('captured_draft_revision')
-        if not isinstance(captured,str) or len(captured)!=64 or any(ch not in '0123456789abcdef' for ch in captured):return False
-        if not assumptions_valid(a):return False
-        ids=[];sources=[]
-        try:
-            for row in r:
-                if any(k not in row for k in RESOURCE_KEYS):return False
-                line=ScenarioLine.model_validate(row)
-                if line.scenario_resource_id is None:return False
-                ids.append(str(line.scenario_resource_id))
-                if line.source_draft_resource_id:sources.append(str(line.source_draft_resource_id))
-                elif any(row[k] is not None for k in ('original_cost_rate','original_price_rate','rate_source_ref')):
-                    return False
-            if len(set(ids))!=len(ids) or len(set(sources))!=len(sources):return False
-            cost_ids=[str(x['cost_type_id']) for x in c]
-            if len(cost_ids)!=len(set(cost_ids)):return False
-            for cost in c:cost_total(cost)
-            return h['input_fingerprint']==fingerprint(r,c,a)
-        except (ValueError,ValidationError,HTTPException):return False
+        from price_track.services.scenario_snapshot_completeness import scenario_snapshot_is_complete
+        return scenario_snapshot_is_complete(h, r, c, a)
 
     def _detail(self,case_id,scenario_id):
         h,r,c,a=self._snapshot(case_id,scenario_id)
@@ -249,7 +241,12 @@ class ScenarioService:
     def list(self,case_id):
         with price_transaction(self.session):
             self._scope(case_id)
-            return [dict(h) for h in self.repo.headers(case_id) if h['scenario_kind']=='Base' or str(h['created_by']).lower()==str(self.principal.user_id).lower()]
+            return [
+                dict(h)
+                for h in self.repo.headers(case_id)
+                if h['scenario_kind'] in ('Base', 'LegacyBase')
+                or str(h['created_by']).lower() == str(self.principal.user_id).lower()
+            ]
 
     def _financial_guard(self):
         from price_track.security.financial_guard import FinancialGuard
@@ -303,16 +300,19 @@ class ScenarioService:
                     created_at=datetime.now(timezone.utc).replace(tzinfo=None),captured_draft_revision=captured,
                     snapshot_contract_version=SNAPSHOT_CONTRACT_VERSION)
                 self.repo.insert(row,a,resources,costs)
-                from price_track.services.financial import _draft_context
-                from price_track.services.draft_financial_context import snapshot_context_for_persist
+                from price_track.services.scenario_financial_persist import finalize_scenario_financials
 
-                ctx = _draft_context(
+                finalize_scenario_financials(
+                    self.repo,
                     self.session,
-                    case_id,
-                    draft,
+                    case_id=case_id,
+                    draft_id=draft,
+                    scenario_id=row['scenario_id'],
+                    assumptions=a,
+                    resources=resources,
+                    costs=costs,
                     opportunity_reader=self.opportunity_reader,
                 )
-                self.repo.upsert_financial_snapshot(row['scenario_id'], snapshot_context_for_persist(ctx))
                 self.repo.audit(case_id,row['scenario_id'],self.principal.user_id,'ScenarioCreated')
                 return self._financial_guard().apply_scenario_detail(self._detail(case_id,row['scenario_id']))
         except IntegrityError:raise HTTPException(409,'Concurrent scenario input conflict') from None

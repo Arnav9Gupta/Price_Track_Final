@@ -10,6 +10,8 @@ from price_track.calculations.saved_additional_costs import aggregate_saved_cost
 from price_track.policies.base_scenario_policy import case_eligible_for_base_capture
 from price_track.repositories.scenarios import ScenarioRepository
 from price_track.schemas.scenarios import ScenarioCost, ScenarioLine
+from price_track.services.scenario_financial_persist import finalize_scenario_financials
+from price_track.services.scenario_snapshot_completeness import complete_base_exists
 from price_track.services.scenarios import (
     ASSUMPTIONS,
     RESOURCE_KEYS,
@@ -124,9 +126,16 @@ def try_capture_base_scenario(
     state,
     captured_revision: str,
     actor,
+    *,
+    session=None,
+    opportunity_reader=None,
 ) -> bool:
     """Insert Base Scenario in the current transaction when eligible and complete. Idempotent."""
-    if repo.base_scenario(case_id):
+    if complete_base_exists(repo, case_id):
+        return False
+    incomplete_base = repo.base_scenario(case_id)
+    if incomplete_base:
+        repo.audit(case_id, incomplete_base['scenario_id'], actor, 'BaseScenarioCaptureBlocked')
         return False
     if not case_row or not case_eligible_for_base_capture(case_row):
         return False
@@ -151,6 +160,18 @@ def try_capture_base_scenario(
     )
     try:
         repo.insert(row, assumptions, resources, costs)
+        if session is not None:
+            finalize_scenario_financials(
+                repo,
+                session,
+                case_id=case_id,
+                draft_id=draft_id,
+                scenario_id=row['scenario_id'],
+                assumptions=assumptions,
+                resources=resources,
+                costs=costs,
+                opportunity_reader=opportunity_reader,
+            )
         repo.audit(case_id, row['scenario_id'], actor, 'BaseScenarioCaptured')
     except IntegrityError as exc:
         if repo.base_scenario(case_id):

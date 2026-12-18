@@ -149,7 +149,7 @@ export type ApiScenarioHeader = {
   case_id: string;
   draft_id: string;
   scenario_name: string;
-  scenario_kind: 'Base' | 'Saved';
+  scenario_kind: 'Base' | 'LegacyBase' | 'Saved';
   input_fingerprint: string;
   created_by: string;
   created_at: string;

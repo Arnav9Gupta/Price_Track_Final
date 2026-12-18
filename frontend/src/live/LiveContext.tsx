@@ -71,6 +71,7 @@ import { hydratePricingCase, type HydratePricingCaseOptions } from './hydrateCas
 import { logWorkingDraftDiag } from './liveWorkingDraftDiag';
 import { buildResourceOverrides, overridesToCreateBody } from './liveScenarioPayload';
 import {
+  fetchCurrentDraftEnginePreview,
   fetchScenarioCatalog,
   mergeScenariosIntoCase,
   runApplyScenario,
@@ -431,10 +432,28 @@ export function LiveProvider({
       const epoch = personaEpochRef.current;
       try {
         const catalog = await fetchScenarioCatalog(caseId);
+        let enginePreview: Record<string, unknown> | null = null;
+        try {
+          enginePreview = await fetchCurrentDraftEnginePreview(caseId);
+        } catch {
+          enginePreview = null;
+        }
         if (stalePersona(epoch)) return;
         const targetVersion = versionN ?? uiRef.current.open?.v;
         setDbState((d) => mergeScenariosIntoCase(d, caseId, catalog, targetVersion));
-        setLiveCaseBundle((b) => (b ? { ...b, scenarios: { ...catalog, compare: null, compareKey: null } } : b));
+        setLiveCaseBundle((b) =>
+          b
+            ? {
+                ...b,
+                scenarios: {
+                  ...catalog,
+                  compare: null,
+                  compareKey: null,
+                  currentDraftEnginePreview: enginePreview,
+                },
+              }
+            : b,
+        );
         for (const key of [...compareFailedAtRef.current.keys()]) {
           if (key.startsWith(`${caseId}|`)) compareFailedAtRef.current.delete(key);
         }
@@ -597,9 +616,24 @@ export function LiveProvider({
 
         setLiveCaseBundle((b) => {
           if (!b?.scenarios) return b;
+          const leftFp = (result.left as { financial_preview?: Record<string, unknown> } | undefined)
+            ?.financial_preview;
+          const rightFp = (result.right as { financial_preview?: Record<string, unknown> } | undefined)
+            ?.financial_preview;
+          const enginePreview =
+            fromKey === 'current' && leftFp
+              ? leftFp
+              : toKey === 'current' && rightFp
+                ? rightFp
+                : b.scenarios.currentDraftEnginePreview;
           return {
             ...b,
-            scenarios: { ...b.scenarios, compare: result, compareKey: selectorKey },
+            scenarios: {
+              ...b.scenarios,
+              compare: result,
+              compareKey: selectorKey,
+              currentDraftEnginePreview: enginePreview ?? b.scenarios.currentDraftEnginePreview,
+            },
           };
         });
         compareFailedAtRef.current.delete(requestKey);

@@ -9,7 +9,6 @@ import {
   currentDraftScenarioResult,
   financialToResult,
   formatScenarioMetric,
-  scenarioPreviewFromCompareSide,
 } from '../../live/liveScenarioMappers';
 import { displayScenarioLabel } from '../../live/liveScenarioNaming';
 import {
@@ -129,18 +128,15 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       : scenarioResult(c, v, work);
   const comparePayload = liveCaseBundle?.scenarios?.compare;
   const currentRowResult = useMemo(() => {
-    if (mode !== 'live' || !comparePayload) return current;
-    const side =
-      compare.from === 'current'
-        ? comparePayload.left
-        : compare.to === 'current'
-          ? comparePayload.right
-          : null;
-    if (!side) return current;
-    const fromEngine = financialToResult(scenarioPreviewFromCompareSide(side));
-    if (fromEngine.cost != null || fromEngine.rev != null || fromEngine.cm != null) return fromEngine;
+    if (mode === 'live') {
+      const enginePreview = liveCaseBundle?.scenarios?.currentDraftEnginePreview;
+      if (enginePreview) {
+        const fromEngine = financialToResult(enginePreview as import('../../live/apiTypes').ApiFinancialPreview);
+        if (fromEngine.cost != null || fromEngine.rev != null || fromEngine.cm != null) return fromEngine;
+      }
+    }
     return current;
-  }, [mode, comparePayload, compare.from, compare.to, current]);
+  }, [mode, liveCaseBundle?.scenarios?.currentDraftEnginePreview, current]);
   const fpBasis = editingCurrentDraft && mode === 'live' ? stagingWork : work;
   const fpCurrent = scenarioFingerprint(makeScenario(c, v, fpBasis).inputs);
   const draftFinancialBlockers =

@@ -44,9 +44,9 @@ import {
 import { resolveSavedCalculationForBundle } from './liveSavedCalculationSnapshot';
 import { applyVersionApprovalView, type VersionApprovalDetail } from './liveApprovalByVersion';
 import {
-  defaultOpenVersionNumber,
-  ensureActiveWorkingVersionStub,
+  resolveAuthoritativeLogicalWorkingVersion,
   resolveOpenVersionNumber,
+  syncPricingCaseWorkingVersions,
 } from './liveVersionLifecycle';
 import { applyLiveApprovalState, approvalDetailFromVersionDetail, pendingRequestId } from './liveApprovalRoute';
 import { applyApprovedQuotesToCase, type ApprovedQuotesPayload } from './liveApprovedQuote';
@@ -156,10 +156,15 @@ export async function hydratePricingCase(
   const versions = Array.isArray(versionsRaw) ? (versionsRaw as ApiPricingVersion[]) : [];
 
   const fin = (financial ?? null) as ApiFinancialPreview | null;
-  const draftEarly = draftRevision as { draft_status?: string } | null;
+  const draftEarly = draftRevision as {
+    draft_status?: string;
+    logical_working_version_number?: number | null;
+  } | null;
   const caseEventsList = Array.isArray((caseEventsRaw as { events?: unknown[] } | null)?.events)
     ? ((caseEventsRaw as { events: unknown[] }).events as Record<string, unknown>[])
     : [];
+  const draftStatusEarly = draftEarly?.draft_status ?? null;
+  const backendLogicalEarly = draftEarly?.logical_working_version_number ?? null;
   let pricingCase = enrichCaseFromWorkspace(base, {
     on: onApi,
     off: offApi,
@@ -167,8 +172,17 @@ export async function hydratePricingCase(
     versions,
     financial: fin,
     opp,
-    draftStatus: draftEarly?.draft_status ?? null,
+    draftStatus: draftStatusEarly,
+    backendLogicalWorkingVersion: backendLogicalEarly,
     caseEvents: caseEventsList,
+  });
+  pricingCase = syncPricingCaseWorkingVersions(pricingCase, {
+    draftStatus: draftStatusEarly,
+    backendLogicalWorkingVersion: backendLogicalEarly,
+    caseEvents: caseEventsList,
+    on,
+    off,
+    costs,
   });
   const colaBody = versionColaRaw as { snapshots?: ApiVersionColaSnapshot[] } | null;
   const snapshots = Array.isArray(colaBody?.snapshots) ? colaBody.snapshots : [];
@@ -232,22 +246,26 @@ export async function hydratePricingCase(
     latest_captured_version_number?: number | null;
     latest_captured_version_status?: string | null;
   } | null;
-  const logicalWorking =
-    draftIdentity?.logical_working_version_number ??
-    null;
-  let vsForOpen = pricingCase.vs;
-  if (
-    typeof logicalWorking === 'number' &&
-    (draft?.draft_status ?? '') === 'Editable' &&
-    !vsForOpen.some((v) => v.n === logicalWorking)
-  ) {
-    vsForOpen = ensureActiveWorkingVersionStub(vsForOpen, logicalWorking, on, off, costs);
-    pricingCase = { ...pricingCase, vs: vsForOpen };
-  }
+  const logicalWorking = draftIdentity?.logical_working_version_number ?? null;
+  const draftStatus = draft?.draft_status ?? null;
+  pricingCase = syncPricingCaseWorkingVersions(pricingCase, {
+    draftStatus,
+    backendLogicalWorkingVersion: logicalWorking,
+    caseEvents: caseEventsList,
+    on,
+    off,
+    costs,
+  });
+  const authoritativeLogical = resolveAuthoritativeLogicalWorkingVersion({
+    draftStatus,
+    backendLogicalWorkingVersion: logicalWorking,
+    caseEvents: caseEventsList,
+    assembled: pricingCase.vs,
+  });
   const openVersionN = resolveOpenVersionNumber({
-    assembled: vsForOpen,
-    draftStatus: draft?.draft_status ?? null,
-    logicalWorkingVersionNumber: logicalWorking,
+    assembled: pricingCase.vs,
+    draftStatus,
+    logicalWorkingVersionNumber: authoritativeLogical,
     preferredVersion: hydrateOpts?.preferredOpenVersion,
     preserveWorkingVersion: hydrateOpts?.preserveWorkingVersion,
     previousOpenVersion: hydrateOpts?.previousOpenVersion,
@@ -292,6 +310,28 @@ export async function hydratePricingCase(
     versionApproval) as Record<string, unknown> | null;
   const approvedQuotes = (approvedQuotesRaw ?? null) as ApprovedQuotesPayload | null;
   pricingCase = applyApprovedQuotesToCase(pricingCase, approvedQuotes);
+  pricingCase = syncPricingCaseWorkingVersions(pricingCase, {
+    draftStatus,
+    backendLogicalWorkingVersion: logicalWorking,
+    caseEvents: caseEventsList,
+    on,
+    off,
+    costs,
+  });
+  const finalLogical = resolveAuthoritativeLogicalWorkingVersion({
+    draftStatus,
+    backendLogicalWorkingVersion: logicalWorking,
+    caseEvents: caseEventsList,
+    assembled: pricingCase.vs,
+  });
+  const finalOpenVersionN = resolveOpenVersionNumber({
+    assembled: pricingCase.vs,
+    draftStatus,
+    logicalWorkingVersionNumber: finalLogical,
+    preferredVersion: hydrateOpts?.preferredOpenVersion,
+    preserveWorkingVersion: hydrateOpts?.preserveWorkingVersion,
+    previousOpenVersion: hydrateOpts?.previousOpenVersion ?? openVersionN,
+  });
   const savedCalc = resolveSavedCalculationForBundle(
     caseId,
     {
@@ -322,9 +362,12 @@ export async function hydratePricingCase(
       approvalDetailsByVersion: approvalDetailsByVersion as Record<string, unknown>,
       approvedQuotes: approvedQuotes as Record<string, unknown> | null,
       caseEvents: caseEventsList,
-      openVersionNumber: openVersionN,
-      activeWorkingVersionNumber: logicalWorking ?? openVersionN,
-      logicalWorkingVersionNumber: logicalWorking,
+      openVersionNumber: finalOpenVersionN,
+      activeWorkingVersionNumber:
+        finalLogical != null && pricingCase.vs.some((v) => v.n === finalLogical)
+          ? finalLogical
+          : finalOpenVersionN,
+      logicalWorkingVersionNumber: finalLogical ?? logicalWorking,
       latestCapturedVersionNumber: draftIdentity?.latest_captured_version_number ?? null,
       latestCapturedVersionStatus: draftIdentity?.latest_captured_version_status ?? null,
       pendingApprovalRequestId: pendingRequestId(pendingDetail as Parameters<typeof pendingRequestId>[0]),

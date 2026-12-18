@@ -68,16 +68,81 @@ function workingDraftVersion(
   };
 }
 
+export function resolveAuthoritativeLogicalWorkingVersion(input: {
+  draftStatus: string | null | undefined;
+  backendLogicalWorkingVersion?: number | null;
+  caseEvents?: { event_type?: string; details_json?: string | Record<string, unknown> }[] | null;
+  assembled?: Version[];
+}): number | null {
+  const status = (input.draftStatus ?? '').trim();
+  if (status !== 'Editable') return null;
+  if (typeof input.backendLogicalWorkingVersion === 'number' && Number.isFinite(input.backendLogicalWorkingVersion)) {
+    return input.backendLogicalWorkingVersion;
+  }
+  const fromEvent = logicalWorkingVersionFromEvents(input.caseEvents);
+  if (fromEvent != null) return fromEvent;
+  const assembled = input.assembled ?? [];
+  const tail = assembled[assembled.length - 1];
+  if (!tail) return null;
+  if (tail.state === 'Returned' || tail.state === 'Approved' || tail.state === 'Submitted') {
+    return tail.n + 1;
+  }
+  if (tail.state === 'Draft' || tail.state === 'Working Draft') return tail.n;
+  return null;
+}
+
+export function syncPricingCaseWorkingVersions(
+  pricingCase: import('../domain/types').PricingCase,
+  input: {
+    draftStatus: string | null | undefined;
+    backendLogicalWorkingVersion?: number | null;
+    caseEvents?: { event_type?: string; details_json?: string | Record<string, unknown> }[] | null;
+    on: ResourceRow[];
+    off: ResourceRow[];
+    costs: OdcRow[];
+  },
+): import('../domain/types').PricingCase {
+  const logical = resolveAuthoritativeLogicalWorkingVersion({
+    draftStatus: input.draftStatus,
+    backendLogicalWorkingVersion: input.backendLogicalWorkingVersion,
+    caseEvents: input.caseEvents,
+    assembled: pricingCase.vs,
+  });
+  if (logical == null) return pricingCase;
+  const vs = ensureActiveWorkingVersionStub(pricingCase.vs, logical, input.on, input.off, input.costs);
+  return vs === pricingCase.vs ? pricingCase : { ...pricingCase, vs };
+}
+
+export type VersionDropdownOption = { n: number; label: string; state: string; isCurrentDraft: boolean };
+
+export function buildVersionDropdownOptions(
+  pricingCase: import('../domain/types').PricingCase,
+  workingN: number,
+): VersionDropdownOption[] {
+  return pricingCase.vs.map((ver) => {
+    const isCurrentDraft =
+      ver.n === workingN && (ver.state === 'Draft' || ver.state === 'Working Draft');
+    const role = isCurrentDraft ? 'current draft' : 'historical';
+    return {
+      n: ver.n,
+      state: ver.state,
+      isCurrentDraft,
+      label: `V${ver.n} — ${role} (${ver.state})`,
+    };
+  });
+}
+
 export function assemblePricingVersions(input: {
   versions: ApiPricingVersion[];
   draftStatus: string | null | undefined;
+  backendLogicalWorkingVersion?: number | null;
   on: ResourceRow[];
   off: ResourceRow[];
   costs: OdcRow[];
   financial: ApiFinancialPreview | null;
   caseEvents?: { event_type?: string; details_json?: string | Record<string, unknown> }[] | null;
 }): Version[] {
-  const { versions, draftStatus, on, off, costs, caseEvents } = input;
+  const { versions, draftStatus, on, off, costs, caseEvents, backendLogicalWorkingVersion } = input;
   const sorted = [...versions]
     .filter((v) => v.version_number != null)
     .sort((a, b) => Number(a.version_number) - Number(b.version_number));
@@ -97,7 +162,7 @@ export function assemblePricingVersions(input: {
 
   const status = (draftStatus ?? 'Editable').trim();
   if (status === 'Editable') {
-    const fromEvent = logicalWorkingVersionFromEvents(caseEvents);
+    const fromEvent = backendLogicalWorkingVersion ?? logicalWorkingVersionFromEvents(caseEvents);
     const maxCaptured = sorted.length ? Math.max(...sorted.map((row) => Number(row.version_number))) : 0;
     if (fromEvent == null && maxCaptured > 0) {
       const top = sorted[sorted.length - 1];
@@ -192,13 +257,6 @@ export function resolveOpenVersionNumber(input: {
     return logicalWorkingVersionNumber;
   }
   if ((draftStatus ?? '').trim() === 'Editable') {
-    const logical = logicalWorkingVersionNumber;
-    if (typeof logical === 'number' && !assembledNums.has(logical)) {
-      const last = assembled[assembled.length - 1];
-      if (last && (last.state === 'Returned' || last.state === 'Approved' || last.state === 'Submitted')) {
-        return logical;
-      }
-    }
     const draftish = [...assembled].reverse().find((v) => v.state === 'Draft' || v.state === 'Working Draft');
     if (draftish) return draftish.n;
   }

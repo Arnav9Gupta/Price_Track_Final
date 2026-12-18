@@ -34,10 +34,11 @@ export function activeWorkingVersionNumber(
   c: PricingCase,
   bundle?: LiveCaseBundle | null,
 ): number {
-  const logical = bundle?.activeWorkingVersionNumber;
-  if (typeof logical === 'number' && Number.isFinite(logical)) {
-    const match = c.vs.find((v) => v.n === logical);
-    if (match && (match.state === 'Draft' || match.state === 'Working Draft')) return logical;
+  const status = (bundle?.draftStatus ?? '').trim();
+  const logical =
+    bundle?.logicalWorkingVersionNumber ?? bundle?.activeWorkingVersionNumber ?? null;
+  if (status === 'Editable' && typeof logical === 'number' && Number.isFinite(logical)) {
+    if (c.vs.some((v) => v.n === logical)) return logical;
   }
   const tail = latest(c);
   if (tail.state === 'Draft' || tail.state === 'Working Draft') return tail.n;

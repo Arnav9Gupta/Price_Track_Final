@@ -70,6 +70,30 @@ def test_scenario_kind_check_migration_guarded():
     assert 'UPDATE ' not in KIND_VERIFY.upper()
 
 
+def test_scenario_kind_check_byte_capacity_not_character_division():
+    for blob in (KIND_PREVIEW, KIND_APPLY):
+        assert 'DATALENGTH(@LegacyBaseLiteral)' in blob or 'DATALENGTH(CAST(N' in blob
+        assert 'DATALENGTH(N' not in blob.replace('DATALENGTH(@LegacyBaseLiteral)', '').replace(
+            'DATALENGTH(CAST(N', '',
+        )
+    assert '@KindMaxLength <> -1 AND @KindMaxLength < @LegacyBaseBytes' in KIND_APPLY
+    assert 'max_length_bytes' in KIND_PREVIEW
+    assert 'DATALENGTH(N''LegacyBase'') / 2' not in KIND_PREVIEW
+    assert 'DATALENGTH(N''LegacyBase'') / 2' not in KIND_APPLY
+
+
+def test_scenario_kind_check_index_preservation():
+    for blob in (KIND_PREVIEW, KIND_VERIFY):
+        assert 'base_unique_index_key_columns' in blob
+        assert 'base_unique_index_included_columns' in blob
+    assert '@IndexIncludesPre' in KIND_APPLY
+    assert '@IndexIncludesPost' in KIND_APPLY
+    assert '@IndexKeysPre' in KIND_APPLY
+    assert '@IndexKeysPost' in KIND_APPLY
+    assert '@TxnCheckDefinition' in KIND_APPLY
+    assert 'index filter_definition changed' in KIND_APPLY
+
+
 def test_new_base_completeness_verify_is_read_only():
     assert 'snapshot_contract_version' in NEW_BASE_VERIFY
     assert 'INSERT INTO pt.pricing_scenario' not in NEW_BASE_VERIFY

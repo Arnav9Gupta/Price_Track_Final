@@ -17,7 +17,6 @@ describe('FinancialSummary approved quote', () => {
         mode="live"
         approvedQuote={686_545}
         onBench={() => undefined}
-        onOpenSimulation={() => undefined}
       />,
     );
     expect(screen.getByText(/\$686,545/)).toBeInTheDocument();

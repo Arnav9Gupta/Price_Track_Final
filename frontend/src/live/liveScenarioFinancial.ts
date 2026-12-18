@@ -10,17 +10,14 @@ export function isProvisionalPreviewBlocked(blockers: string[] | null | undefine
 
 export function describeSnapshotFinancialUnavailable(blockers: string[] | null | undefined): string {
   const b = (blockers ?? []).filter(Boolean);
-  if (!b.length) {
-    return 'Provisional totals are recalculated from saved snapshot inputs when the Step 6E contract allows.';
-  }
+  if (!b.length) return '';
   if (b.includes(BENCH_BLOCKER)) {
-    return (
-      `Saved scenarios captured Working Draft bench_loading_pct (e.g. 10.00% in SQL). ` +
-      `Provisional totals require ${APPROVED_BENCH_PCT_LABEL}; the engine does not silently recalculate with a different bench. ` +
-      `pt.scenario_result total_cost / total_revenue / cm_pct remain NULL by design until an approved stored-result contract exists.`
-    );
+    return `Saved bench-loading assumptions differ from the approved ${APPROVED_BENCH_PCT_LABEL} policy. Provisional totals stay unavailable until assumptions align.`;
   }
-  return b.join(' · ');
+  if (b.some((line) => line.includes('Legacy/incomplete'))) {
+    return 'Snapshot inputs are incomplete under the current scenario contract and cannot be recalculated here.';
+  }
+  return '';
 }
 
 export { BENCH_BLOCKER };

@@ -533,7 +533,8 @@ class ScenarioService:
         try:
             with price_transaction(self.session):
                 draft=self._scope(case_id,True);h,r,c,a=self._snapshot(case_id,scenario_id)
-                if h['scenario_kind']!='Saved':raise HTTPException(409,'Base Scenario is protected')
+                if h['scenario_kind'] not in ('Saved', 'Base'):
+                    raise HTTPException(409, 'Scenario kind cannot be applied')
                 if expected_revision!=revision(h,r,c,a):raise HTTPException(409,'Stale scenario revision')
                 if not self._complete(h,r,c,a):raise HTTPException(409,'Incomplete or unsupported legacy snapshot')
                 state=self.repo.current_state(draft)

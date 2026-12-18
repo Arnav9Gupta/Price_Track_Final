@@ -4,6 +4,7 @@ import {
   type AppDataContextValue,
   type LiveCaseActions,
   type LiveCaseBundle,
+  type LiveScenarioState,
 } from '../context/AppDataContext';
 import type { AppDatabase, NavEntry, OdcRow, UiState } from '../domain/types';
 import { defaultUiState } from '../state/defaultUi';
@@ -73,10 +74,14 @@ import { buildStagingScenarioCreateBody } from './liveScenarioStagingCreate';
 import {
   fetchCurrentDraftEnginePreview,
   applyScenarioCatalogToState,
+  createScenarioCatalogRefreshGuard,
   EMPTY_SCENARIO_STATE,
   fetchScenarioCatalog,
   mergeScenarioViewIntoCatalog,
   mergeScenariosIntoCase,
+  preserveScenarioFieldsOnHydrate,
+  reconcileScenarioCatalog,
+  resolveScenarioCatalogFloor,
   resolveScenarioMergeVersion,
   runApplyScenario,
   runCreateScenario,
@@ -138,6 +143,7 @@ export function LiveProvider({
   dbRef.current = db;
   const compareInFlightRef = useRef<string | null>(null);
   const compareFailedAtRef = useRef<Map<string, number>>(new Map());
+  const scenarioCatalogRefreshGuard = useRef(createScenarioCatalogRefreshGuard());
   const compareErrorToastedRef = useRef<Set<string>>(new Set());
   const stagedFinancialSeqRef = useRef(0);
   const stagedFinancialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -432,8 +438,18 @@ export function LiveProvider({
   );
 
   const refreshScenariosForCase = useCallback(
-    async (caseId: string, versionN?: number) => {
+    async (caseId: string, versionN?: number, floorCatalog?: LiveScenarioState) => {
       const epoch = personaEpochRef.current;
+      const refreshToken = scenarioCatalogRefreshGuard.current.begin(caseId);
+      let priorCatalog = resolveScenarioCatalogFloor(
+        dbRef.current,
+        caseId,
+        liveCaseBundleRef.current,
+        uiRef.current.open?.v,
+      );
+      if (floorCatalog) {
+        priorCatalog = reconcileScenarioCatalog(priorCatalog, floorCatalog);
+      }
       try {
         const catalog = await fetchScenarioCatalog(caseId);
         let enginePreview: Record<string, unknown> | null = null;
@@ -443,27 +459,28 @@ export function LiveProvider({
           enginePreview = null;
         }
         if (stalePersona(epoch)) return;
+        if (!scenarioCatalogRefreshGuard.current.isLatest(caseId, refreshToken)) return;
+        const bundleNow = liveCaseBundleRef.current;
         const targetVersion =
           versionN ??
-          resolveScenarioMergeVersion(
-            dbRef.current,
-            caseId,
-            liveCaseBundleRef.current,
-            uiRef.current.open?.v,
-          );
-        const priorCompare = liveCaseBundleRef.current?.scenarios?.compare ?? null;
-        const priorCompareKey = liveCaseBundleRef.current?.scenarios?.compareKey ?? null;
+          resolveScenarioMergeVersion(dbRef.current, caseId, bundleNow, uiRef.current.open?.v);
+        const priorCompare = priorCatalog.compare ?? bundleNow?.scenarios?.compare ?? null;
+        const priorCompareKey = priorCatalog.compareKey ?? bundleNow?.scenarios?.compareKey ?? null;
+        const reconciled = reconcileScenarioCatalog(priorCatalog, {
+          ...catalog,
+          compare: priorCompare,
+          compareKey: priorCompareKey,
+          currentDraftEnginePreview: enginePreview,
+        });
         applyScenarioCatalogToState(
           setDbState,
           setLiveCaseBundle,
           caseId,
-          {
-            ...catalog,
-            compare: priorCompare,
-            compareKey: priorCompareKey,
-            currentDraftEnginePreview: enginePreview,
-          },
+          reconciled,
           targetVersion,
+          priorCompare,
+          enginePreview ?? reconciled.currentDraftEnginePreview,
+          bundleNow,
         );
         for (const key of [...compareFailedAtRef.current.keys()]) {
           if (key.startsWith(`${caseId}|`)) compareFailedAtRef.current.delete(key);
@@ -504,7 +521,11 @@ export function LiveProvider({
         });
         const openN = bundle.openVersionNumber ?? defaultOpenVersionNumber(hydrated.vs);
         if (stalePersona(epoch)) return;
-        const pricingCase = { ...hydrated, vs: hydrated.vs.map((v) => ({ ...v })) };
+        const priorCase = findCase(dbRef.current, id);
+        const pricingCase = preserveScenarioFieldsOnHydrate(priorCase, {
+          ...hydrated,
+          vs: hydrated.vs.map((v) => ({ ...v })),
+        });
         const dbForCola: AppDatabase = { ...db, cases: upsertCase(db.cases, pricingCase) };
         stampRenewalColaFromMaster(dbForCola, pricingCase);
         setDbState((d) => ({ ...d, cases: upsertCase(d.cases, pricingCase) }));
@@ -1235,7 +1256,13 @@ export function LiveProvider({
         const caseId = ui.open?.id;
         if (!caseId) return;
         try {
-          await refreshScenariosForCase(caseId, ui.open?.v);
+          const mergeV = resolveScenarioMergeVersion(
+            dbRef.current,
+            caseId,
+            liveCaseBundleRef.current,
+            uiRef.current.open?.v,
+          );
+          await refreshScenariosForCase(caseId, mergeV);
         } catch {
           /* toast shown in refreshScenariosForCase */
         }
@@ -1245,7 +1272,13 @@ export function LiveProvider({
         const committed = committedBaseline ?? ui.work;
         if (!caseId || !committed) return;
         if (scenarioInFlight.current) return;
-        const headers = liveCaseBundleRef.current?.scenarios?.headers ?? [];
+        const catalogFloor = resolveScenarioCatalogFloor(
+          dbRef.current,
+          caseId,
+          liveCaseBundleRef.current,
+          uiRef.current.open?.v,
+        );
+        const headers = catalogFloor.headers;
         const scenarioLabel = nextScenarioName(headers);
         const revision = liveCaseBundleRef.current?.draftRevision;
         scenarioInFlight.current = true;
@@ -1270,8 +1303,7 @@ export function LiveProvider({
             liveCaseBundleRef.current,
             uiRef.current.open?.v,
           );
-          const baseCatalog = liveCaseBundleRef.current?.scenarios ?? EMPTY_SCENARIO_STATE;
-          const optimistic = mergeScenarioViewIntoCatalog(baseCatalog, created);
+          const optimistic = mergeScenarioViewIntoCatalog(catalogFloor, created);
           applyScenarioCatalogToState(
             setDbState,
             setLiveCaseBundle,
@@ -1280,8 +1312,9 @@ export function LiveProvider({
             mergeV,
             liveCaseBundleRef.current?.scenarios?.compare ?? null,
             liveCaseBundleRef.current?.scenarios?.currentDraftEnginePreview ?? null,
+            liveCaseBundleRef.current,
           );
-          await refreshScenariosForCase(caseId, mergeV);
+          await refreshScenariosForCase(caseId, mergeV, optimistic);
           toast(`${displayScenarioLabel(created.scenario_name, parseScenarioDisplayNumber(created.scenario_name, 0))} saved successfully · Working Draft unchanged`);
         } catch (e) {
           const duplicate = parseDuplicateScenarioConflict(e);

@@ -120,7 +120,10 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     if (scenarioRefreshRef.current === token) return;
     scenarioRefreshRef.current = token;
     void liveActions.refreshScenarios();
-  }, [c?.id, liveActions, mode, simulatorOpen]);
+    if (ui.work && liveActions.reconcileStagedFinancial) {
+      void liveActions.reconcileStagedFinancial(ui.work);
+    }
+  }, [c?.id, liveActions, mode, simulatorOpen, ui.work]);
 
   useEffect(() => {
     if (!simulatorOpen) {

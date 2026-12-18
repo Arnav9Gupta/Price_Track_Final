@@ -29,7 +29,9 @@ def test_missing_rate_does_not_expose_partial_totals():
     r = preview_inputs(uuid4(), D('160'), [row(), x])
     assert r.provisional_regions is None
     assert r.provisional_bench_cost is None
-    assert any('Missing effective rates' in b for b in r.blockers)
+    assert any(
+        'Missing effective rates' in b or 'Cost $/hr and Price $/hr are required' in b for b in r.blockers
+    )
 
 
 def test_missing_fx_blocks_provisional_totals():

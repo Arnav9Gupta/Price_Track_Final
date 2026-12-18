@@ -412,6 +412,10 @@ def preview_inputs(
         gm_off = gm_ratios.get('offshore')
         gm_all = gm_ratios.get('overall')
 
+    from price_track.policies.scenario_resource_rates import humanize_preview_blockers
+
+    blockers = humanize_preview_blockers(blockers, rows)
+
     return FinancialPreview(
         case_id=case_id, lines=lines, regions=regions, blockers=blockers,
         warnings=warnings,

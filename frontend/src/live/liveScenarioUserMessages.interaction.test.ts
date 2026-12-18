@@ -17,6 +17,16 @@ describe('scenario user-facing messages', () => {
     expect(mapped[0]).toContain('scenario contract');
   });
 
+  it('drops UUID missing-rate blockers when a human rate message is present', () => {
+    const mapped = userFacingScenarioBlockers([
+      'Missing effective rates for resource 1a2b3c4d-0000-4000-8000-000000000001',
+      'Offshore — Analytics Senior Analyst (3-5 yrs): Cost $/hr and Price $/hr are required.',
+    ]);
+    expect(mapped).toHaveLength(1);
+    expect(mapped[0]).toContain('Senior Analyst');
+    expect(mapped[0]).not.toContain('1a2b3c4d');
+  });
+
   it('blocks apply readiness for legacy snapshots', () => {
     expect(
       scenarioSnapshotApplyReady({

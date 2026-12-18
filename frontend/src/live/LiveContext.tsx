@@ -633,6 +633,14 @@ export function LiveProvider({
           ...scenarioCatalogSummary(liveScenarioCatalog),
           source: 'openCaseHydrated',
         });
+        void refreshWorkspaceFinancialPreview(
+          { postFinancialCalculate },
+          id,
+          work,
+          dbForCola,
+        ).then((fin) => {
+          if (fin) setLiveCaseBundle((b) => (b?.draftRevision === bundle.draftRevision ? { ...b, financial: fin } : b));
+        });
       } catch (e) {
         const message = liveApiErrorMessage(e);
         if (!stalePersona(epoch)) {
@@ -1117,6 +1125,7 @@ export function LiveProvider({
                 { postFinancialCalculate },
                 caseId,
                 workAfterOdc,
+                dbRef.current,
               );
               if (fin) {
                 setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
@@ -1192,6 +1201,7 @@ export function LiveProvider({
               { postFinancialCalculate },
               caseId,
               workAfterOdc,
+              dbRef.current,
             );
             if (fin) {
               setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
@@ -1462,7 +1472,7 @@ export function LiveProvider({
         if (additionalSaveInFlight.current) return;
         const caseId = ui.open?.id;
         if (!caseId) return;
-        const body = buildFinancialCalculateBody(work);
+        const body = buildFinancialCalculateBody(work, dbRef.current);
         const seq = ++stagedFinancialSeqRef.current;
         try {
           const fin = await postFinancialCalculate(caseId, body);

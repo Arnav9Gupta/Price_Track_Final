@@ -7,15 +7,13 @@ export function applyRenewalReviewHydration(c: PricingCase, v: Version, api: Ren
   if (!api) return c;
   const snapshotPct = numOrNull(api.version_cola_pct);
   const hasSnap = snapshotPct != null && Number.isFinite(snapshotPct);
+  const region = (api.region?.trim() || c.region) ?? undefined;
   if (api.mandatory_cola) {
     v.mandatoryCola = true;
-    const existingPct = v.colaSnapshot?.pct;
-    const hasVersionCola = existingPct != null && Number.isFinite(Number(existingPct));
-    if (!hasVersionCola) {
-      v.colaSnapshot = {
-        pct: hasSnap ? snapshotPct : validRegionalPct(snapshotPct) ? snapshotPct : null,
-        region: (api.region?.trim() || c.region) ?? undefined,
-      };
+    if (hasSnap && validRegionalPct(snapshotPct)) {
+      v.colaSnapshot = { pct: snapshotPct, region };
+    } else if (!validRegionalPct(v.colaSnapshot?.pct)) {
+      v.colaSnapshot = { pct: hasSnap ? snapshotPct : null, region };
     }
     const review = api.client_partner_review?.trim();
     v.renewal = {

@@ -61,9 +61,23 @@ import {
   resolveLiveOverallCmForWarning,
   resolveWorkspaceOverallCm,
 } from '../../live/liveLowContributionMargin';
+import { scenarioListingFromCatalog } from '../../live/liveScenarioCatalog';
+import { logScenarioDiag, scenarioCatalogSummary } from '../../live/liveScenarioDiagnostics';
 
 export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
-  const { db, ui, setUi, user, setDb, toast, ask, mode, liveActions, liveCaseBundle } = usePreview();
+  const {
+    db,
+    ui,
+    setUi,
+    user,
+    setDb,
+    toast,
+    ask,
+    mode,
+    liveActions,
+    liveCaseBundle,
+    liveScenarioCatalog,
+  } = usePreview();
   const scenarioBusy = useRef(false);
   const open = useOpenCase();
   const c = open?.case;
@@ -119,6 +133,24 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     void liveActions.compareScenariosApi(compare.from, compare.to);
   }, [c?.id, compare.from, compare.to, liveActions, mode, simulatorOpen]);
 
+  const liveCatalog = mode === 'live' ? (liveScenarioCatalog ?? liveCaseBundle?.scenarios ?? null) : null;
+  const liveListing = useMemo(
+    () => (mode === 'live' ? scenarioListingFromCatalog(liveCatalog) : null),
+    [mode, liveCatalog],
+  );
+
+  useEffect(() => {
+    if (!simulatorOpen || mode !== 'live' || !c) return;
+    logScenarioDiag('scenario_listing_render', {
+      caseId: c.id,
+      draftId: liveCaseBundle?.workingDraftId ?? null,
+      selectedVersion: v?.n ?? ui.open?.v ?? null,
+      logicalWorkingVersion: activeWorkingVersionNumber(c, liveCaseBundle),
+      source: 'ScenarioFlyout',
+      ...scenarioCatalogSummary(liveCatalog),
+    });
+  }, [simulatorOpen, mode, c, v?.n, ui.open?.v, liveCaseBundle, liveCatalog, liveListing?.saved.length]);
+
   const stagingShownIndex =
     ui.scenarioShown && ui.scenarioShown.caseId === c?.id && ui.scenarioShown.version === v?.n
       ? ui.scenarioShown.index
@@ -151,13 +183,15 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   const editable = simulationEditable;
   const base =
     mode === 'live'
-      ? simV.baseScenarioMissing || simV.baseScenarioDeleted
-        ? null
-        : (simV.scenarioBase ?? null)
+      ? liveListing?.base ??
+        (simV.baseScenarioMissing || simV.baseScenarioDeleted ? null : (simV.scenarioBase ?? null))
       : v.baseScenarioDeleted
         ? null
         : ensureScenarioBase(c, v);
-  const legacyBase = mode === 'live' ? (simV.scenarioLegacyBase ?? null) : null;
+  const legacyBase =
+    mode === 'live' ? (liveListing?.legacyBase ?? simV.scenarioLegacyBase ?? null) : null;
+  const savedScenarios =
+    mode === 'live' ? (liveListing?.saved ?? simV.scenarios ?? []) : simV.scenarios ?? [];
   const baseRowTitle = 'Base Scenario';
   const baseRowHint = 'Current valid baseline · read-only';
   const legacyRowTitle = 'Base Scenario (legacy snapshot)';
@@ -285,7 +319,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       return;
     }
     if (mode === 'live' && liveActions) {
-      const snap = index === -1 ? base : simV.scenarios?.[index];
+      const snap = index === -1 ? base : savedScenarios[index];
       if (!snap?.apiScenarioId || !snap.revision) {
         toast('Scenario revision unavailable — reload the simulator');
         return;
@@ -378,7 +412,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                 onClick={() => {
                   void (async () => {
                     if (mode === 'live' && liveActions) {
-                      const snap = simV.scenarios?.[index];
+                      const snap = savedScenarios[index];
                       if (!snap?.apiScenarioId || !snap.revision) {
                         toast('Scenario revision unavailable');
                         return;
@@ -457,7 +491,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       <option value={legacyBase.apiScenarioId}>{legacyRowTitle}</option>
                     ) : null}
                     <option value="current">Current Draft</option>
-                    {(simV.scenarios || []).map((s) => (
+                    {savedScenarios.map((s) => (
                       <option key={scenarioCompareOptionValue(s)} value={scenarioCompareOptionValue(s)}>
                         {displayScenarioLabel(s.scenarioName, s.scenarioId ?? 0)}
                       </option>
@@ -541,7 +575,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       </td>
                     </tr>
                   ) : null}
-                {(simV.scenarios || []).map((s, i) =>
+                {savedScenarios.map((s, i) =>
                   rowLine(displayScenarioLabel(s.scenarioName, s.scenarioId ?? i + 1), s, i, 'Read-only snapshot'),
                 )}
                 <tr className={`scenario-working ${shown === -2 ? 'scenario-active' : ''}`}>
@@ -583,10 +617,10 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
           {shown === -1 && base ? (
             <ScenarioReadonlyDetail label="Base Scenario" entry={base} user={user} db={db} mode={mode} />
           ) : null}
-          {shown != null && shown >= 0 && simV.scenarios?.[shown] ? (
+          {shown != null && shown >= 0 && savedScenarios[shown] ? (
             <ScenarioReadonlyDetail
-              label={'Scenario ' + simV.scenarios[shown].scenarioId}
-              entry={simV.scenarios[shown]}
+              label={'Scenario ' + savedScenarios[shown].scenarioId}
+              entry={savedScenarios[shown]}
               user={user}
               db={db}
               mode={mode}

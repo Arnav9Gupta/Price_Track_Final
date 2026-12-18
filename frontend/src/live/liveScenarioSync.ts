@@ -15,6 +15,13 @@ import { parseScenarioDisplayNumber } from './liveScenarioNaming';
 import { findCase } from '../preview/previewActions';
 import { latest } from '../domain/permissions';
 import { ensureActiveWorkingVersionStub } from './liveVersionLifecycle';
+import {
+  enrichScenarioCatalogViews,
+  filterScenarioHeaders,
+  liveScenarioCatalogFromHeaders,
+  parseScenarioHeaderList,
+} from './liveScenarioCatalog';
+import { logScenarioDiag, scenarioCatalogSummary, scenarioHeaderSummary } from './liveScenarioDiagnostics';
 
 function stubScenarioView(header: ApiScenarioHeader): ApiScenarioView {
   return {
@@ -98,7 +105,9 @@ export function resolveScenarioCatalogFloor(
   caseId: string,
   bundle: LiveCaseBundle | null | undefined,
   openVersion?: number | null,
+  authoritativeCatalog?: LiveScenarioState | null,
 ): LiveScenarioState {
+  if (authoritativeCatalog?.headers?.length) return authoritativeCatalog;
   const fromBundle = bundle?.scenarios;
   if (fromBundle?.headers?.length) return fromBundle;
   const mergeV = resolveScenarioMergeVersion(db, caseId, bundle, openVersion);
@@ -157,6 +166,8 @@ export function reconcileScenarioCatalog(
   const viewsById = { ...incoming.viewsById };
   for (const h of prior.headers) {
     if (h.deleted_at) continue;
+    const incomingRow = headersById.get(h.scenario_id);
+    if (incomingRow?.deleted_at) continue;
     if (!headersById.has(h.scenario_id)) {
       headersById.set(h.scenario_id, h);
     }
@@ -265,25 +276,29 @@ export function applyScenarioCatalogToState(
   );
 }
 
-export async function fetchScenarioCatalog(caseId: string): Promise<LiveScenarioState> {
-  const headers = (await listScenarios(caseId)) as ApiScenarioHeader[];
-  const viewsById: Record<string, ApiScenarioView> = {};
-  await Promise.all(
-    headers.map(async (h) => {
-      try {
-        viewsById[h.scenario_id] = (await viewScenario(caseId, h.scenario_id)) as ApiScenarioView;
-      } catch {
-        viewsById[h.scenario_id] = stubScenarioView(h);
-      }
-    }),
-  );
-  return {
-    headers,
-    viewsById,
-    compare: null,
-    compareKey: null,
-    currentDraftEnginePreview: null,
-  };
+export async function fetchScenarioCatalog(
+  caseId: string,
+  opts?: { draftId?: string | null; onHeaders?: (catalog: LiveScenarioState) => void },
+): Promise<LiveScenarioState> {
+  const raw = await listScenarios(caseId);
+  const parsed = parseScenarioHeaderList(raw);
+  logScenarioDiag('scenario_catalog_received', {
+    caseId,
+    draftId: opts?.draftId ?? null,
+    source: 'listScenarios',
+    ...scenarioHeaderSummary(parsed),
+  });
+  const scoped = filterScenarioHeaders(parsed, { caseId, draftId: opts?.draftId });
+  let catalog = liveScenarioCatalogFromHeaders(scoped);
+  logScenarioDiag('scenario_catalog_mapped', {
+    caseId,
+    draftId: opts?.draftId ?? null,
+    source: 'catalogFromHeaders',
+    ...scenarioCatalogSummary(catalog),
+  });
+  opts?.onHeaders?.(catalog);
+  catalog = await enrichScenarioCatalogViews(caseId, catalog, viewScenario);
+  return catalog;
 }
 
 export async function fetchCurrentDraftEnginePreview(

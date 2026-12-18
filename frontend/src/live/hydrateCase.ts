@@ -350,6 +350,7 @@ export async function hydratePricingCase(
     pricingCase,
     bundle: {
       draftRevision: draft?.current_revision ?? null,
+      workingDraftId: (draft as { draft_id?: string } | null)?.draft_id ?? null,
       draftStatus: draft?.draft_status ?? null,
       resourcesWritable: typeof draft?.resources_writable === 'boolean' ? draft.resources_writable : null,
       effectiveRatesWritable:

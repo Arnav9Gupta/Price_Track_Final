@@ -44,6 +44,8 @@ export type LiveCaseBundle = {
   renewalReview?: import('../live/liveRenewalReviewState').RenewalReviewApi | null;
   /** PT5B catalog rows from GET /draft/additional-costs (includes cost_type_id per line). */
   additionalCostCatalog?: import('../live/apiTypes').ApiAdditionalCost[] | null;
+  /** Active working draft id (GET draft/revision). Used to scope scenario catalog rows. */
+  workingDraftId?: string | null;
 };
 
 export type LiveCaseWorkspaceSaveOpts = {
@@ -97,6 +99,9 @@ export type AppDataContextValue = {
   liveSessionUserId?: string | null;
   markNotificationRead?: (id: string) => Promise<void>;
   liveCaseBundle?: LiveCaseBundle | null;
+  /** Authoritative scenario catalog for the open case (decoupled from pricingCase.vs). */
+  liveScenarioCatalog?: LiveScenarioState | null;
+  liveScenarioCatalogCaseId?: string | null;
   liveCaseLoading?: boolean;
   /** Set when GET hydration fails so the overlay does not keep empty stub rows. */
   liveCaseHydrateError?: string | null;

@@ -3,7 +3,19 @@ import type { AppDatabase, ResourceRow } from '../domain/types';
 
 const CLASS_FIELDS = new Set(['cat', 'role', 'exp']);
 
-/** Apply master defaults for new/incomplete rows; preserve effective rates when already set. */
+function clearClassificationRates(row: ResourceRow): ResourceRow {
+  return {
+    ...row,
+    rateSnapshot: undefined,
+    demoRateOverride: false,
+    demoRateInputs: undefined,
+    demoRateInputText: undefined,
+    scenarioPinnedRate: false,
+    source: undefined,
+  };
+}
+
+/** Apply master defaults for new/incomplete rows; re-resolve after classification changes. */
 export function applyMasterDefaultsOnEdit(
   side: 'Onshore' | 'Offshore',
   row: ResourceRow,
@@ -11,25 +23,29 @@ export function applyMasterDefaultsOnEdit(
   db: AppDatabase,
 ): ResourceRow {
   if (!CLASS_FIELDS.has(field)) return row;
-  const role = (row.role || row.roleLabel || '').trim();
-  const exp = String(row.exp || '').trim();
-  if (!row.cat.trim() || !role || !exp) return row;
-  if (row.demoRateOverride || row.scenarioPinnedRate) return row;
 
-  const refCost = resolveReferenceCost(side, row.cat, role, exp, db);
-  const refPrice = resolveReferencePrice(side, row.cat, role, exp, db);
-  if (refCost == null || refPrice == null) return row;
+  let next = { ...row };
+  if (field === 'cat') {
+    next = clearClassificationRates({ ...next, role: '', exp: '', roleLabel: '' });
+  } else if (field === 'role') {
+    next = clearClassificationRates({ ...next, exp: '' });
+  } else if (field === 'exp') {
+    next = clearClassificationRates(next);
+  }
 
-  const hasSaved = row.rateSnapshot != null;
-  const classificationOnly = field === 'exp' && hasSaved;
-  if (classificationOnly) {
-    return row;
-  }
-  if (!hasSaved) {
-    return {
-      ...row,
-      rateSnapshot: { cost: refCost.refCostPerHour, price: refPrice },
-    };
-  }
-  return row;
+  const role = (next.role || next.roleLabel || '').trim();
+  const exp = String(next.exp || '').trim();
+  if (!next.cat.trim() || !role || !exp) return next;
+  if (next.demoRateOverride) return next;
+
+  const refCost = resolveReferenceCost(side, next.cat, role, exp, db);
+  const refPrice = resolveReferencePrice(side, next.cat, role, exp, db);
+  if (refCost == null || refPrice == null) return next;
+
+  return {
+    ...next,
+    rateSnapshot: { cost: refCost.refCostPerHour, price: refPrice },
+    rateCurrency: 'USD',
+    source: db.costMasterConfigured ? 'Pricing Master' : next.source,
+  };
 }

@@ -59,12 +59,18 @@ export function resolveSavedOverallCm(savedFinancial: Record<string, unknown> | 
   return normalizeOverallCmFraction(fin.provisionalCm);
 }
 
+const FIN12_DISPLAY_ROUNDING_WARNING =
+  /FIN-12:\s*calculations use full decimal precision;\s*UI may round for display/i;
+
 export function liveFinancialWarningsForDisplay(
   rawWarnings: string[] | null | undefined,
   cm: number | null,
 ): string[] {
   const filtered = (rawWarnings ?? []).filter(
-    (w) => !/FIN-06.*fixed.overhead/i.test(w) && !/original saved cost/i.test(w),
+    (w) =>
+      !/FIN-06.*fixed.overhead/i.test(w) &&
+      !/original saved cost/i.test(w) &&
+      !FIN12_DISPLAY_ROUNDING_WARNING.test(w),
   );
   if (!overallCmLowWarning(cm)) return filtered;
   if (filtered.some((w) => w.includes('Overall Contribution Margin is at or below 10%'))) return filtered;

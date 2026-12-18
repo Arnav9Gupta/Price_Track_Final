@@ -119,7 +119,7 @@ export function formatScenarioMetric(
   if (val != null && Number.isFinite(val)) return render(val, field);
   if (entry.stale) return 'Stale snapshot';
   const blockers = userFacingScenarioBlockers(opts?.blockers ?? entry.financialBlockers);
-  if (blockers.length) return blockers[0];
+  if (blockers.length) return '—';
   return 'Unavailable';
 }
 

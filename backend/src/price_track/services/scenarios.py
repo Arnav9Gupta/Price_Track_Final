@@ -185,6 +185,9 @@ def provisional(
         f'Recalculated with {CALCULATION_REVISION_LABEL} using saved inputs; '
         'no achieved GM or final quote is asserted',
     )
+    from price_track.policies.scenario_resource_rates import humanize_preview_blockers
+
+    preview.blockers = humanize_preview_blockers(preview.blockers, rows)
     return preview, preview.blockers
 
 
@@ -319,6 +322,12 @@ class ScenarioService:
         return costs
 
     def _insert_scenario(self, case_id, draft, captured, scenario_name, assumptions, resources, costs):
+        from price_track.policies.scenario_resource_rates import (
+            financial_snapshot_commit_blockers,
+            validate_snapshot_resources_have_rates,
+        )
+
+        validate_snapshot_resources_have_rates(resources)
         f = fingerprint(resources, costs, assumptions)
         self._duplicate(case_id, f)
         row = dict(
@@ -338,7 +347,7 @@ class ScenarioService:
         from price_track.services.scenario_financial_persist import finalize_scenario_financials
 
         with approval_sql_phase(_log, 'scenario_finalize_financials', case_id, self.session):
-            finalize_scenario_financials(
+            _preview, blockers = finalize_scenario_financials(
                 self.repo,
                 self.session,
                 case_id=case_id,
@@ -349,6 +358,9 @@ class ScenarioService:
                 costs=costs,
                 opportunity_reader=self.opportunity_reader,
             )
+            commit_blocker = financial_snapshot_commit_blockers(blockers)
+            if commit_blocker:
+                raise HTTPException(422, commit_blocker)
         with approval_sql_phase(_log, 'scenario_audit_created', case_id, self.session):
             self.repo.audit(case_id, row['scenario_id'], self.principal.user_id, 'ScenarioCreated')
         return row['scenario_id']

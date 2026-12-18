@@ -227,6 +227,19 @@ class ScenarioRepository:
                 self.execute('UPDATE pt.draft_additional_cost SET committed_quantity=:quantity,committed_unit_cost=:unit_cost,committed_months=:months,committed_total_cost=:total,saved_by=:actor,saved_at=:now,updated_at=:now WHERE draft_id=:d AND draft_cost_id=:id',params)
     def mark_applied(self,draft_id,scenario_id):
         self.execute('UPDATE pt.working_draft SET applied_scenario_id=:s,updated_at=SYSUTCDATETIME() WHERE draft_id=:d',{'s':str(scenario_id),'d':str(draft_id)})
+
+    def apply_draft_assumptions(self, draft_id, assumptions: dict):
+        self.execute(
+            '''UPDATE pt.working_draft
+               SET hours_per_month=:hours_per_month,
+                   bench_loading_pct=:bench_loading_pct,
+                   discount_pct=:discount_pct,
+                   currency_code=:currency_code,
+                   calculation_revision=:calculation_revision,
+                   updated_at=SYSUTCDATETIME()
+               WHERE draft_id=:draft_id''',
+            dict(assumptions, draft_id=str(draft_id)),
+        )
     def audit(self,case_id,scenario_id,actor,kind):
         self.execute('INSERT INTO pt.case_event (event_id,case_id,actor_user_id,event_type,details_json,occurred_at) VALUES (:id,:c,:a,:k,:j,:t)',dict(id=str(uuid4()),c=str(case_id),a=str(actor),k=kind,j=json.dumps({'scenario_id':str(scenario_id)}),t=datetime.now(timezone.utc).replace(tzinfo=None)))
     def modified(self,case_id,scenario_id):

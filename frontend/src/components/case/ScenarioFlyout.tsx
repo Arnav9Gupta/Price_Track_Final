@@ -40,7 +40,9 @@ import {
 } from '../../live/liveScenarioUserMessages';
 import { ResourceTable } from './ResourceTable';
 import { AdditionalCosts } from './AdditionalCosts';
-import { clone } from '../../domain/format';
+import { clone, newRowId } from '../../domain/format';
+import { addResourceRow } from '../../preview/previewActions';
+import { resourceWorkSig } from '../../live/liveResourceBaseline';
 import { caseUserLabel } from '../../domain/caseDisplay';
 import {
   LOW_OVERALL_CM_WARNING,
@@ -106,6 +108,25 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     if (!simulatorOpen || mode !== 'live' || !liveActions || !c) return;
     void liveActions.compareScenariosApi(compare.from, compare.to);
   }, [c?.id, compare.from, compare.to, liveActions, mode, simulatorOpen]);
+
+  const stagingShownIndex =
+    ui.scenarioShown && ui.scenarioShown.caseId === c?.id && ui.scenarioShown.version === v?.n
+      ? ui.scenarioShown.index
+      : null;
+  const stagingLiveWork =
+    mode === 'live' && stagingShownIndex === -2 && ui.work ? (ui.scenarioStagingWork ?? ui.work) : null;
+  const stagingFinancialSig = stagingLiveWork
+    ? `${resourceWorkSig(stagingLiveWork)}|${JSON.stringify(stagingLiveWork.odc)}`
+    : '';
+  useEffect(() => {
+    if (mode !== 'live' || stagingShownIndex !== -2 || !stagingLiveWork || !liveActions?.reconcileStagedFinancial) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void liveActions.reconcileStagedFinancial?.(stagingLiveWork);
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [mode, stagingShownIndex, stagingFinancialSig, liveActions, stagingLiveWork]);
 
   if (!open || !ui.work || !c || !v) return null;
   const editable = canEditCase(c, user, ui.open!.v, mode, liveCaseBundle);
@@ -193,6 +214,11 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       if (field === 'role') row.exp = '';
     }
     arr[index] = mode === 'live' ? applyMasterDefaultsOnEdit(side, row, field, db) : row;
+    if (mode === 'live') setUi({ scenarioStagingWork: next });
+    else setUi({ work: next, dirty: true });
+  };
+
+  const touchStagingResources = (next: typeof work) => {
     if (mode === 'live') setUi({ scenarioStagingWork: next });
     else setUi({ work: next, dirty: true });
   };
@@ -567,21 +593,18 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     db={db}
                     onChange={editRow}
                     onAdd={() => {
-                      if (mode === 'live') {
-                        toast('Add resources from the main workspace before saving scenarios');
-                        return;
-                      }
-                      setUi({ work: { ...work, on: [...work.on, { id: 'new', cat: '', role: '', exp: '', ppl: '', mo: '', bill: '100', notes: '' }] }, dirty: true });
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      touchStagingResources(addResourceRow(base, 'Onshore'));
                     }}
                     onDup={(i) => {
-                      if (mode === 'live') return;
-                      const next = { ...work, on: [...work.on] };
-                      next.on.splice(i + 1, 0, { ...clone(work.on[i]), id: 'dup' + i });
-                      setUi({ work: next, dirty: true });
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      const next = { ...base, on: [...base.on] };
+                      next.on.splice(i + 1, 0, { ...clone(base.on[i]), id: newRowId() });
+                      touchStagingResources(next);
                     }}
                     onDel={(i) => {
-                      if (mode === 'live') return;
-                      setUi({ work: { ...work, on: work.on.filter((_, j) => j !== i) }, dirty: true });
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      touchStagingResources({ ...base, on: base.on.filter((_, j) => j !== i) });
                     }}
                   />
                 </div>
@@ -598,35 +621,44 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     db={db}
                     onChange={editRow}
                     onAdd={() => {
-                      if (mode === 'live') {
-                        toast('Add resources from the main workspace before saving scenarios');
-                        return;
-                      }
-                      setUi({ work: { ...work, off: [...work.off, { id: 'new', cat: '', role: '', exp: '', ppl: '', mo: '', bill: '100', notes: '' }] }, dirty: true });
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      touchStagingResources(addResourceRow(base, 'Offshore'));
                     }}
                     onDup={(i) => {
-                      if (mode === 'live') return;
-                      const next = { ...work, off: [...work.off] };
-                      next.off.splice(i + 1, 0, { ...clone(work.off[i]), id: 'dup' + i });
-                      setUi({ work: next, dirty: true });
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      const next = { ...base, off: [...base.off] };
+                      next.off.splice(i + 1, 0, { ...clone(base.off[i]), id: newRowId() });
+                      touchStagingResources(next);
                     }}
                     onDel={(i) => {
-                      if (mode === 'live') return;
-                      setUi({ work: { ...work, off: work.off.filter((_, j) => j !== i) }, dirty: true });
+                      const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(work)) : work;
+                      touchStagingResources({ ...base, off: base.off.filter((_, j) => j !== i) });
                     }}
                   />
                 </div>
                 <div className="scenario-live-table">
                   <AdditionalCosts
                     rows={stagingWork.odc}
-                    staged={ui.additionalDraft ?? stagingWork.odc}
-                    editable={mode === 'live' ? false : editable}
+                    staged={mode === 'live' ? stagingWork.odc : (ui.additionalDraft ?? stagingWork.odc)}
+                    editable={editable}
                     expanded={ui.additionalExpanded ?? false}
-                    pending={!!ui.additionalDraft && JSON.stringify(ui.additionalDraft) !== JSON.stringify(work.odc)}
+                    pending={
+                      mode === 'live'
+                        ? !!ui.scenarioStagingWork &&
+                          JSON.stringify(ui.scenarioStagingWork.odc) !== JSON.stringify(work.odc)
+                        : !!ui.additionalDraft && JSON.stringify(ui.additionalDraft) !== JSON.stringify(work.odc)
+                    }
                     user={user}
                     db={db}
                     onToggle={() => setUi({ additionalExpanded: !ui.additionalExpanded })}
                     onField={(index, key, value) => {
+                      if (mode === 'live') {
+                        const base = ui.scenarioStagingWork ?? clone(work);
+                        const odc = clone(base.odc);
+                        (odc[index] as Record<string, string>)[key] = value;
+                        setUi({ scenarioStagingWork: { ...base, odc } });
+                        return;
+                      }
                       const draft = clone(ui.additionalDraft ?? work.odc);
                       (draft[index] as Record<string, string>)[key] = value;
                       setUi({ additionalDraft: draft });
@@ -635,7 +667,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     onSave={() =>
                       toast(
                         mode === 'live'
-                          ? 'Save Additional Costs from the main case workspace before capturing a scenario'
+                          ? 'Additional Costs in Current Draft are included when you click Save Scenario'
                           : 'Save Additional Costs from the main workspace (Preview Only)',
                       )
                     }
@@ -646,7 +678,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
           )}
           <p className="scenario-note mut">
             {mode === 'live'
-              ? 'Save Scenario captures a named snapshot from the Current Draft view. Apply restores a snapshot to the working draft — use Save draft in the pricing workspace to persist official inputs.'
+              ? 'Save Scenario captures the staged Current Draft snapshot without changing the main workspace. Apply atomically replaces and saves the working draft from the selected scenario.'
               : 'GM reference: Onshore ' +
                 Math.round(VALUE_POLICY.onshoreExpectedGM * 100) +
                 '% · Offshore ' +

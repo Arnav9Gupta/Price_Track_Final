@@ -40,15 +40,40 @@ class ScenarioCost(BaseModel):
             raise ValueError('Scenario cost requires a complete saved input tuple')
         return self
 
+class ScenarioFinancialAssumptions(BaseModel):
+    """Optional staged financial assumptions captured with a full scenario snapshot."""
+    model_config=ConfigDict(extra='forbid')
+    hours_per_month: Annotated[Decimal,Field(gt=0,max_digits=18,decimal_places=4)] | None = None
+    bench_loading_pct: Annotated[Decimal,Field(ge=0,le=1,max_digits=11,decimal_places=6)] | None = None
+    discount_pct: Annotated[Decimal,Field(ge=0,le=1,max_digits=11,decimal_places=6)] | None = None
+    currency_code: str | None = Field(default=None,min_length=3,max_length=3)
+
+
 class ScenarioCreate(BaseModel):
     model_config=ConfigDict(extra='forbid',str_strip_whitespace=True)
     scenario_name: str=Field(min_length=1,max_length=160)
     resource_overrides: dict[UUID,ResourcePatch]=Field(default_factory=dict,max_length=500)
+    expected_draft_revision: str | None=Field(default=None,pattern=r'^[0-9a-f]{64}$')
+    resources: list[ScenarioLine] | None=Field(default=None,max_length=500)
+    additional_costs: list[ScenarioCost] | None=Field(default=None,max_length=7)
+    financial_assumptions: ScenarioFinancialAssumptions | None = None
 
     @model_validator(mode='after')
     def sql_name_length(self):
         if len(self.scenario_name.encode('utf-16-le'))//2>160:
             raise ValueError('scenario_name exceeds SQL Server UTF-16 length')
+        return self
+
+    @model_validator(mode='after')
+    def staging_or_overrides(self):
+        if self.resources is None or type(self) is not ScenarioCreate:
+            return self
+        if self.resource_overrides:
+            raise ValueError('resource_overrides cannot be combined with full snapshot resources')
+        if not self.expected_draft_revision:
+            raise ValueError('expected_draft_revision is required for snapshot capture')
+        if self.additional_costs is None:
+            raise ValueError('additional_costs is required for snapshot capture')
         return self
 
 class ScenarioSave(ScenarioCreate):

@@ -60,7 +60,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
   const compare = useMemo(() => {
     const hasBaseOption =
       mode === 'live'
-        ? !(v?.baseScenarioMissing || v?.baseScenarioDeleted)
+        ? Boolean(v?.scenarioBase) && !v?.baseScenarioDeleted
         : !v?.baseScenarioDeleted;
     let state: { caseId: string; version: number; from: string; to: string };
     if (c && v && ui.scenarioCompare?.caseId === c.id && ui.scenarioCompare.version === v.n) {
@@ -117,14 +117,11 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       : v.baseScenarioDeleted
         ? null
         : ensureScenarioBase(c, v);
-  const baseRowTitle =
-    mode === 'live' && v.baseScenarioKind === 'LegacyBase'
-      ? 'Base Scenario (legacy snapshot)'
-      : 'Base Scenario';
-  const baseRowHint =
-    mode === 'live' && v.baseScenarioKind === 'LegacyBase'
-      ? 'Legacy snapshot · read-only · cannot apply'
-      : 'Original saved assumptions · read-only';
+  const legacyBase = mode === 'live' ? (v.scenarioLegacyBase ?? null) : null;
+  const baseRowTitle = 'Base Scenario';
+  const baseRowHint = 'Current valid baseline · read-only';
+  const legacyRowTitle = 'Base Scenario (legacy snapshot)';
+  const legacyRowHint = 'Legacy snapshot · read-only · cannot apply';
   const shown = ui.scenarioShown?.caseId === c.id && ui.scenarioShown.version === v.n ? ui.scenarioShown.index : null;
   const work = ui.work;
   const editingCurrentDraft = shown === -2;
@@ -224,6 +221,10 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       { label: 'Apply', value: 'y', className: 'p' },
     ])) !== 'y')
       return;
+    if (index === -4) {
+      toast('Legacy snapshot cannot be applied — capture or use the current Base Scenario when available');
+      return;
+    }
     if (mode === 'live' && liveActions) {
       const snap = index === -1 ? base : v.scenarios?.[index];
       if (!snap?.apiScenarioId || !snap.revision) {
@@ -266,7 +267,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     const active = fpCurrent === scenarioFingerprint(snap.inputs) && (index === -1 ? applied || !ui.appliedScenario : applied);
     const applyEligible =
       mode === 'live'
-        ? editable && scenarioSnapshotApplyReady(snap)
+        ? editable && index !== -4 && scenarioSnapshotApplyReady(snap)
         : editable && (index >= 0 || (index === -1 && Boolean(base)));
     return (
       <tr key={name} className={shown === index ? 'scenario-active' : ''}>
@@ -393,6 +394,9 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     onChange={(e) => setUi({ scenarioCompare: { ...compare, [key]: e.target.value } })}
                   >
                     {base ? <option value="base">Base Scenario</option> : null}
+                    {legacyBase?.apiScenarioId ? (
+                      <option value={legacyBase.apiScenarioId}>{legacyRowTitle}</option>
+                    ) : null}
                     <option value="current">Current Draft</option>
                     {(v.scenarios || []).map((s) => (
                       <option key={scenarioCompareOptionValue(s)} value={scenarioCompareOptionValue(s)}>
@@ -463,14 +467,12 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                 </tr>
               </thead>
               <tbody>
+                {legacyBase
+                  ? rowLine(legacyRowTitle, legacyBase, -4, legacyRowHint)
+                  : null}
                 {base
-                  ? rowLine(
-                      baseRowTitle,
-                      base,
-                      -1,
-                      baseRowHint,
-                    )
-                  : mode === 'live' && v.baseScenarioMissing ? (
+                  ? rowLine(baseRowTitle, base, -1, baseRowHint)
+                  : mode === 'live' && v.baseScenarioMissing && !legacyBase ? (
                     <tr>
                       <td colSpan={7}>
                         <span className="note i" style={{ display: 'block', padding: 8 }}>
@@ -516,6 +518,9 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
               </tbody>
             </table>
           </div>
+          {shown === -4 && legacyBase ? (
+            <ScenarioReadonlyDetail label={legacyRowTitle} entry={legacyBase} user={user} db={db} mode={mode} />
+          ) : null}
           {shown === -1 && base ? (
             <ScenarioReadonlyDetail label="Base Scenario" entry={base} user={user} db={db} mode={mode} />
           ) : null}

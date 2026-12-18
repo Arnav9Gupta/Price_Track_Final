@@ -71,9 +71,8 @@ export function mergeScenariosIntoCase(
   if (!c) return db;
   const v =
     versionN != null ? c.vs.find((x) => x.n === versionN) ?? latest(c) : latest(c);
-  const baseHeader = state.headers.find(
-    (h) => h.scenario_kind === 'Base' || h.scenario_kind === 'LegacyBase',
-  );
+  const baseHeader = state.headers.find((h) => h.scenario_kind === 'Base');
+  const legacyHeader = state.headers.find((h) => h.scenario_kind === 'LegacyBase');
   const savedHeaders = state.headers.filter((h) => h.scenario_kind === 'Saved');
   const nextCase: PricingCase = { ...c, vs: [...c.vs] };
   const idx = nextCase.vs.findIndex((x) => x.n === v.n);
@@ -82,13 +81,17 @@ export function mergeScenariosIntoCase(
     version.scenarioBase = scenarioViewToEntry(state.viewsById[baseHeader.scenario_id], 0);
     version.baseScenarioDeleted = false;
     version.baseScenarioMissing = false;
-    version.baseScenarioKind =
-      baseHeader.scenario_kind === 'LegacyBase' ? 'LegacyBase' : 'Base';
+    version.baseScenarioKind = 'Base';
   } else {
     version.scenarioBase = undefined;
     version.baseScenarioDeleted = false;
-    version.baseScenarioMissing = true;
+    version.baseScenarioMissing = !legacyHeader;
     version.baseScenarioKind = undefined;
+  }
+  if (legacyHeader && state.viewsById[legacyHeader.scenario_id]) {
+    version.scenarioLegacyBase = scenarioViewToEntry(state.viewsById[legacyHeader.scenario_id], 0);
+  } else {
+    version.scenarioLegacyBase = undefined;
   }
   version.scenarios = savedHeaders.map((h, i) => {
     const view = state.viewsById[h.scenario_id];

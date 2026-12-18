@@ -98,6 +98,16 @@ def test_naive_created_at_fail_closed_when_utc_contract_unverified(monkeypatch):
     assert case_eligible_for_base_capture({'created_at': naive}, rollout_utc=ROLLOUT) is False
 
 
+def test_november_2026_demo_cases_eligible_when_rollout_on_or_before_creation_day():
+    boundary = parse_rollout_utc('2026-11-24T00:00:00Z')
+    created = datetime(2026, 11, 24, 15, 30, 0)
+    assert case_eligible_for_base_capture({'created_at': created}, rollout_utc=boundary) is True
+    earlier_boundary = datetime(2026, 11, 23, 23, 59, 59)
+    assert case_eligible_for_base_capture({'created_at': created}, rollout_utc=earlier_boundary) is True
+    later_boundary = parse_rollout_utc('2026-11-25T00:00:00Z')
+    assert case_eligible_for_base_capture({'created_at': created}, rollout_utc=later_boundary) is False
+
+
 def test_settings_load_rollout(monkeypatch):
     """get_rollout_boundary reads validated Settings string without touching .env in tests."""
     configured = Settings(

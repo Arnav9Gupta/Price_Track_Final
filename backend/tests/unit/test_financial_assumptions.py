@@ -101,6 +101,12 @@ def test_calculation_revision_label_documents_engine():
     assert 'FIN03' in CALCULATION_REVISION_LABEL
 
 
+def test_effective_bench_rate_uses_stored_ten_percent_when_mandatory_policy_off():
+    from price_track.calculations.financial_assumptions import effective_bench_rate
+
+    assert effective_bench_rate(Decimal('0.10')) == Decimal('0.10')
+
+
 def test_provisional_snapshot_with_ten_percent_recalculates_totals_when_policy_off():
     from uuid import uuid4
 

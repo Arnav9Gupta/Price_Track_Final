@@ -8,6 +8,8 @@ export function scenarioCompareOptionValue(s: ScenarioEntry): string {
 export function validScenarioCompareKeys(v: Version, hasBase: boolean): Set<string> {
   const keys = new Set<string>(['current']);
   if (hasBase) keys.add('base');
+  const legacy = v.scenarioLegacyBase;
+  if (legacy?.apiScenarioId) keys.add(legacy.apiScenarioId);
   for (const s of v.scenarios ?? []) {
     keys.add(scenarioCompareOptionValue(s));
     if (s.scenarioId != null) keys.add('s' + s.scenarioId);

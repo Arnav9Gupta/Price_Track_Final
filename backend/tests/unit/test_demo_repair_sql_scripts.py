@@ -11,19 +11,29 @@ PT5A_APPLY = (ROOT / 'local_dev_pt5a_pending_approval_repair_apply.sql').read_te
 LEGACY_PREVIEW = (ROOT / 'local_dev_legacy_scenario_reclassify_preview.sql').read_text(encoding='utf-8')
 LEGACY_APPLY = (ROOT / 'local_dev_legacy_scenario_reclassify_apply.sql').read_text(encoding='utf-8')
 LEGACY_VERIFY = (ROOT / 'local_dev_legacy_scenario_reclassify_verify.sql').read_text(encoding='utf-8')
+KIND_PREVIEW = (ROOT / 'local_dev_scenario_kind_check_preview.sql').read_text(encoding='utf-8')
+KIND_APPLY = (ROOT / 'local_dev_scenario_kind_check_apply.sql').read_text(encoding='utf-8')
+KIND_VERIFY = (ROOT / 'local_dev_scenario_kind_check_verify.sql').read_text(encoding='utf-8')
+NEW_BASE_VERIFY = (ROOT / 'local_dev_new_base_scenario_completeness_verify.sql').read_text(encoding='utf-8')
 
 
 def test_sales_scripts_do_not_reference_fictitious_audit_table():
     assert 'dbo.pt_assignment_audit' not in SALES_APPLY
 
 
-def test_legacy_reclassify_scoped_to_three_base_examples():
-    assert '37D97962-98B4-55B2-BB59-A4B95CD48C01' in LEGACY_PREVIEW
-    assert 'Base example 1' in LEGACY_APPLY
+def test_legacy_reclassify_scoped_to_three_pinned_scenario_ids():
+    for blob in (LEGACY_PREVIEW, LEGACY_APPLY, LEGACY_VERIFY):
+        assert '37D97962-98B4-55B2-BB59-A4B95CD48C01' in blob
+        assert 'BE30FC5C-A529-52AE-A7CA-6E2BEFAEE405' in blob
+        assert '550F74BD-00D1-5329-AD75-B9D782A06FFF' in blob
     assert '@ExpectedTargetCount int = 3' in LEGACY_PREVIEW
     assert '@ExpectedTargetCount int = 3' in LEGACY_APPLY
     assert 'UPDATE ps' in LEGACY_APPLY
-    assert 'ps.scenario_kind = N''Base''' not in LEGACY_APPLY.split('UPDATE ps', 1)[1].split('THROW', 1)[0]
+    assert 'INNER JOIN @Targets' in LEGACY_APPLY.split('UPDATE ps', 1)[1]
+    assert 'COUNT_BIG(res.scenario_resource_id)' in LEGACY_APPLY
+    assert 'COUNT_BIG(sac.scenario_cost_id)' in LEGACY_APPLY
+    assert '1859160.0000' in LEGACY_APPLY
+    assert '3142056.0000' in LEGACY_APPLY
 
 
 def test_legacy_apply_requires_operator_and_try_catch():
@@ -39,14 +49,30 @@ def test_legacy_apply_requires_operator_and_try_catch():
 
 
 def test_legacy_apply_does_not_broad_update_incomplete_bases():
-    assert 'snapshot_contract_version IS NULL' not in LEGACY_APPLY.split('UPDATE ps', 1)[0]
     apply_update = LEGACY_APPLY.split('UPDATE ps', 1)[1].split('IF @@ROWCOUNT', 1)[0]
     assert 'INNER JOIN @Targets' in apply_update
+    assert 'snapshot_contract_version IS NULL' not in apply_update
 
 
 def test_legacy_verify_is_read_only():
     assert 'UPDATE ' not in LEGACY_VERIFY.upper()
     assert 'INSERT INTO pt.pricing_scenario' not in LEGACY_VERIFY
+
+
+def test_scenario_kind_check_migration_guarded():
+    assert 'CK_scenario_kind' in KIND_PREVIEW
+    compact = KIND_PREVIEW.replace(' ', '')
+    assert "scenario_kind]=N''Saved''OR[scenario_kind]=N''Base''" in compact
+    assert 'LegacyBase' in KIND_APPLY
+    assert 'WITH CHECK ADD CONSTRAINT CK_scenario_kind' in KIND_APPLY
+    assert '@Execute bit = 0' in KIND_APPLY
+    assert 'UX_pricing_scenario_one_base_per_case' in KIND_APPLY
+    assert 'UPDATE ' not in KIND_VERIFY.upper()
+
+
+def test_new_base_completeness_verify_is_read_only():
+    assert 'snapshot_contract_version' in NEW_BASE_VERIFY
+    assert 'INSERT INTO pt.pricing_scenario' not in NEW_BASE_VERIFY
 
 
 def test_apply_scripts_require_repair_operator_not_sales_lead():

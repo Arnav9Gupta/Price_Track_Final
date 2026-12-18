@@ -47,7 +47,18 @@ export async function fetchScenarioCatalog(caseId: string): Promise<LiveScenario
     viewsById,
     compare: null,
     compareKey: null,
+    currentDraftEnginePreview: null,
   };
+}
+
+export async function fetchCurrentDraftEnginePreview(
+  caseId: string,
+): Promise<Record<string, unknown> | null> {
+  const compare = (await compareScenarios(caseId, 'current', 'current')) as {
+    left?: { financial_preview?: Record<string, unknown> };
+  };
+  const fp = compare?.left?.financial_preview;
+  return fp && typeof fp === 'object' ? fp : null;
 }
 
 export function mergeScenariosIntoCase(
@@ -60,7 +71,9 @@ export function mergeScenariosIntoCase(
   if (!c) return db;
   const v =
     versionN != null ? c.vs.find((x) => x.n === versionN) ?? latest(c) : latest(c);
-  const baseHeader = state.headers.find((h) => h.scenario_kind === 'Base');
+  const baseHeader = state.headers.find(
+    (h) => h.scenario_kind === 'Base' || h.scenario_kind === 'LegacyBase',
+  );
   const savedHeaders = state.headers.filter((h) => h.scenario_kind === 'Saved');
   const nextCase: PricingCase = { ...c, vs: [...c.vs] };
   const idx = nextCase.vs.findIndex((x) => x.n === v.n);

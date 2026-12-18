@@ -10,6 +10,8 @@ export type LiveScenarioState = {
   viewsById: Record<string, import('../live/apiTypes').ApiScenarioView>;
   compare: import('../live/apiTypes').ApiScenarioComparison | null;
   compareKey: string | null;
+  /** Step 6E engine preview for working draft (from GET compare current×current). */
+  currentDraftEnginePreview: Record<string, unknown> | null;
 };
 
 export type LiveCaseBundle = {

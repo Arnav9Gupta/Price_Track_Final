@@ -168,7 +168,15 @@ class DraftSaveService:
                     case_row=None
                 base_captured=(
                     try_capture_base_scenario(
-                        self.repo,case_row,case_id,draft_id,state,revision,self.principal.user_id,
+                        self.repo,
+                        case_row,
+                        case_id,
+                        draft_id,
+                        state,
+                        revision,
+                        self.principal.user_id,
+                        session=self.session,
+                        opportunity_reader=self.opportunity_reader,
                     )
                     if case_row is not None
                     else False

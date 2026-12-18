@@ -35,6 +35,29 @@ class ScenarioRepository:
             +','.join(f"N'{c}'" for c in FINANCIAL_SNAPSHOT_COLUMNS)+')',{},
         ).scalars().all()
         return len({str(r) for r in rows})==len(FINANCIAL_SNAPSHOT_COLUMNS)
+    def write_scenario_calculated_totals(
+        self,
+        scenario_id,
+        *,
+        total_cost,
+        total_revenue,
+        cm_pct,
+        projected_gm_pct=None,
+    ):
+        self.execute(
+            '''UPDATE pt.scenario_result
+               SET total_cost=:cost, total_revenue=:rev, cm_pct=:cm,
+                   projected_gm_pct=:gm, calculated_at=SYSUTCDATETIME()
+               WHERE scenario_id=:s''',
+            {
+                's': str(scenario_id),
+                'cost': total_cost,
+                'rev': total_revenue,
+                'cm': cm_pct,
+                'gm': projected_gm_pct,
+            },
+        )
+
     def upsert_financial_snapshot(self,scenario_id,snapshot:dict):
         if not self.financial_snapshot_columns_ok():
             return

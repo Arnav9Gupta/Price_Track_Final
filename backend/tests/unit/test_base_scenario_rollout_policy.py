@@ -25,14 +25,37 @@ ROLLOUT = parse_rollout_utc('2026-06-01T12:00:00Z')
 
 
 def test_missing_rollout_disables_capture(monkeypatch):
-    monkeypatch.delenv('BASE_CAPTURE_ELIGIBLE_SINCE_UTC', raising=False)
-    Settings(_env_file=None, app_env='test', sql_server_host='localhost',
-               price_track_database='PriceTrack_Dev', project_track_database='sandbox_project-track',
-               price_track_auth_method='windows', project_track_auth_method='windows')
+    monkeypatch.delenv(
+        'BASE_CAPTURE_ELIGIBLE_SINCE_UTC',
+        raising=False,
+    )
+
+    configured = Settings(
+        _env_file=None,
+        app_env='test',
+        sql_server_host='localhost',
+        price_track_database='PriceTrack_Dev',
+        project_track_database='sandbox_project-track',
+        price_track_auth_method='windows',
+        project_track_auth_method='windows',
+        base_capture_eligible_since_utc=None,
+    )
+
     get_settings.cache_clear()
+
+    monkeypatch.setattr(
+        'price_track.config.get_settings',
+        lambda: configured,
+    )
+
     assert get_rollout_boundary() is None
+
     assert automatic_base_capture_enabled() is False
-    assert case_eligible_for_base_capture({'created_at': datetime(2026, 7, 1)}, rollout_utc=None) is False
+
+    assert case_eligible_for_base_capture(
+        {'created_at': datetime(2026, 7, 1)},
+        rollout_utc=None,
+    ) is False
 
 
 def test_invalid_rollout_in_settings_raises():

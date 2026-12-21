@@ -8,6 +8,7 @@ import {
   rowToCreatePayload,
   validateResourceRow,
 } from './liveResourcePayload';
+import { benchUiPercentToApiFraction } from './liveBenchAssumptions';
 
 export type StagingScenarioCreateBody = {
   scenario_name: string;
@@ -28,12 +29,7 @@ export type StagingScenarioCreateBody = {
 };
 
 function benchFraction(bench: WorkCopy['bench']): string | undefined {
-  const raw = typeof bench === 'string' ? bench.trim() : bench;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) return undefined;
-  const fraction = n > 1 ? n / 100 : n;
-  if (fraction > 1) return undefined;
-  return String(fraction);
+  return benchUiPercentToApiFraction(bench) ?? undefined;
 }
 
 /** Full snapshot capture for POST /scenarios (staging workspace, not override-only). */

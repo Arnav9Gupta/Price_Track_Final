@@ -1,6 +1,6 @@
 import { additionalCostsPending } from '../domain/odc';
 import type { AppDatabase, OdcRow, WorkCopy } from '../domain/types';
-import { resourcesDirty } from './liveResourceBaseline';
+import { resourcesDirty, resourcesDirtyExcludingBench } from './liveResourceBaseline';
 import { workHasResolvableUnpersistedRates } from './liveResourceSync';
 
 export function liveResourcesDirty(
@@ -29,6 +29,20 @@ export function liveWorkspacePending(
 ): boolean {
   return (
     liveResourcesDirty(work, persistedResourceSig) ||
+    liveAdditionalCostsDirty(work, additionalDraft) ||
+    liveRatesPersistencePending(work, db)
+  );
+}
+
+/** Gate before revision capture — bench loading is persisted on Save Draft itself. */
+export function liveWorkspacePendingExcludingBench(
+  work: WorkCopy | null,
+  persistedResourceSig: string | null,
+  additionalDraft: OdcRow[] | null,
+  db?: AppDatabase,
+): boolean {
+  return (
+    resourcesDirtyExcludingBench(work, persistedResourceSig) ||
     liveAdditionalCostsDirty(work, additionalDraft) ||
     liveRatesPersistencePending(work, db)
   );

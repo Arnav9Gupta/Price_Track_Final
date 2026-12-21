@@ -3,6 +3,7 @@ import { calcRow, totals, versionSig } from '../../domain/calc';
 import { additionalCostsPending } from '../../domain/odc';
 import { clone, esc, fT, money, pc } from '../../domain/format';
 import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
+import { resolveLiveWorkspaceFinancialDisplay } from '../../live/liveWorkspaceFinancialDisplay';
 import {
   activeStep,
   canEditCase,
@@ -205,6 +206,15 @@ export function CaseOverlay() {
         displayWork.legacyAdditionalCost,
         db,
       );
+  const liveFinancialDisplay = resolveLiveWorkspaceFinancialDisplay({
+    mode,
+    user,
+    db,
+    apiFinancial: viewingHistorical
+      ? ui.historicalVersionFinancial
+      : (liveCaseBundle?.financial ?? null),
+    viewingHistorical,
+  });
   const staged = viewingHistorical ? displayWork.odc : (ui.additionalDraft ?? ui.work.odc);
   const additionalPending = viewingHistorical
     ? false
@@ -645,15 +655,23 @@ export function CaseOverlay() {
             <small>Calculated revenue</small>
             <b>
               {revOk(user, db, mode)
-                ? t.rev == null
-                  ? 'Not calculated'
-                  : displayMoney(t.rev, mode)
+                ? liveFinancialDisplay
+                  ? liveFinancialDisplay.revenueLabel
+                  : t.rev == null
+                    ? 'Not calculated'
+                    : displayMoney(t.rev, mode)
                 : 'Restricted'}
             </b>
           </div>
           <div>
             <small>Contribution margin</small>
-            <b>{costOk(user, db, mode) ? displayPcFraction(t.cm, mode) : 'Restricted'}</b>
+            <b>
+              {costOk(user, db, mode)
+                ? liveFinancialDisplay
+                  ? liveFinancialDisplay.cmLabel
+                  : displayPcFraction(t.cm, mode)
+                : 'Restricted'}
+            </b>
           </div>
           <span className="sp" />
           {approvalNotice}

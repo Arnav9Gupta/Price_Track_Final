@@ -59,4 +59,5 @@ class FinancialCalculateRequest(BaseModel):
     """Staged workspace inputs — does not persist resources or costs."""
 
     hours_per_month: Decimal | None = Field(default=None, gt=0, max_digits=9, decimal_places=2)
+    bench_loading_pct: Decimal | None = Field(default=None, ge=0, le=1, max_digits=11, decimal_places=6)
     resources: list[StagedResourceLine] = Field(min_length=0)

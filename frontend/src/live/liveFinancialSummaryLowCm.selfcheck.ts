@@ -37,8 +37,16 @@ function workWithOnshorePrice(price: number): WorkCopy {
   };
 }
 
-const loose = resolveLiveOverallCmForWarning(c, v, workWithOnshorePrice(500), db, null);
-const tight = resolveLiveOverallCmForWarning(c, v, workWithOnshorePrice(50), db, null);
+const loose = resolveLiveOverallCmForWarning(c, v, workWithOnshorePrice(500), db, {
+  status: 'ok',
+  blockers: [],
+  provisional_overall_cm_pct: '0.15',
+});
+const tight = resolveLiveOverallCmForWarning(c, v, workWithOnshorePrice(50), db, {
+  status: 'ok',
+  blockers: [],
+  provisional_overall_cm_pct: '0.08',
+});
 assert.ok(loose != null && loose > 0.1);
 assert.ok(tight != null && tight <= 0.1);
 assert.equal(overallCmLowWarning(loose), false);

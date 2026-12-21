@@ -84,43 +84,47 @@ joined AS (
         ON sf.opp_id_norm = UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), pc.opportunity_id))), N''))
 )
 SELECT
-    proposal_number,
-    prior_sow_weekly_hours,
-    actual_weekly_hours,
-    expected_prior,
-    expected_actual,
-    case_status,
-    draft_status,
-    mapped_rate_card_type,
-    contract_end_date,
+    j.proposal_number,
+    j.prior_sow_weekly_hours,
+    j.actual_weekly_hours,
+    j.expected_prior,
+    j.expected_actual,
+    j.case_status,
+    j.draft_status,
+    j.mapped_rate_card_type,
+    j.contract_end_date,
     CASE
-        WHEN case_id IS NULL THEN N'MISSING_OR_UNEXPECTED_TARGET'
-        WHEN mapped_rate_card_type <> N'Renewal' THEN N'NOT_RENEWAL_CLASSIFIED'
-        WHEN se.proposal_number IS NOT NULL THEN N'SUBMITTED_INTENTIONALLY_EXCLUDED'
-        WHEN prior_sow_weekly_hours = expected_prior AND actual_weekly_hours = expected_actual
+        WHEN j.case_id IS NULL THEN N'MISSING_OR_UNEXPECTED_TARGET'
+        WHEN j.mapped_rate_card_type <> N'Renewal' THEN N'NOT_RENEWAL_CLASSIFIED'
+        WHEN se.proposal_number IS NOT NULL
+         AND j.prior_sow_weekly_hours IS NULL
+         AND j.actual_weekly_hours IS NULL
+            THEN N'SUBMITTED_INTENTIONALLY_EXCLUDED'
+        WHEN se.proposal_number IS NOT NULL THEN N'SUBMITTED_EXCLUSION_UTILIZATION_NOT_NULL'
+        WHEN j.prior_sow_weekly_hours = j.expected_prior AND j.actual_weekly_hours = j.expected_actual
             THEN N'SUCCESSFULLY_POPULATED'
-        WHEN prior_sow_weekly_hours IS NOT NULL AND actual_weekly_hours IS NOT NULL
-            AND (prior_sow_weekly_hours <> expected_prior OR actual_weekly_hours <> expected_actual)
+        WHEN j.prior_sow_weekly_hours IS NOT NULL AND j.actual_weekly_hours IS NOT NULL
+            AND (j.prior_sow_weekly_hours <> j.expected_prior OR j.actual_weekly_hours <> j.expected_actual)
             THEN N'MISMATCH'
         WHEN (
-            prior_sow_weekly_hours IS NULL
-            AND actual_weekly_hours IS NOT NULL
+            j.prior_sow_weekly_hours IS NULL
+            AND j.actual_weekly_hours IS NOT NULL
         )
         OR (
-            prior_sow_weekly_hours IS NOT NULL
-            AND actual_weekly_hours IS NULL
+            j.prior_sow_weekly_hours IS NOT NULL
+            AND j.actual_weekly_hours IS NULL
         )
             THEN N'PARTIALLY_POPULATED_REVIEW_REQUIRED'
-        WHEN prior_sow_weekly_hours IS NOT NULL OR actual_weekly_hours IS NOT NULL
+        WHEN j.prior_sow_weekly_hours IS NOT NULL OR j.actual_weekly_hours IS NOT NULL
             THEN N'ALREADY_POPULATED_PRESERVED'
-        WHEN case_status IS NULL OR case_status <> N'Draft' THEN N'CASE_STATUS_NOT_DRAFT'
-        WHEN draft_status IS NULL OR draft_status <> N'Editable' THEN N'WORKING_DRAFT_NOT_EDITABLE'
-        WHEN initial_apply_scope = 1
-         AND case_status = N'Draft'
-         AND draft_status = N'Editable'
-         AND has_protected_version = 0
+        WHEN j.case_status IS NULL OR j.case_status <> N'Draft' THEN N'CASE_STATUS_NOT_DRAFT'
+        WHEN j.draft_status IS NULL OR j.draft_status <> N'Editable' THEN N'WORKING_DRAFT_NOT_EDITABLE'
+        WHEN j.initial_apply_scope = 1
+         AND j.case_status = N'Draft'
+         AND j.draft_status = N'Editable'
+         AND j.has_protected_version = 0
             THEN N'PENDING_INITIAL_APPLY'
-        WHEN initial_apply_scope = 1 THEN N'INITIAL_APPLY_INELIGIBLE'
+        WHEN j.initial_apply_scope = 1 THEN N'INITIAL_APPLY_INELIGIBLE'
         ELSE N'OUT_OF_INITIAL_SCOPE'
     END AS verify_status
 FROM joined AS j

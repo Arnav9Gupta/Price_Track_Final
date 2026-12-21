@@ -97,7 +97,7 @@ class DraftSaveService:
                 draft_id=draft_row['draft_id']
                 with workspace_sql_phase(_log, 'current_state', case_id, self.session):
                     state = self.repo.current_state(draft_id, for_update=False)
-                payload = {
+                    payload = {
                     'draft_id': str(draft_id),
                     'current_revision': current_revision(state),
                     'draft_status': draft_row['draft_status'],
@@ -105,6 +105,8 @@ class DraftSaveService:
                     'effective_rates_writable': self.scope.case_access.can_write_effective_rates(ctx),
                     'draft_saved_at': state['draft'].get('saved_at'),
                     'saved_revision': state['draft'].get('saved_revision'),
+                    'bench_loading_pct': state['draft'].get('bench_loading_pct'),
+                    'hours_per_month': state['draft'].get('hours_per_month'),
                 }
                 with workspace_sql_phase(_log, 'saved_calculation_resolve', case_id, self.session):
                     saved_calc = DraftSavedCalculationService(
@@ -138,7 +140,7 @@ class DraftSaveService:
                 user_message='Working Draft revision is unavailable',
             )
 
-    def save(self,case_id,expected_revision,*,request_id=None):
+    def save(self,case_id,expected_revision,*,request_id=None,bench_loading_pct=None):
         if not isinstance(expected_revision,str) or len(expected_revision)!=64:
             raise HTTPException(422,'A valid expected draft revision is required')
         try:
@@ -150,6 +152,17 @@ class DraftSaveService:
                 revision=current_revision(state)
                 if revision!=expected_revision:
                     raise HTTPException(409,'Working Draft changed before Save Draft')
+                if bench_loading_pct is not None and hasattr(self.repo, 'apply_draft_assumptions'):
+                    from decimal import Decimal
+
+                    assumptions = {
+                        'hours_per_month': state['draft'].get('hours_per_month'),
+                        'bench_loading_pct': Decimal(str(bench_loading_pct)),
+                        'discount_pct': state['draft'].get('discount_pct'),
+                        'currency_code': state['draft'].get('currency_code'),
+                        'calculation_revision': state['draft'].get('calculation_revision'),
+                    }
+                    self.repo.apply_draft_assumptions(draft_id, assumptions)
                 saved=self.repo.save_draft(case_id,draft_id,self.principal.user_id,revision)
                 if not saved:
                     raise HTTPException(409,'Working Draft is no longer editable')

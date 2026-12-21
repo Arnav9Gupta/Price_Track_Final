@@ -128,6 +128,7 @@ export type ApiFinancialPreview = {
   provisional_bench_cost?: string | null;
   provisional_bench_base_cost?: string | null;
   provisional_chargeable_unused_cost?: string | null;
+  saved_additional_cost?: string | number | null;
   provisional_regions?: Record<
     string,
     { resource_cost?: string | number | null; revenue?: string | number | null }
@@ -142,6 +143,8 @@ export type ApiDraftRevision = {
   draft_status?: string;
   resources_writable?: boolean;
   effective_rates_writable?: boolean;
+  bench_loading_pct?: string | number | null;
+  hours_per_month?: string | number | null;
 };
 
 export type ApiScenarioHeader = {

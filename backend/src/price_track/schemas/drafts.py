@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 from pydantic import BaseModel, Field
@@ -6,6 +7,7 @@ from pydantic import BaseModel, Field
 
 class SaveDraftRequest(BaseModel):
     expected_revision: str = Field(pattern=r'^[0-9a-fA-F]{64}$')
+    bench_loading_pct: Decimal | None = Field(default=None, ge=0, le=1, max_digits=11, decimal_places=6)
 
 
 class SavedCalculationResult(BaseModel):
@@ -48,6 +50,8 @@ class DraftRevisionResult(BaseModel):
     logical_working_version_number: int | None = None
     latest_captured_version_number: int | None = None
     latest_captured_version_status: str | None = None
+    bench_loading_pct: Decimal | None = None
+    hours_per_month: Decimal | None = None
 
 
 class WorkingDraftReopenResult(DraftRevisionResult):

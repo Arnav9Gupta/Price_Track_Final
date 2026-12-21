@@ -14,6 +14,23 @@ export function resourcesDirty(
   return resourceWorkSig(work) !== persistedResourceSig;
 }
 
+/** Resource-row dirty check that ignores bench loading (persisted on Save Draft). */
+export function resourcesDirtyExcludingBench(
+  work: WorkCopy | null | undefined,
+  persistedResourceSig: string | null | undefined,
+): boolean {
+  if (!work || persistedResourceSig == null) return false;
+  try {
+    const parsed = JSON.parse(persistedResourceSig) as unknown;
+    if (!Array.isArray(parsed) || parsed.length < 2) {
+      return resourcesDirty(work, persistedResourceSig);
+    }
+    return JSON.stringify([work.on, work.off]) !== JSON.stringify([parsed[0], parsed[1]]);
+  } catch {
+    return resourcesDirty(work, persistedResourceSig);
+  }
+}
+
 /** True when Live work is mounted but resource baseline was not established after hydration. */
 export function resourceBaselineUnset(
   work: WorkCopy | null | undefined,

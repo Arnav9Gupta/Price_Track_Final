@@ -12,6 +12,7 @@ const fin = parseLiveFinancial({
 
 assert.ok(fin);
 assert.equal(fin!.blockers.length, 1);
+assert.equal(Array.isArray(fin!.quoteBlockers), true);
 assert.equal(fin!.provisionalRevenue, 120000);
 
 console.log('liveFinancial.selfcheck: ok');

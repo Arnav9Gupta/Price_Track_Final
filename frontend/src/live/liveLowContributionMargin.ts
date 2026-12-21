@@ -3,6 +3,7 @@ import { isRenewal } from '../domain/deckHelpers';
 import { totals } from '../domain/calc';
 import { totalsWithRenewalCola } from '../domain/renewalCola';
 import { parseLiveFinancial } from './liveFinancial';
+import { provisionalCalculationDisplayable } from './liveFinancialAvailability';
 import type { AppDatabase, PricingCase, Version, WorkCopy } from '../domain/types';
 
 /** Full-precision fraction (0.10 = 10%). */
@@ -47,7 +48,7 @@ export function resolveLiveOverallCmForWarning(
   apiFinancial?: Record<string, unknown> | null,
 ): number | null {
   const fin = parseLiveFinancial(apiFinancial ?? null);
-  if (!fin || fin.status === 'blocked') return null;
+  if (!fin || !provisionalCalculationDisplayable(fin)) return null;
   const cm = fin.provisionalCm ?? fin.cm;
   if (cm == null) return null;
   return normalizeOverallCmFraction(cm);

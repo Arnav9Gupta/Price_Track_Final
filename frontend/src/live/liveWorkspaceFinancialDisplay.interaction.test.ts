@@ -1,22 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { resolveLiveWorkspaceFinancialDisplay } from './liveWorkspaceFinancialDisplay';
+import { LIVE_PT5A_BLOCKED_PROVISIONAL_FIXTURE } from './liveFinancialFixtures';
 import { seedMinimalCase } from '../test/seedMinimalCase';
 import type { DemoUser } from '../domain/types';
 
-const preview = {
-  status: 'ok',
-  blockers: [],
-  warnings: [],
-  provisional_total_cost: '410258',
-  provisional_total_revenue: '821495',
-  provisional_overall_cm_pct: '0.5006',
-  provisional_bench_cost: '19536',
-  saved_additional_cost: '2',
-  provisional_regions: {
-    Onshore: { resource_cost: '84480' },
-    Offshore: { resource_cost: '306240' },
-  },
-};
+const preview = LIVE_PT5A_BLOCKED_PROVISIONAL_FIXTURE;
 
 describe('authoritative Live financial display', () => {
   it('uses backend cost and CM for the current workspace preview', () => {
@@ -30,10 +18,11 @@ describe('authoritative Live financial display', () => {
     });
     expect(display?.source).toBe('workspace_preview');
     expect(display?.cost).toBe(410258);
-    expect(display?.revenue).toBe(821495);
+    expect(display?.revenue).toBeCloseTo(821495.04, 2);
     expect(display?.costLabel).toBe('$410,258');
     expect(display?.cmLabel).toBe('50%');
     expect(display?.additionalCost).toBe(2);
+    expect(display?.officialQuoteBlocked).toBe(true);
   });
 
   it('agrees for two identities with financial permission', () => {
@@ -57,7 +46,7 @@ describe('authoritative Live financial display', () => {
     expect(a?.revenueLabel).toBe(b?.revenueLabel);
   });
 
-  it('does not fall back to client totals when backend is blocked', () => {
+  it('does not fall back to client totals when calculation blockers exist', () => {
     const { user, db } = seedMinimalCase();
     const granted = { ...db, costPerm: { [user.id]: true } };
     const display = resolveLiveWorkspaceFinancialDisplay({

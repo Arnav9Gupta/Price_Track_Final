@@ -56,6 +56,10 @@ import {
 } from './liveWorkspaceDomains';
 import { mergeUnsavedBenchAfterHydrate } from './liveHydrationWork';
 import { benchUiPercentToApiFraction } from './liveBenchAssumptions';
+import {
+  liveFinancialInputSignature,
+  shouldApplyWorkspaceFinancialPreview,
+} from './liveWorkspaceFinancialPreview';
 import { additionalCostsPending } from '../domain/odc';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
@@ -652,13 +656,29 @@ export function LiveProvider({
           ...scenarioCatalogSummary(liveScenarioCatalog),
           source: 'openCaseHydrated',
         });
+        const previewCtx = {
+          requestSeq: ++stagedFinancialSeqRef.current,
+          personaEpoch: personaEpochRef.current,
+          caseId: id,
+          inputSignature: liveFinancialInputSignature(work),
+          draftRevision: bundle.draftRevision,
+          workingDraftId: bundle.workingDraftId ?? null,
+          openVersion: openN,
+        };
+        const previewRefs = {
+          stagedFinancialSeqRef,
+          personaEpochRef,
+          uiRef,
+          liveCaseBundleRef,
+        };
         void refreshWorkspaceFinancialPreview(
           { postFinancialCalculate },
           id,
           work,
           dbForCola,
         ).then((fin) => {
-          if (fin) setLiveCaseBundle((b) => (b?.draftRevision === bundle.draftRevision ? { ...b, financial: fin } : b));
+          if (!shouldApplyWorkspaceFinancialPreview(previewCtx, previewRefs)) return;
+          setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
         });
         return true;
       } catch (e) {
@@ -1244,13 +1264,28 @@ export function LiveProvider({
             });
             setDbState((d) => patchWorkingDraftOdcInDb(d, caseId, odc));
             if (workAfterOdc) {
+              const previewCtx = {
+                requestSeq: ++stagedFinancialSeqRef.current,
+                personaEpoch: personaEpochRef.current,
+                caseId,
+                inputSignature: liveFinancialInputSignature(workAfterOdc),
+                draftRevision: liveCaseBundleRef.current?.draftRevision,
+                workingDraftId: liveCaseBundleRef.current?.workingDraftId ?? null,
+                openVersion: uiRef.current.open?.v ?? null,
+              };
+              const previewRefs = {
+                stagedFinancialSeqRef,
+                personaEpochRef,
+                uiRef,
+                liveCaseBundleRef,
+              };
               const fin = await refreshWorkspaceFinancialPreview(
                 { postFinancialCalculate },
                 caseId,
                 workAfterOdc,
                 dbRef.current,
               );
-              if (fin) {
+              if (shouldApplyWorkspaceFinancialPreview(previewCtx, previewRefs)) {
                 setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
               }
             }
@@ -1323,13 +1358,28 @@ export function LiveProvider({
           });
           setDbState((d) => patchWorkingDraftOdcInDb(d, caseId, odc));
           if (workAfterOdc) {
+            const previewCtx = {
+              requestSeq: ++stagedFinancialSeqRef.current,
+              personaEpoch: personaEpochRef.current,
+              caseId,
+              inputSignature: liveFinancialInputSignature(workAfterOdc),
+              draftRevision: liveCaseBundleRef.current?.draftRevision,
+              workingDraftId: liveCaseBundleRef.current?.workingDraftId ?? null,
+              openVersion: uiRef.current.open?.v ?? null,
+            };
+            const previewRefs = {
+              stagedFinancialSeqRef,
+              personaEpochRef,
+              uiRef,
+              liveCaseBundleRef,
+            };
             const fin = await refreshWorkspaceFinancialPreview(
               { postFinancialCalculate },
               caseId,
               workAfterOdc,
               dbRef.current,
             );
-            if (fin) {
+            if (shouldApplyWorkspaceFinancialPreview(previewCtx, previewRefs)) {
               setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
             }
           }
@@ -1600,13 +1650,29 @@ export function LiveProvider({
         const caseId = ui.open?.id;
         if (!caseId) return;
         const body = buildFinancialCalculateBody(work, dbRef.current);
-        const seq = ++stagedFinancialSeqRef.current;
+        const previewCtx = {
+          requestSeq: ++stagedFinancialSeqRef.current,
+          personaEpoch: personaEpochRef.current,
+          caseId,
+          inputSignature: liveFinancialInputSignature(work),
+          draftRevision: liveCaseBundleRef.current?.draftRevision,
+          workingDraftId: liveCaseBundleRef.current?.workingDraftId ?? null,
+          openVersion: uiRef.current.open?.v ?? null,
+        };
+        const previewRefs = {
+          stagedFinancialSeqRef,
+          personaEpochRef,
+          uiRef,
+          liveCaseBundleRef,
+        };
         try {
           const fin = await postFinancialCalculate(caseId, body);
-          if (seq !== stagedFinancialSeqRef.current) return;
+          if (!shouldApplyWorkspaceFinancialPreview(previewCtx, previewRefs)) return;
           setLiveCaseBundle((b) => (b ? { ...b, financial: fin as Record<string, unknown> } : b));
         } catch {
-          /* Client totals remain authoritative for responsiveness */
+          if (shouldApplyWorkspaceFinancialPreview(previewCtx, previewRefs)) {
+            setLiveCaseBundle((b) => (b ? { ...b, financial: null } : b));
+          }
         }
       },
       saveResourceChanges: async (_work: WorkCopy) => {

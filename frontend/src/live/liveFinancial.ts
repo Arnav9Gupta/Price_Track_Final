@@ -3,7 +3,10 @@ import { liveMoney, livePctFromFraction } from './liveFormatNumbers';
 
 export type LiveFinancialView = {
   status: string;
+  /** FIN-05 / input blockers — provisional totals are not authoritative when present. */
   blockers: string[];
+  /** FIN-12 / official quote readiness — does not invalidate provisional workspace display. */
+  quoteBlockers: string[];
   warnings: string[];
   totalRevenue: number | null;
   totalCost: number | null;
@@ -46,6 +49,7 @@ export function parseLiveFinancial(raw: Record<string, unknown> | null | undefin
   return {
     status: String(row.status ?? 'unknown'),
     blockers: Array.isArray(row.blockers) ? row.blockers.map(String) : [],
+    quoteBlockers: Array.isArray(row.quote_blockers) ? row.quote_blockers.map(String) : [],
     warnings: Array.isArray(row.warnings) ? row.warnings.map(String) : [],
     totalRevenue: num(row.total_revenue),
     totalCost: num(row.total_cost),

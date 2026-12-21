@@ -1,6 +1,12 @@
 import { costOk, revOk } from '../domain/permissions';
 import type { AppDataMode } from '../context/AppDataContext';
 import type { AppDatabase, DemoUser } from '../domain/types';
+import {
+  calculationBlocked,
+  hasCompleteProvisionalTotals,
+  officialQuoteBlocked,
+  provisionalCalculationDisplayable,
+} from './liveFinancialAvailability';
 import { formatLiveCm, formatLiveMoney, parseLiveFinancial, type LiveFinancialView } from './liveFinancial';
 
 export type LiveFinancialDisplaySource =
@@ -21,6 +27,9 @@ export type LiveWorkspaceFinancialDisplay = {
   benchBaseCost: number | null;
   chargeableUnusedCost: number | null;
   additionalCost: number | null;
+  calculationBlockers: string[];
+  quoteBlockers: string[];
+  officialQuoteBlocked: boolean;
   blockers: string[];
   permissionBlocked: boolean;
   revenueLabel: string;
@@ -32,16 +41,39 @@ function permissionBlocked(fin: LiveFinancialView | null): boolean {
   return Boolean(fin?.blockers.some((b) => /financial permission/i.test(b)));
 }
 
-function hasAuthoritativeTotals(fin: LiveFinancialView | null): boolean {
-  if (!fin) return false;
-  return (
-    fin.provisionalCost != null ||
-    fin.totalCost != null ||
-    fin.provisionalRevenue != null ||
-    fin.totalRevenue != null ||
-    fin.provisionalCm != null ||
-    fin.cm != null
-  );
+function provisionalFields(fin: LiveFinancialView) {
+  return {
+    revenue: fin.provisionalRevenue,
+    cost: fin.provisionalCost,
+    cm: fin.provisionalCm,
+    onshoreCost: fin.onshoreResourceCost,
+    offshoreCost: fin.offshoreResourceCost,
+    benchCost: fin.benchCost,
+    benchBaseCost: fin.benchBaseCost,
+    chargeableUnusedCost: fin.chargeableUnusedCost,
+    additionalCost: fin.savedAdditionalCost,
+  };
+}
+
+function displayFromProvisional(
+  fin: LiveFinancialView,
+  source: LiveFinancialDisplaySource,
+  costVisible: boolean,
+  revenueVisible: boolean,
+): LiveWorkspaceFinancialDisplay {
+  const fields = provisionalFields(fin);
+  return {
+    source,
+    ...fields,
+    calculationBlockers: fin.blockers,
+    quoteBlockers: fin.quoteBlockers,
+    officialQuoteBlocked: officialQuoteBlocked(fin),
+    blockers: fin.blockers,
+    permissionBlocked: false,
+    revenueLabel: revenueVisible ? formatLiveMoney(fields.revenue) : 'Restricted',
+    costLabel: costVisible ? formatLiveMoney(fields.cost) : 'Restricted',
+    cmLabel: costVisible ? formatLiveCm(fields.cm) : 'Restricted',
+  };
 }
 
 export function resolveLiveWorkspaceFinancialDisplay(input: {
@@ -70,6 +102,9 @@ export function resolveLiveWorkspaceFinancialDisplay(input: {
       benchBaseCost: null,
       chargeableUnusedCost: null,
       additionalCost: null,
+      calculationBlockers: fin?.blockers ?? [],
+      quoteBlockers: fin?.quoteBlockers ?? [],
+      officialQuoteBlocked: fin ? officialQuoteBlocked(fin) : false,
       blockers: fin?.blockers ?? [],
       permissionBlocked: true,
       revenueLabel: revenueVisible ? 'Unavailable' : 'Restricted',
@@ -78,11 +113,9 @@ export function resolveLiveWorkspaceFinancialDisplay(input: {
     };
   }
 
-  if (!fin || !hasAuthoritativeTotals(fin) || fin.status === 'blocked') {
-    const blocked = Boolean(fin && (fin.status === 'blocked' || fin.blockers.length));
-    const label = blocked ? 'Unavailable' : 'Unavailable';
+  if (!fin) {
     return {
-      source: blocked ? 'blocked' : 'unavailable',
+      source: 'unavailable',
       revenue: null,
       cost: null,
       cm: null,
@@ -92,32 +125,42 @@ export function resolveLiveWorkspaceFinancialDisplay(input: {
       benchBaseCost: null,
       chargeableUnusedCost: null,
       additionalCost: null,
-      blockers: fin?.blockers ?? [],
+      calculationBlockers: [],
+      quoteBlockers: [],
+      officialQuoteBlocked: false,
+      blockers: [],
       permissionBlocked: false,
-      revenueLabel: label,
-      costLabel: label,
-      cmLabel: label,
+      revenueLabel: 'Unavailable',
+      costLabel: 'Unavailable',
+      cmLabel: 'Unavailable',
     };
   }
 
-  const revenue = fin.provisionalRevenue ?? fin.totalRevenue;
-  const cost = fin.provisionalCost ?? fin.totalCost;
-  const cm = fin.provisionalCm ?? fin.cm;
+  if (provisionalCalculationDisplayable(fin)) {
+    return displayFromProvisional(fin, source, costVisible, revenueVisible);
+  }
+
+  const calcBlocked = calculationBlocked(fin);
+  const incomplete = !hasCompleteProvisionalTotals(fin);
+  const label = 'Unavailable';
   return {
-    source,
-    revenue,
-    cost,
-    cm,
-    onshoreCost: fin.onshoreResourceCost,
-    offshoreCost: fin.offshoreResourceCost,
-    benchCost: fin.benchCost,
-    benchBaseCost: fin.benchBaseCost,
-    chargeableUnusedCost: fin.chargeableUnusedCost,
-    additionalCost: fin.savedAdditionalCost,
+    source: calcBlocked ? 'blocked' : 'unavailable',
+    revenue: null,
+    cost: null,
+    cm: null,
+    onshoreCost: null,
+    offshoreCost: null,
+    benchCost: null,
+    benchBaseCost: null,
+    chargeableUnusedCost: null,
+    additionalCost: null,
+    calculationBlockers: fin.blockers,
+    quoteBlockers: fin.quoteBlockers,
+    officialQuoteBlocked: officialQuoteBlocked(fin),
     blockers: fin.blockers,
     permissionBlocked: false,
-    revenueLabel: revenueVisible ? formatLiveMoney(revenue) : 'Restricted',
-    costLabel: costVisible ? formatLiveMoney(cost) : 'Restricted',
-    cmLabel: costVisible ? formatLiveCm(cm) : 'Restricted',
+    revenueLabel: incomplete || calcBlocked ? label : label,
+    costLabel: label,
+    cmLabel: label,
   };
 }

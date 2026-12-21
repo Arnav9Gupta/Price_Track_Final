@@ -1,6 +1,7 @@
 import { additionalCostsPending } from '../domain/odc';
-import type { OdcRow, WorkCopy } from '../domain/types';
+import type { AppDatabase, OdcRow, WorkCopy } from '../domain/types';
 import { resourcesDirty } from './liveResourceBaseline';
+import { workHasResolvableUnpersistedRates } from './liveResourceSync';
 
 export function liveResourcesDirty(
   work: WorkCopy | null,
@@ -15,10 +16,20 @@ export function liveAdditionalCostsDirty(work: WorkCopy | null, additionalDraft:
   return additionalCostsPending(work.odc, staged);
 }
 
+export function liveRatesPersistencePending(work: WorkCopy | null, db?: AppDatabase): boolean {
+  if (!work || !db) return false;
+  return workHasResolvableUnpersistedRates(work, db);
+}
+
 export function liveWorkspacePending(
   work: WorkCopy | null,
   persistedResourceSig: string | null,
   additionalDraft: OdcRow[] | null,
+  db?: AppDatabase,
 ): boolean {
-  return liveResourcesDirty(work, persistedResourceSig) || liveAdditionalCostsDirty(work, additionalDraft);
+  return (
+    liveResourcesDirty(work, persistedResourceSig) ||
+    liveAdditionalCostsDirty(work, additionalDraft) ||
+    liveRatesPersistencePending(work, db)
+  );
 }

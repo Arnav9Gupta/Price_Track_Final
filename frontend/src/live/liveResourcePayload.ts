@@ -88,11 +88,8 @@ export function rowToCreatePayload(
   if (price != null && Number.isFinite(Number(price))) payload.effective_price_rate = String(price);
   const hasRate =
     payload.effective_cost_rate !== undefined && payload.effective_price_rate !== undefined;
-  if (hasRate && (fromMaster || row.source === 'Pricing Master')) {
-    payload.rate_source_ref = 'Pricing Master';
-    const loc = (row.location ?? '').trim();
-    payload.location_type = loc || side;
-  }
+  // rate_source_ref and Pricing Master provenance are resolved on the server from authorized master data.
+  void fromMaster;
   const storedCurrency = row.rateCurrency?.trim().toUpperCase();
   if (storedCurrency && storedCurrency.length === 3) {
     payload.rate_currency = storedCurrency;
@@ -105,4 +102,29 @@ export function rowToCreatePayload(
 
 export function rowToPatchPayload(row: ResourceRow, side: 'Onshore' | 'Offshore', db?: AppDatabase) {
   return rowToCreatePayload(row, side, db);
+}
+
+/** Minimal PATCH for rate persistence — does not send structural resource fields. */
+export function rowToRateOnlyPatchPayload(
+  row: ResourceRow,
+  side: 'Onshore' | 'Offshore',
+  db?: AppDatabase,
+) {
+  const err = validateResourceRow(row, side);
+  if (err) throw new Error(err);
+  const { cost, price } = resolvePersistableRates(row, side, db!);
+  if (cost == null || price == null) {
+    throw new Error('Resolved effective rates are required for rate-only persistence');
+  }
+  const payload: Record<string, unknown> = {
+    effective_cost_rate: String(cost),
+    effective_price_rate: String(price),
+  };
+  const storedCurrency = row.rateCurrency?.trim().toUpperCase();
+  if (storedCurrency && storedCurrency.length === 3) {
+    payload.rate_currency = storedCurrency;
+  } else {
+    payload.rate_currency = 'USD';
+  }
+  return payload;
 }

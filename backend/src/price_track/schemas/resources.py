@@ -28,6 +28,7 @@ class _ResourceRecord(BaseModel):
     unused_capacity_covered: StrictBool
     effective_cost_rate: Rate | None = None
     effective_price_rate: Rate | None = None
+    rate_source_ref: str | None = Field(default=None, max_length=256)
     rate_currency: str | None = Field(default=None, pattern=r'^[A-Z]{3}$')
     notes: str | None = Field(default=None, max_length=1000)
 
@@ -65,6 +66,7 @@ class ResourcePatch(BaseModel):
     unused_capacity_covered: StrictBool | None = None
     effective_cost_rate: Rate | None = None
     effective_price_rate: Rate | None = None
+    rate_source_ref: str | None = Field(default=None, max_length=256)
     rate_currency: str | None = Field(default=None, pattern=r'^[A-Z]{3}$')
     notes: str | None = Field(default=None, max_length=1000)
 
@@ -103,7 +105,6 @@ class ResourceResponse(_ResourceRecord):
     draft_id: UUID
     original_cost_rate: Rate | None = None
     original_price_rate: Rate | None = None
-    rate_source_ref: str | None = None
 
     @computed_field
     @property

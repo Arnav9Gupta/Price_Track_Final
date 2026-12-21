@@ -28,6 +28,8 @@ export type ResourceRow = {
   rateSnapshot?: { cost?: number; price?: number; v?: Record<string, number>; originalCost?: number };
   /** Original saved cost baseline for saved-version comparison (not master reference). */
   originalSavedCost?: number;
+  /** Both effective $/hr columns were present on the last API hydration (SQL-confirmed). */
+  serverEffectiveRatesPersisted?: boolean;
   rateKey?: string;
   scenarioPinnedRate?: boolean;
   demoRateOverride?: boolean;

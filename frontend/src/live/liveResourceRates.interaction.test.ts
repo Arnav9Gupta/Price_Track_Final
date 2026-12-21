@@ -45,7 +45,7 @@ describe('Simulation resource rate capture', () => {
     const body = rowToCreatePayload(row, 'Onshore', db);
     expect(body.effective_cost_rate).toBe('52');
     expect(body.effective_price_rate).toBe('98');
-    expect(body.rate_source_ref).toBe('Pricing Master');
+    expect(body.rate_source_ref).toBeUndefined();
   });
 
   it('clears stale rates when category changes', () => {

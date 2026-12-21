@@ -9,6 +9,8 @@ from price_track.policies.resource_rate_currency import backfill_usd_rate_curren
 from price_track.repositories.resources import ResourceRepository, COLUMNS
 from price_track.services.case_access import CaseAccessContext, CaseAccessService
 
+_RATE_PROVENANCE_KEYS = frozenset({'rate_source_ref'})
+
 _STRUCTURAL_PATCH_KEYS = frozenset(
     {
         'delivery_side',
@@ -25,6 +27,10 @@ _STRUCTURAL_PATCH_KEYS = frozenset(
     }
 )
 _RATE_PATCH_KEYS = frozenset({'effective_cost_rate', 'effective_price_rate'})
+_CLASSIFICATION_PATCH_KEYS = frozenset(
+    {'delivery_side', 'category_snapshot', 'role_ref', 'experience_snapshot'},
+)
+_PRICING_MASTER_REF = 'Pricing Master'
 
 
 def _decimal_equal(left, right) -> bool:
@@ -43,6 +49,69 @@ def _patch_field_equal(key: str, stored, incoming) -> bool:
     if key in {'people', 'months', 'billability_pct', 'effective_cost_rate', 'effective_price_rate'}:
         return _decimal_equal(stored, incoming)
     return str(stored or '').strip() == str(incoming or '').strip()
+
+
+def _merge_master_rate_provenance(session, stored: dict, changes: dict) -> dict:
+    """Resolve rate_source_ref from authorized Pricing Master lookup; never trust the client."""
+    from price_track.calculations.master_cost_lookup import master_cost_per_hour, master_price_per_hour
+
+    merged = dict(changes)
+    client_claimed_pricing_master = str(changes.get('rate_source_ref') or '').strip() == _PRICING_MASTER_REF
+    merged.pop('rate_source_ref', None)
+
+    rates_touched = bool(set(changes) & _RATE_PATCH_KEYS)
+    class_touched = bool(set(changes) & _CLASSIFICATION_PATCH_KEYS)
+    if not rates_touched and not class_touched:
+        return merged
+
+    side = merged.get('delivery_side', stored.get('delivery_side'))
+    cat = merged.get('category_snapshot', stored.get('category_snapshot'))
+    role = merged.get('role_ref', stored.get('role_ref'))
+    exp = merged.get('experience_snapshot', stored.get('experience_snapshot'))
+    cost_in = merged.get('effective_cost_rate', stored.get('effective_cost_rate'))
+    price_in = merged.get('effective_price_rate', stored.get('effective_price_rate'))
+
+    def _clear_pricing_master_ref() -> None:
+        if stored.get('rate_source_ref') == _PRICING_MASTER_REF or client_claimed_pricing_master:
+            merged['rate_source_ref'] = None
+
+    if cost_in is None or price_in is None:
+        if rates_touched or class_touched:
+            _clear_pricing_master_ref()
+        return merged
+
+    if session is None or not hasattr(session, 'scalar'):
+        return merged
+
+    master_cost = master_cost_per_hour(
+        session,
+        delivery_side=side,
+        category_snapshot=cat,
+        role_ref=role,
+        experience_snapshot=exp,
+    )
+    master_price = master_price_per_hour(
+        session,
+        delivery_side=side,
+        category_snapshot=cat,
+        role_ref=role,
+        experience_snapshot=exp,
+    )
+    if master_cost is None or master_price is None:
+        if rates_touched or class_touched:
+            _clear_pricing_master_ref()
+        return merged
+
+    rates_match_master = _decimal_equal(cost_in, master_cost) and _decimal_equal(price_in, master_price)
+    if rates_match_master:
+        merged['rate_source_ref'] = _PRICING_MASTER_REF
+        if rates_touched and not (merged.get('location_type') or stored.get('location_type')):
+            merged['location_type'] = (str(side or '').strip() or None) or stored.get('location_type')
+        return merged
+
+    if rates_touched or class_touched:
+        _clear_pricing_master_ref()
+    return merged
 
 
 def _effective_rate_only_patch(stored: dict, changes: dict) -> bool:
@@ -148,6 +217,13 @@ class ResourceService:
                         row,
                         draft_currency_code=draft_currency,
                     )
+                    client_rate_ref = row.pop('rate_source_ref', None)
+                    rate_changes = {
+                        k: row.get(k) for k in _RATE_PATCH_KEYS if row.get(k) is not None
+                    }
+                    if client_rate_ref is not None:
+                        rate_changes['rate_source_ref'] = client_rate_ref
+                    row.update(_merge_master_rate_provenance(self.session, row, rate_changes))
                     self.repo.insert(row);result=row
                 else:
                     old=dict(self.require_resource(draft,resource_id))
@@ -158,6 +234,7 @@ class ResourceService:
                             draft_currency_code=draft_currency,
                             stored=old,
                         )
+                        changes = _merge_master_rate_provenance(self.session, old, changes)
                         self._authorize_resource_write(ctx, operation, old, changes)
                         self.repo.update(draft,resource_id,changes);result=old|changes
                     else:

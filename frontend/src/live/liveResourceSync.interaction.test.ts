@@ -31,21 +31,46 @@ describe('liveResourceSync rate persistence', () => {
     expect(workHasResolvableUnpersistedRates(work, db)).toBe(true);
   });
 
-  it('does not flag rows that already have rate snapshots', () => {
+  it('still flags display-only snapshots without SQL provenance', () => {
     const snap: ResourceRow = {
       ...row,
       rateSnapshot: { cost: 22, price: 46.2 },
     };
     expect(
       workHasResolvableUnpersistedRates({ ...work, off: [snap] }, db),
+    ).toBe(true);
+  });
+
+  it('does not flag rows hydrated with persisted server rates', () => {
+    const persisted: ResourceRow = {
+      ...row,
+      rateSnapshot: { cost: 22, price: 46.2 },
+      source: 'Pricing Master',
+      serverEffectiveRatesPersisted: true,
+    };
+    expect(
+      workHasResolvableUnpersistedRates({ ...work, off: [persisted] }, db),
     ).toBe(false);
   });
 
-  it('marks Pricing Master provenance on persisted payload', () => {
+  it('still flags UI snapshot + source when SQL effective rates were null on hydrate', () => {
+    const displayOnly: ResourceRow = {
+      ...row,
+      rateSnapshot: { cost: 22, price: 46.2 },
+      source: 'Pricing Master',
+      originalSavedCost: 22,
+      serverEffectiveRatesPersisted: false,
+    };
+    expect(
+      workHasResolvableUnpersistedRates({ ...work, off: [displayOnly] }, db),
+    ).toBe(true);
+  });
+
+  it('serializes master effective rates without client provenance claims', () => {
     const body = rowToCreatePayload(row, 'Offshore', db);
     expect(body.effective_cost_rate).toBe('22');
     expect(body.effective_price_rate).toBe('46.2');
-    expect(body.rate_source_ref).toBe('Pricing Master');
+    expect(body.rate_source_ref).toBeUndefined();
     expect(body.rate_currency).toBe('USD');
   });
 

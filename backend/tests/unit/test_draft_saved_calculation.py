@@ -83,3 +83,28 @@ def test_capture_writes_draft_revision_saved_event():
     assert session.events[0]['etype'] == DRAFT_REVISION_SAVED
     details = json.loads(session.events[0]['details'])
     assert details['saved_revision'] == rev
+
+
+def test_preview_for_persisted_state_does_not_duplicate_provisional_blockers():
+    from price_track.services.draft_saved_calculation import preview_for_persisted_state
+
+    blocker = 'Offshore — Analytics Senior Analyst (3-5 yrs): Cost $/hr and Price $/hr are required.'
+    preview = FinancialPreview(
+        case_id=uuid4(),
+        lines=[],
+        regions={},
+        blockers=[blocker],
+        warnings=[],
+    )
+
+    with patch(
+        'price_track.services.draft_saved_calculation.provisional',
+        return_value=(preview, preview.blockers),
+    ), patch(
+        'price_track.services.financial._draft_context',
+        return_value={'context_blockers': [], 'is_renewal': False},
+    ):
+        state = {'draft': {}, 'resources': [], 'costs': [], 'catalog': []}
+        out = preview_for_persisted_state(None, uuid4(), uuid4(), state)
+    assert out is not None
+    assert out.blockers.count(blocker) == 1

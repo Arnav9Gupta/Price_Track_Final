@@ -26,6 +26,7 @@ def test_preview_reports_triggers_and_shared_eligibility():
     assert 'INITIAL_APPLY_ELIGIBLE' in PREVIEW
     assert 'SUBMITTED_INTENTIONALLY_EXCLUDED' in PREVIEW
     assert 'PROTECTED_VERSION_SUBMITTED_OR_APPROVED' in PREVIEW
+    assert 'salesforce_match_rows' in PREVIEW
     _shared_eligibility_markers(PREVIEW)
 
 
@@ -51,8 +52,31 @@ def test_apply_guards_and_transactional_dry_run():
     assert 'contract_end_date changed' in APPLY
     assert 'LIKE N' not in APPLY
     assert '59011' in APPLY
-    assert '59013' in APPLY
-    assert 'INSTEAD OF trigger on pt.pricing_case' in APPLY
+    assert 'is_ms_shipped = 0' in APPLY
+
+
+def test_apply_salesforce_preflight_uses_opportunity_id_not_sf_column_alias():
+    assert 'sf.opp_id_norm' not in APPLY
+    assert 'COUNT_BIG(sf.[Opportunity ID])' in APPLY
+    assert 'LEFT JOIN pt.pricing_case' in APPLY
+    assert 'LEFT JOIN [sandbox_project-track].dbo.salesforce_opportunities' in APPLY
+    assert 'salesforce_match_rows' in APPLY
+
+
+def test_apply_baseline_comparisons_are_scoped_to_locked_targets():
+    assert 'FULL OUTER JOIN pt.pricing_version' not in APPLY
+    assert 'FULL OUTER JOIN pt.version_financial_result' not in APPLY
+    assert 'FULL OUTER JOIN pt.pricing_scenario' not in APPLY
+    assert 'FULL OUTER JOIN pt.approval_request' not in APPLY
+    assert 'INNER JOIN @LockedTargets AS lt ON lt.case_id = pv.case_id' in APPLY
+    assert 'scenario_result financial baseline changed in target scope' in APPLY
+    assert 'FROM @SrBaseline' in APPLY
+    assert 'sr.total_cost' in APPLY
+    assert 'EXCEPT' in APPLY
+    assert 'approval_step baseline changed in target scope' in APPLY
+    assert 'approval_decision baseline changed in target scope' in APPLY
+    assert 'draft_resource baseline changed in target scope' in APPLY
+    assert 'scenario_additional_cost baseline changed in target scope' in APPLY
 
 
 def test_apply_eligibility_transaction_recheck_and_exact_values():
@@ -60,12 +84,6 @@ def test_apply_eligibility_transaction_recheck_and_exact_values():
     assert 'Post-update utilization values do not equal intended demo values' in APPLY
     assert 'pc.prior_sow_weekly_hours <> lt.prior_sow_weekly_hours' in APPLY
     assert 'ar.status = N\'Pending\'' in APPLY
-    assert 'working_draft baseline changed' in APPLY
-    assert 'pricing_version baseline changed' in APPLY
-    assert 'version_financial_result baseline changed' in APPLY
-    assert 'pricing_scenario snapshot baseline changed' in APPLY
-    assert 'scenario_result row count changed' in APPLY
-    assert 'approval_request baseline changed' in APPLY
 
 
 def test_apply_only_updates_utilization_columns_on_pricing_case():
@@ -85,4 +103,5 @@ def test_verify_is_read_only_and_reports_states():
     assert 'PARTIALLY_POPULATED_REVIEW_REQUIRED' in VERIFY
     assert 'SUBMITTED_INTENTIONALLY_EXCLUDED' in VERIFY
     assert '@@TRANCOUNT' in VERIFY
+    assert 'salesforce_match_rows' in VERIFY
     _shared_eligibility_markers(VERIFY)

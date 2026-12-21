@@ -36,26 +36,19 @@ DECLARE @SubmittedExclusions TABLE (proposal_number nvarchar(64) NOT NULL PRIMAR
 INSERT INTO @SubmittedExclusions (proposal_number)
 VALUES (N'PT5A-2026-0012'), (N'PT5A-2026-0015');
 
-PRINT N'=== Five-demo Salesforce uniqueness (expect empty) ===';
-;WITH sf AS (
-    SELECT
-        UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), [Opportunity ID]))), N'')) AS opp_id_norm,
-        [Opportunity Type] AS salesforce_opportunity_type
-    FROM [sandbox_project-track].dbo.salesforce_opportunities
-),
-scoped AS (
-    SELECT
-        e.proposal_number,
-        COUNT_BIG(sf.opp_id_norm) OVER (PARTITION BY e.proposal_number) AS proposal_sf_match_count,
-        COUNT_BIG(pc.case_id) OVER (PARTITION BY e.proposal_number) AS pricing_case_match_count
-    FROM @Expected AS e
-    LEFT JOIN pt.pricing_case AS pc ON pc.proposal_number = e.proposal_number
-    LEFT JOIN sf
-        ON sf.opp_id_norm = UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), pc.opportunity_id))), N''))
-)
-SELECT DISTINCT proposal_number, proposal_sf_match_count, pricing_case_match_count
-FROM scoped
-WHERE proposal_sf_match_count <> 1 OR pricing_case_match_count <> 1;
+PRINT N'=== Five-demo proposal / Salesforce match counts (expect 1 / 1 each) ===';
+SELECT
+    e.proposal_number,
+    COUNT_BIG(DISTINCT pc.case_id) AS pricing_case_rows,
+    COUNT_BIG(DISTINCT CONVERT(nvarchar(4000), sf.[Opportunity ID])) AS salesforce_match_rows
+FROM @Expected AS e
+LEFT JOIN pt.pricing_case AS pc ON pc.proposal_number = e.proposal_number
+LEFT JOIN [sandbox_project-track].dbo.salesforce_opportunities AS sf
+    ON pc.case_id IS NOT NULL
+   AND UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), sf.[Opportunity ID]))), N''))
+    = UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), pc.opportunity_id))), N''))
+GROUP BY e.proposal_number
+ORDER BY e.proposal_number;
 
 ;WITH sf AS (
     SELECT

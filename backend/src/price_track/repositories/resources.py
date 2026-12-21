@@ -5,6 +5,30 @@ COLUMNS = ('draft_resource_id','draft_id','delivery_side','category_snapshot','r
            'original_cost_rate','original_price_rate','effective_cost_rate','effective_price_rate',
            'rate_source_ref','rate_currency','notes')
 
+INSERT_REQUIRED_NONEMPTY = frozenset(
+    {
+        'draft_resource_id',
+        'draft_id',
+        'delivery_side',
+        'role_ref',
+        'people',
+        'months',
+        'billability_pct',
+        'unused_capacity_covered',
+    }
+)
+
+
+def bind_params_for_insert(row: dict) -> dict:
+    """Every INSERT bind name in COLUMNS must be present; required business fields must be non-null."""
+    missing_keys = [c for c in COLUMNS if c not in row]
+    if missing_keys:
+        raise ValueError('Missing INSERT bind parameters: ' + ', '.join(missing_keys))
+    missing_required = [c for c in INSERT_REQUIRED_NONEMPTY if row.get(c) is None]
+    if missing_required:
+        raise ValueError('Missing required INSERT values: ' + ', '.join(missing_required))
+    return {c: row.get(c) for c in COLUMNS}
+
 class ResourceRepository:
     def __init__(self,session): self.session=session
     def draft(self,case_id,write=False):
@@ -25,7 +49,8 @@ class ResourceRepository:
         return self.session.execute(text('SELECT '+','.join(COLUMNS)+' FROM pt.draft_resource WHERE draft_id=:draft_id AND draft_resource_id=:resource_id'),
             {'draft_id':str(draft_id),'resource_id':str(resource_id)}).mappings().first()
     def insert(self,row):
-        self.session.execute(text('INSERT INTO pt.draft_resource ('+','.join(COLUMNS)+') VALUES ('+','.join(':'+c for c in COLUMNS)+')'),row)
+        params = bind_params_for_insert(row)
+        self.session.execute(text('INSERT INTO pt.draft_resource ('+','.join(COLUMNS)+') VALUES ('+','.join(':'+c for c in COLUMNS)+')'),params)
     def update(self,draft_id,resource_id,changes):
         if not changes:return
         assert set(changes) <= set(COLUMNS) - {'draft_resource_id', 'draft_id', 'original_cost_rate', 'original_price_rate'}

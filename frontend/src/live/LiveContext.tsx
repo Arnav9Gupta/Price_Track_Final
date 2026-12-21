@@ -145,6 +145,7 @@ export function LiveProvider({
   const oppIndexRef = useRef(new Map<string, ApiOpportunity>());
   const dialogResolver = useRef<((v: string) => void) | null>(null);
   const additionalSaveInFlight = useRef(false);
+  const workspaceSaveInFlight = useRef(false);
   const scenarioInFlight = useRef(false);
   const liveCaseBundleRef = useRef<LiveCaseBundle | null>(null);
   liveCaseBundleRef.current = liveCaseBundle;
@@ -784,6 +785,10 @@ export function LiveProvider({
       saveDraft: async () => {
         const caseId = ui.open?.id;
         if (!caseId) return;
+        if (workspaceSaveInFlight.current) {
+          toast('Save already in progress');
+          return;
+        }
         const work = uiRef.current.work;
         if (!work) {
           toast('Working draft not loaded');
@@ -792,12 +797,9 @@ export function LiveProvider({
         const resourceDirty = liveResourcesDirty(work, uiRef.current.persistedResourceSig);
         const acDirty = liveAdditionalCostsDirty(work, uiRef.current.additionalDraft);
         const ratesNeeded = workHasResolvableUnpersistedRates(work, dbRef.current);
+        workspaceSaveInFlight.current = true;
         try {
           if (resourceDirty || acDirty) {
-            if (!ratesNeeded) {
-              toast('Save draft first — workspace inputs are not fully persisted');
-              return;
-            }
             await ensureEditableWorkingDraft(caseId);
             const stagedOdc = uiRef.current.additionalDraft ?? work.odc;
             let catalog = liveCaseBundleRef.current?.additionalCostCatalog ?? [];
@@ -942,6 +944,8 @@ export function LiveProvider({
           }
         } catch (e) {
           toast(liveApiErrorMessage(e));
+        } finally {
+          workspaceSaveInFlight.current = false;
         }
       },
       createPricingRevision: async (sourceVersionNumber: number) => {
@@ -1056,6 +1060,12 @@ export function LiveProvider({
       saveWorkspaceDraft: async (work: WorkCopy, opts: { includeAdditionalCosts: boolean }) => {
         const caseId = ui.open?.id;
         if (!caseId) return;
+        if (workspaceSaveInFlight.current) {
+          toast('Save already in progress');
+          return;
+        }
+        workspaceSaveInFlight.current = true;
+        try {
         const resourceDirty = liveResourcesDirty(work, uiRef.current.persistedResourceSig);
         const acDirty =
           opts.includeAdditionalCosts &&
@@ -1254,6 +1264,9 @@ export function LiveProvider({
           } else {
             toast(liveApiErrorMessage(e));
           }
+        }
+        } finally {
+          workspaceSaveInFlight.current = false;
         }
       },
       saveAdditionalCosts: async (staged: OdcRow[]) => {

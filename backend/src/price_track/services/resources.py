@@ -62,7 +62,6 @@ def _merge_master_rate_provenance(session, stored: dict, changes: dict) -> dict:
     from price_track.calculations.master_cost_lookup import master_cost_per_hour, master_price_per_hour
 
     merged = dict(changes)
-    client_claimed_pricing_master = str(changes.get('rate_source_ref') or '').strip() == _PRICING_MASTER_REF
     merged.pop('rate_source_ref', None)
 
     rates_touched = bool(set(changes) & _RATE_PATCH_KEYS)
@@ -77,17 +76,15 @@ def _merge_master_rate_provenance(session, stored: dict, changes: dict) -> dict:
     cost_in = merged.get('effective_cost_rate', stored.get('effective_cost_rate'))
     price_in = merged.get('effective_price_rate', stored.get('effective_price_rate'))
 
-    def _clear_pricing_master_ref() -> None:
-        if stored.get('rate_source_ref') == _PRICING_MASTER_REF or client_claimed_pricing_master:
-            merged['rate_source_ref'] = None
+    def _manual_or_unmatched_provenance() -> dict:
+        merged['rate_source_ref'] = None
+        return merged
 
     if cost_in is None or price_in is None:
-        if rates_touched or class_touched:
-            _clear_pricing_master_ref()
-        return merged
+        return _manual_or_unmatched_provenance()
 
     if session is None or not hasattr(session, 'scalar'):
-        return merged
+        return _manual_or_unmatched_provenance()
 
     with resource_sql_phase_marker('resource_pricing_master_lookup'):
         master_cost = master_cost_per_hour(
@@ -105,9 +102,7 @@ def _merge_master_rate_provenance(session, stored: dict, changes: dict) -> dict:
             experience_snapshot=exp,
         )
     if master_cost is None or master_price is None:
-        if rates_touched or class_touched:
-            _clear_pricing_master_ref()
-        return merged
+        return _manual_or_unmatched_provenance()
 
     rates_match_master = _decimal_equal(cost_in, master_cost) and _decimal_equal(price_in, master_price)
     if rates_match_master:
@@ -116,9 +111,7 @@ def _merge_master_rate_provenance(session, stored: dict, changes: dict) -> dict:
             merged['location_type'] = (str(side or '').strip() or None) or stored.get('location_type')
         return merged
 
-    if rates_touched or class_touched:
-        _clear_pricing_master_ref()
-    return merged
+    return _manual_or_unmatched_provenance()
 
 
 def _effective_rate_only_patch(stored: dict, changes: dict) -> bool:
@@ -238,7 +231,8 @@ class ResourceService:
                         row,
                         draft_currency_code=draft_currency,
                     )
-                    client_rate_ref = row.pop('rate_source_ref', None)
+                    client_rate_ref = row.get('rate_source_ref')
+                    row['rate_source_ref'] = None
                     rate_changes = {
                         k: row.get(k) for k in _RATE_PATCH_KEYS if row.get(k) is not None
                     }
@@ -246,6 +240,8 @@ class ResourceService:
                         rate_changes['rate_source_ref'] = client_rate_ref
                     persistence_phase = 'resource_master_rate_provenance'
                     row.update(_merge_master_rate_provenance(self.session, row, rate_changes))
+                    if 'rate_source_ref' not in row:
+                        row['rate_source_ref'] = None
                     persistence_phase = 'resource_insert'
                     self.repo.insert(row)
                     result = row
@@ -284,6 +280,16 @@ class ResourceService:
             return FinancialGuard(self.session, self.principal).apply_resource_rows([result])[0]
         except HTTPException:
             raise
+        except ValueError:
+            _log.error(
+                'resource_insert_bind_invalid operation=%s case_id=%s resource_id=%s request_id=%s phase=%s',
+                op_name,
+                case_id,
+                resource_id,
+                request_id,
+                persistence_phase,
+            )
+            raise HTTPException(422, 'Resource insert payload is incomplete') from None
         except IntegrityError as exc:
             log_resource_persistence_failure(
                 _log,

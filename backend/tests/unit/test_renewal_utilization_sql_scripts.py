@@ -27,6 +27,9 @@ def test_preview_reports_triggers_and_shared_eligibility():
     assert 'SUBMITTED_INTENTIONALLY_EXCLUDED' in PREVIEW
     assert 'PROTECTED_VERSION_SUBMITTED_OR_APPROVED' in PREVIEW
     assert 'salesforce_match_rows' in PREVIEW
+    assert 'COUNT_BIG(sf.[Opportunity ID])' in PREVIEW
+    assert 'COUNT_BIG(DISTINCT CONVERT(nvarchar(4000), sf.[Opportunity ID]))' not in PREVIEW
+    assert 'COUNT_BIG(DISTINCT CONVERT(nvarchar(4000), sf.[Opportunity ID]))' not in VERIFY
     _shared_eligibility_markers(PREVIEW)
 
 
@@ -70,7 +73,7 @@ def test_apply_baseline_comparisons_are_scoped_to_locked_targets():
     assert 'FULL OUTER JOIN pt.approval_request' not in APPLY
     assert 'INNER JOIN @LockedTargets AS lt ON lt.case_id = pv.case_id' in APPLY
     assert 'scenario_result financial baseline changed in target scope' in APPLY
-    assert 'FROM @SrBaseline' in APPLY
+    assert 'FROM #SrBaseline' in APPLY
     assert 'sr.total_cost' in APPLY
     assert 'EXCEPT' in APPLY
     assert 'approval_step baseline changed in target scope' in APPLY
@@ -95,6 +98,72 @@ def test_apply_only_updates_utilization_columns_on_pricing_case():
     assert 'UPDATE pt.working_draft' not in APPLY
     assert 'UPDATE pt.pricing_version' not in APPLY
     assert 'UPDATE pt.approval_request' not in APPLY
+
+
+def test_scripts_reject_invalid_boolean_is_null_inequality():
+    for text in (PREVIEW, APPLY, VERIFY):
+        assert 'IS NULL) <>' not in text
+        assert 'IS NULL) !=' not in text
+        assert '(j.current_prior_sow_weekly_hours IS NULL) <>' not in text
+        assert '(prior_sow_weekly_hours IS NULL) <> (actual_weekly_hours IS NULL)' not in text
+
+
+def test_partial_null_detection_is_sql_server_compatible():
+    preview_partial = (
+        'j.current_prior_sow_weekly_hours IS NULL\n'
+        '            AND j.current_actual_weekly_hours IS NOT NULL'
+    )
+    verify_partial = (
+        'prior_sow_weekly_hours IS NULL\n'
+        '            AND actual_weekly_hours IS NOT NULL'
+    )
+    assert preview_partial in PREVIEW
+    assert 'j.current_prior_sow_weekly_hours IS NOT NULL' in PREVIEW
+    assert 'j.current_actual_weekly_hours IS NULL' in PREVIEW
+    assert verify_partial in VERIFY
+    assert 'prior_sow_weekly_hours IS NOT NULL' in VERIFY
+    assert 'actual_weekly_hours IS NULL' in VERIFY
+
+
+def test_null_case_and_draft_status_are_explicit():
+    assert 'j.case_status IS NULL OR j.case_status <> N\'Draft\'' in PREVIEW
+    assert 'j.draft_status IS NULL OR j.draft_status <> N\'Editable\'' in PREVIEW
+    assert 'case_status IS NULL OR case_status <> N\'Draft\'' in VERIFY
+    assert 'draft_status IS NULL OR draft_status <> N\'Editable\'' in VERIFY
+
+
+def test_apply_baselines_are_schema_derived_temp_tables():
+    for marker in (
+        'SELECT TOP (0)',
+        'INTO #DrBaseline',
+        'INTO #ResBaseline',
+        'INTO #VfrBaseline',
+        'INTO #SrBaseline',
+        'INTO #DacBaseline',
+        'INTO #WdBaseline',
+        'INTO #SacBaseline',
+        'INTO #PvBaseline',
+    ):
+        assert marker in APPLY
+    assert 'effective_cost_rate decimal(19, 4)' not in APPLY
+    assert 'original_cost_rate decimal(19, 4)' not in APPLY
+
+
+def test_apply_dry_run_reports_rollback_status():
+    assert "N'DRY_RUN_ROLLED_BACK'" in APPLY
+    assert 'rows_tested' in APPLY
+    assert 'pc.contract_end_date' in APPLY
+    assert 'FROM @DemoUtilization AS d' in APPLY.split("N'DRY_RUN_ROLLED_BACK'", 1)[1]
+
+
+def test_submitted_exclusions_remain_out_of_update_scope():
+    assert "N'PT5A-2026-0012'" in APPLY
+    assert "N'PT5A-2026-0015'" in APPLY
+    insert_targets = APPLY.split('INSERT INTO @Targets', 1)[1].split('DECLARE @EligibleTargetCount', 1)[0]
+    assert "N'PT5A-2026-0012'" not in insert_targets
+    assert '@SubmittedExclusions' in APPLY
+    assert 'SUBMITTED_INTENTIONALLY_EXCLUDED' in PREVIEW
+    assert 'SUBMITTED_INTENTIONALLY_EXCLUDED' in VERIFY
 
 
 def test_verify_is_read_only_and_reports_states():

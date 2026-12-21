@@ -37,7 +37,13 @@ export async function syncResourceWork(caseId: string, work: WorkCopy, db?: AppD
         continue;
       }
       if (!isPersistedResourceId(row.id)) {
-        await createResource(caseId, rowToCreatePayload(row, side, db));
+        const created = (await createResource(caseId, rowToCreatePayload(row, side, db))) as {
+          draft_resource_id?: string;
+        };
+        const createdId = created?.draft_resource_id;
+        if (typeof createdId === 'string' && isPersistedResourceId(createdId)) {
+          row.id = createdId;
+        }
       } else {
         await patchResource(caseId, row.id, rowToPatchPayload(row, side, db));
       }

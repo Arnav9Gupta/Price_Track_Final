@@ -325,6 +325,93 @@ def approval_sql_phase(logger: logging.Logger, phase: str, case_id: Any, session
 workspace_sql_phase = approval_sql_phase
 
 
+@contextmanager
+def sql_phase_marker(phase: str):
+    """Record the active persistence phase without logging or intercepting errors."""
+    token = _approval_sql_phase.set(phase)
+    try:
+        yield
+    finally:
+        _approval_sql_phase.reset(token)
+
+
+resource_sql_phase_marker = sql_phase_marker
+
+
+def log_resource_persistence_failure(
+    logger: logging.Logger,
+    *,
+    operation: str,
+    case_id: Any,
+    session,
+    exc: BaseException,
+    resource_id: Any = None,
+    request_id: Any = None,
+    persistence_phase: str | None = None,
+    transaction_committed: bool = False,
+) -> None:
+    """Sanitized resource create/update/delete SQL diagnostics (generic HTTP responses unchanged)."""
+    from sqlalchemy.exc import IntegrityError
+
+    phase = persistence_phase or current_approval_sql_phase() or 'resource_unknown'
+    if isinstance(exc, IntegrityError):
+        log_submission_integrity_failure(
+            logger,
+            case_id=case_id,
+            session=session,
+            exc=exc,
+            stage=phase,
+        )
+    elif isinstance(exc, SQLAlchemyError):
+        log_sqlalchemy_failure(
+            logger,
+            operation=operation,
+            case_id=case_id,
+            session=session,
+            exc=exc,
+            request_id=request_id,
+            stage=phase,
+        )
+    details: dict[str, Any]
+    if isinstance(exc, SQLAlchemyError):
+        details = sqlalchemy_error_details(exc)
+    else:
+        details = integrity_error_details(exc) or {
+            'exc_type': type(exc).__name__,
+            'message': str(exc)[:500],
+        }
+    txn = session_transaction_state(session) if session is not None else {}
+    tx_depth = _price_tx_depth(session)
+    logger.error(
+        'resource_sql_failure operation=%s persistence_phase=%s case_id=%s resource_id=%s request_id=%s '
+        'database=%s exc_type=%s sqlstate=%s native_error=%s in_transaction=%s price_tx_depth=%s '
+        'transaction_committed=%s message=%s',
+        operation,
+        phase,
+        case_id,
+        resource_id,
+        request_id,
+        active_database_name(session),
+        details.get('exc_type'),
+        details.get('sqlstate'),
+        details.get('native_error'),
+        txn.get('in_transaction'),
+        tx_depth,
+        transaction_committed,
+        details.get('message'),
+    )
+    formatted = ''.join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    if _CONN_HINT.search(formatted):
+        formatted = 'Traceback redacted (possible connection metadata)'
+    logger.error(
+        'resource_sql_failure_trace operation=%s request_id=%s persistence_phase=%s\n%s',
+        operation,
+        request_id,
+        phase,
+        formatted,
+    )
+
+
 def log_submission_integrity_failure(
     logger: logging.Logger,
     *,

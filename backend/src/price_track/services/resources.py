@@ -1,3 +1,4 @@
+import logging
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -5,6 +6,10 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from price_track.db.transactions import price_transaction
+from price_track.diagnostics.approval_sql import (
+    log_resource_persistence_failure,
+    resource_sql_phase_marker,
+)
 from price_track.policies.resource_rate_currency import backfill_usd_rate_currency_for_working_draft
 from price_track.repositories.resources import ResourceRepository, COLUMNS
 from price_track.services.case_access import CaseAccessContext, CaseAccessService
@@ -31,6 +36,7 @@ _CLASSIFICATION_PATCH_KEYS = frozenset(
     {'delivery_side', 'category_snapshot', 'role_ref', 'experience_snapshot'},
 )
 _PRICING_MASTER_REF = 'Pricing Master'
+_log = logging.getLogger('price_track.resources')
 
 
 def _decimal_equal(left, right) -> bool:
@@ -83,20 +89,21 @@ def _merge_master_rate_provenance(session, stored: dict, changes: dict) -> dict:
     if session is None or not hasattr(session, 'scalar'):
         return merged
 
-    master_cost = master_cost_per_hour(
-        session,
-        delivery_side=side,
-        category_snapshot=cat,
-        role_ref=role,
-        experience_snapshot=exp,
-    )
-    master_price = master_price_per_hour(
-        session,
-        delivery_side=side,
-        category_snapshot=cat,
-        role_ref=role,
-        experience_snapshot=exp,
-    )
+    with resource_sql_phase_marker('resource_pricing_master_lookup'):
+        master_cost = master_cost_per_hour(
+            session,
+            delivery_side=side,
+            category_snapshot=cat,
+            role_ref=role,
+            experience_snapshot=exp,
+        )
+        master_price = master_price_per_hour(
+            session,
+            delivery_side=side,
+            category_snapshot=cat,
+            role_ref=role,
+            experience_snapshot=exp,
+        )
     if master_cost is None or master_price is None:
         if rates_touched or class_touched:
             _clear_pricing_master_ref()
@@ -195,24 +202,38 @@ class ResourceService:
             return
         self.case_access.authorize(ctx, write=True)
 
-    def mutate(self,case_id,operation,resource_id=None,payload=None):
+    def mutate(
+        self,
+        case_id,
+        operation,
+        resource_id=None,
+        payload=None,
+        *,
+        request_id=None,
+    ):
+        op_name = f'resource_{operation}'
+        result = None
+        transaction_committed = False
+        persistence_phase = 'resource_begin'
         try:
             with price_transaction(self.session):
-                draft_row=self.repo.draft(case_id,True)
+                persistence_phase = 'resource_working_draft_resolve'
+                draft_row = self.repo.draft(case_id, True)
                 if not draft_row:
-                    raise HTTPException(404,'Working Draft not found')
-                ctx=CaseAccessContext(
+                    raise HTTPException(404, 'Working Draft not found')
+                ctx = CaseAccessContext(
                     case_id=UUID(str(case_id)),
                     created_by=UUID(str(draft_row['created_by'])),
                     draft_id=UUID(str(draft_row['draft_id'])),
                     draft_status=draft_row['draft_status'],
                 )
-                draft=draft_row['draft_id']
+                draft = draft_row['draft_id']
                 draft_currency = draft_row.get('currency_code')
-                if operation=='create':
+                if operation == 'create':
+                    persistence_phase = 'resource_authorization'
                     self._authorize_resource_write(ctx, operation, None, None)
-                    row={c:None for c in COLUMNS}
-                    row.update(payload.model_dump(),draft_resource_id=str(uuid4()),draft_id=str(draft))
+                    row = {c: None for c in COLUMNS}
+                    row.update(payload.model_dump(), draft_resource_id=str(uuid4()), draft_id=str(draft))
                     backfill_usd_rate_currency_for_working_draft(
                         row,
                         draft_currency_code=draft_currency,
@@ -223,29 +244,85 @@ class ResourceService:
                     }
                     if client_rate_ref is not None:
                         rate_changes['rate_source_ref'] = client_rate_ref
+                    persistence_phase = 'resource_master_rate_provenance'
                     row.update(_merge_master_rate_provenance(self.session, row, rate_changes))
-                    self.repo.insert(row);result=row
+                    persistence_phase = 'resource_insert'
+                    self.repo.insert(row)
+                    result = row
                 else:
-                    old=dict(self.require_resource(draft,resource_id))
-                    if operation=='update':
-                        changes=payload.model_dump(exclude_unset=True)
+                    if operation == 'update':
+                        persistence_phase = 'resource_existing_load'
+                        old = dict(self.require_resource(draft, resource_id))
+                        changes = payload.model_dump(exclude_unset=True)
                         backfill_usd_rate_currency_for_working_draft(
                             changes,
                             draft_currency_code=draft_currency,
                             stored=old,
                         )
+                        persistence_phase = 'resource_master_rate_provenance'
                         changes = _merge_master_rate_provenance(self.session, old, changes)
+                        persistence_phase = 'resource_authorization'
                         self._authorize_resource_write(ctx, operation, old, changes)
-                        self.repo.update(draft,resource_id,changes);result=old|changes
+                        persistence_phase = 'resource_update'
+                        self.repo.update(draft, resource_id, changes)
+                        result = old | changes
                     else:
+                        persistence_phase = 'resource_authorization'
                         self._authorize_resource_write(ctx, operation, None, None)
-                        self.repo.delete(draft,resource_id);result=None
+                        persistence_phase = 'resource_delete'
+                        self.repo.delete(draft, resource_id)
+                        result = None
+                persistence_phase = 'resource_working_draft_touch'
                 self.repo.touch(draft)
+                persistence_phase = 'resource_transaction_commit'
+            transaction_committed = True
             if result is None:
                 return result
             from price_track.security.financial_guard import FinancialGuard
+
+            persistence_phase = 'resource_financial_guard'
             return FinancialGuard(self.session, self.principal).apply_resource_rows([result])[0]
-        except IntegrityError:
-            raise HTTPException(409,'Resource operation conflicts with related records') from None
-        except SQLAlchemyError:
-            raise HTTPException(503,'Resource database operation unavailable') from None
+        except HTTPException:
+            raise
+        except IntegrityError as exc:
+            log_resource_persistence_failure(
+                _log,
+                operation=op_name,
+                case_id=case_id,
+                resource_id=resource_id,
+                session=self.session,
+                exc=exc,
+                request_id=request_id,
+                persistence_phase=persistence_phase,
+                transaction_committed=transaction_committed,
+            )
+            _log.warning(
+                'Failed resource operation (integrity). operation=%s case_id=%s resource_id=%s request_id=%s phase=%s',
+                op_name,
+                case_id,
+                resource_id,
+                request_id,
+                persistence_phase,
+            )
+            raise HTTPException(409, 'Resource operation conflicts with related records') from None
+        except SQLAlchemyError as exc:
+            log_resource_persistence_failure(
+                _log,
+                operation=op_name,
+                case_id=case_id,
+                resource_id=resource_id,
+                session=self.session,
+                exc=exc,
+                request_id=request_id,
+                persistence_phase=persistence_phase,
+                transaction_committed=transaction_committed,
+            )
+            _log.error(
+                'Failed resource operation. operation=%s case_id=%s resource_id=%s request_id=%s phase=%s',
+                op_name,
+                case_id,
+                resource_id,
+                request_id,
+                persistence_phase,
+            )
+            raise HTTPException(503, 'Resource database operation unavailable') from None

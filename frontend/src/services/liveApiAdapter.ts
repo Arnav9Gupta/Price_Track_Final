@@ -210,10 +210,18 @@ export async function fetchDraftRevision(caseId: string) {
   return api(`/pricing-cases/${caseId}/draft/revision`);
 }
 
-export async function saveDraftRevision(caseId: string, expectedRevision: string) {
+export async function saveDraftRevision(
+  caseId: string,
+  expectedRevision: string,
+  extras?: { bench_loading_pct?: string | null },
+) {
+  const body: Record<string, unknown> = { expected_revision: expectedRevision };
+  if (extras?.bench_loading_pct != null && extras.bench_loading_pct !== '') {
+    body.bench_loading_pct = extras.bench_loading_pct;
+  }
   return api(`/pricing-cases/${caseId}/draft/save`, {
     method: 'POST',
-    body: JSON.stringify({ expected_revision: expectedRevision }),
+    body: JSON.stringify(body),
   });
 }
 

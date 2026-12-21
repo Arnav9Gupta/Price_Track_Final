@@ -50,6 +50,7 @@ def financial_calculate_staged(
         return _financial_service(request, session, principal).calculate_staged(
             case_id,
             hours_per_month=body.hours_per_month,
+            bench_loading_pct=body.bench_loading_pct,
             resource_lines=lines,
             request_id=getattr(request.state, 'request_id', None),
         )

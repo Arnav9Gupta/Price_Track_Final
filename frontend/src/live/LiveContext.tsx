@@ -51,8 +51,11 @@ import { mapVersionSnapshotFinancial, mapVersionSnapshotToWork, type ApiVersionS
 import {
   liveAdditionalCostsDirty,
   liveWorkspacePending,
+  liveWorkspacePendingExcludingBench,
   liveResourcesDirty,
 } from './liveWorkspaceDomains';
+import { mergeUnsavedBenchAfterHydrate } from './liveHydrationWork';
+import { benchUiPercentToApiFraction } from './liveBenchAssumptions';
 import { additionalCostsPending } from '../domain/odc';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
@@ -563,6 +566,11 @@ export function LiveProvider({
       const epoch = personaEpochRef.current;
       if (stalePersona(epoch)) return false;
       const previousOpen = uiRef.current.open?.id === id ? uiRef.current.open.v : null;
+      const priorWork = uiRef.current.open?.id === id ? uiRef.current.work : null;
+      const priorDirty =
+        Boolean(priorWork) &&
+        (uiRef.current.dirty ||
+          liveResourcesDirty(priorWork, uiRef.current.persistedResourceSig));
       logWorkingDraftDiag('hydrate_start', {
         caseId: id,
         selectedVersion: previousOpen,
@@ -609,13 +617,15 @@ export function LiveProvider({
         setLiveCaseHydrateError(null);
         const c = pricingCase;
         const v = viewVersion(c, { id, v: openN });
-        const work = openCaseWork(c, v);
-        const baseline = captureResourceBaseline(work);
+        const hydratedWork = openCaseWork(c, v);
+        const work = mergeUnsavedBenchAfterHydrate(priorWork, hydratedWork, priorDirty);
+        const baseline = captureResourceBaseline(hydratedWork);
+        const dirtyAfter = liveResourcesDirty(work, baseline);
         setUi((prev) => ({
           navStack: prev.open ? prev.navStack : [...prev.navStack, snapshotNav(prev)],
           open: { id, v: openN, an: anchor },
           work,
-          dirty: false,
+          dirty: dirtyAfter,
           persistedResourceSig: baseline,
           serverResourceBaselineSig: baseline,
           liveWorkingStash: null,
@@ -860,7 +870,7 @@ export function LiveProvider({
             return;
           }
           if (
-            liveWorkspacePending(
+            liveWorkspacePendingExcludingBench(
               freshWork,
               uiRef.current.persistedResourceSig,
               uiRef.current.additionalDraft,
@@ -876,7 +886,9 @@ export function LiveProvider({
             bundle: liveCaseBundleRef.current,
             selectedVersion: uiRef.current.open?.v ?? null,
           });
-          const saved = (await saveDraftRevision(caseId, revAfterRates)) as {
+          const saved = (await saveDraftRevision(caseId, revAfterRates, {
+            bench_loading_pct: benchUiPercentToApiFraction(freshWork.bench),
+          })) as {
             saved_revision?: string;
             saved_at?: string;
             saved_calculation?: {
@@ -1148,7 +1160,7 @@ export function LiveProvider({
             if (!revNow || bundleNow?.draftStatus !== 'Editable') return false;
             if (bundleNow.savedRevision === revNow) return false;
             if (
-              liveWorkspacePending(
+              liveWorkspacePendingExcludingBench(
                 uiRef.current.work,
                 uiRef.current.persistedResourceSig,
                 uiRef.current.additionalDraft,
@@ -1157,7 +1169,9 @@ export function LiveProvider({
             ) {
               return false;
             }
-            const saved = (await saveDraftRevision(caseId, revNow)) as {
+            const saved = (await saveDraftRevision(caseId, revNow, {
+              bench_loading_pct: benchUiPercentToApiFraction(uiRef.current.work?.bench),
+            })) as {
               saved_revision?: string;
               saved_at?: string;
               saved_calculation?: Record<string, unknown> | null;

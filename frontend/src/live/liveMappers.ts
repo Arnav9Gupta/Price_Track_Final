@@ -1,6 +1,7 @@
 import { odcDefaults } from '../domain/odc';
 import { mapAdditionalCostsWithCatalog } from './liveAdditionalCostCatalog';
 import { assemblePricingVersions } from './liveVersionLifecycle';
+import { benchApiFractionToUiPercent } from './liveBenchAssumptions';
 import { normalizeLiveExperience } from './liveResourceOptions';
 import { mapSalesforceOpportunityTypeToRateCard } from './liveRateCardType';
 import type { OdcRow, PricingCase, ResourceRow, Version } from '../domain/types';
@@ -249,6 +250,7 @@ export function enrichCaseFromWorkspace(
     draftStatus?: string | null;
     backendLogicalWorkingVersion?: number | null;
     caseEvents?: { event_type?: string; details_json?: string | Record<string, unknown> }[] | null;
+    benchLoadingPct?: unknown;
   },
 ): PricingCase {
   const on = input.on.map(mapResourceRow);
@@ -261,6 +263,7 @@ export function enrichCaseFromWorkspace(
     on,
     off,
     costs,
+    bench: benchApiFractionToUiPercent(input.benchLoadingPct),
     financial: input.financial,
     caseEvents: input.caseEvents ?? null,
   });

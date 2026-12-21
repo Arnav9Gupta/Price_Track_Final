@@ -16,6 +16,7 @@ export type LiveFinancialView = {
   chargeableUnusedCost: number | null;
   onshoreResourceCost: number | null;
   offshoreResourceCost: number | null;
+  savedAdditionalCost: number | null;
   onshoreRevenue: number | null;
   offshoreRevenue: number | null;
   projectedOnshoreGm: number | null;
@@ -57,6 +58,7 @@ export function parseLiveFinancial(raw: Record<string, unknown> | null | undefin
     chargeableUnusedCost: num(row.provisional_chargeable_unused_cost),
     onshoreResourceCost: regionMoney(regions, 'Onshore', 'resource_cost'),
     offshoreResourceCost: regionMoney(regions, 'Offshore', 'resource_cost'),
+    savedAdditionalCost: num(row.saved_additional_cost),
     onshoreRevenue: regionMoney(regions, 'Onshore', 'revenue'),
     offshoreRevenue: regionMoney(regions, 'Offshore', 'revenue'),
     projectedOnshoreGm: num(row.projected_onshore_gm_pct),

@@ -114,22 +114,22 @@ def test_partial_null_detection_is_sql_server_compatible():
         '            AND j.current_actual_weekly_hours IS NOT NULL'
     )
     verify_partial = (
-        'prior_sow_weekly_hours IS NULL\n'
-        '            AND actual_weekly_hours IS NOT NULL'
+        'j.prior_sow_weekly_hours IS NULL\n'
+        '            AND j.actual_weekly_hours IS NOT NULL'
     )
     assert preview_partial in PREVIEW
     assert 'j.current_prior_sow_weekly_hours IS NOT NULL' in PREVIEW
     assert 'j.current_actual_weekly_hours IS NULL' in PREVIEW
     assert verify_partial in VERIFY
-    assert 'prior_sow_weekly_hours IS NOT NULL' in VERIFY
-    assert 'actual_weekly_hours IS NULL' in VERIFY
+    assert 'j.prior_sow_weekly_hours IS NOT NULL' in VERIFY
+    assert 'j.actual_weekly_hours IS NULL' in VERIFY
 
 
 def test_null_case_and_draft_status_are_explicit():
     assert 'j.case_status IS NULL OR j.case_status <> N\'Draft\'' in PREVIEW
     assert 'j.draft_status IS NULL OR j.draft_status <> N\'Editable\'' in PREVIEW
-    assert 'case_status IS NULL OR case_status <> N\'Draft\'' in VERIFY
-    assert 'draft_status IS NULL OR draft_status <> N\'Editable\'' in VERIFY
+    assert 'j.case_status IS NULL OR j.case_status <> N\'Draft\'' in VERIFY
+    assert 'j.draft_status IS NULL OR j.draft_status <> N\'Editable\'' in VERIFY
 
 
 def test_apply_baselines_are_schema_derived_temp_tables():
@@ -164,6 +164,23 @@ def test_submitted_exclusions_remain_out_of_update_scope():
     assert '@SubmittedExclusions' in APPLY
     assert 'SUBMITTED_INTENTIONALLY_EXCLUDED' in PREVIEW
     assert 'SUBMITTED_INTENTIONALLY_EXCLUDED' in VERIFY
+
+
+def test_verify_final_select_qualifies_proposal_number():
+    final = VERIFY.split('FROM joined AS j', 1)[0].rsplit('SELECT', 1)[-1]
+    assert 'j.proposal_number' in final
+    assert 'se.proposal_number' in VERIFY
+    assert '\n    proposal_number,' not in final
+
+
+def test_verify_submitted_exclusion_requires_null_utilization():
+    assert 'SUBMITTED_INTENTIONALLY_EXCLUDED' in VERIFY
+    assert 'j.prior_sow_weekly_hours IS NULL' in VERIFY
+    assert 'j.actual_weekly_hours IS NULL' in VERIFY
+    assert 'SUBMITTED_EXCLUSION_UTILIZATION_NOT_NULL' in VERIFY
+    excluded_when = VERIFY.split('WHEN se.proposal_number IS NOT NULL', 1)[1].split('THEN N\'SUBMITTED_INTENTIONALLY_EXCLUDED\'', 1)[0]
+    assert 'j.prior_sow_weekly_hours IS NULL' in excluded_when
+    assert 'j.actual_weekly_hours IS NULL' in excluded_when
 
 
 def test_verify_is_read_only_and_reports_states():

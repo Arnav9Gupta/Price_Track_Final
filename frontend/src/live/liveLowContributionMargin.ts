@@ -36,21 +36,21 @@ export function resolveWorkspaceOverallCm(
 }
 
 /**
- * Same Overall CM as Financial Summary warning: current workspace totals first,
- * then optional API provisional CM only when workspace CM is unavailable.
+ * Live Overall CM for warnings: authoritative backend preview only.
+ * Does not fall back to prototype workspace totals in Live mode.
  */
 export function resolveLiveOverallCmForWarning(
-  c: PricingCase,
-  v: Version,
-  work: WorkCopy,
-  db: AppDatabase | undefined,
+  _c: PricingCase,
+  _v: Version,
+  _work: WorkCopy,
+  _db: AppDatabase | undefined,
   apiFinancial?: Record<string, unknown> | null,
 ): number | null {
-  const fromWorkspace = resolveWorkspaceOverallCm(c, v, work, db);
-  if (fromWorkspace != null) return fromWorkspace;
   const fin = parseLiveFinancial(apiFinancial ?? null);
-  if (fin?.provisionalCm == null) return null;
-  return normalizeOverallCmFraction(fin.provisionalCm);
+  if (!fin || fin.status === 'blocked') return null;
+  const cm = fin.provisionalCm ?? fin.cm;
+  if (cm == null) return null;
+  return normalizeOverallCmFraction(cm);
 }
 
 export function resolveSavedOverallCm(savedFinancial: Record<string, unknown> | null | undefined): number | null {

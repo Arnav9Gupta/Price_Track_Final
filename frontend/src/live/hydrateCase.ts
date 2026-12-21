@@ -51,6 +51,7 @@ import {
 } from './liveVersionLifecycle';
 import { applyLiveApprovalState, approvalDetailFromVersionDetail, pendingRequestId } from './liveApprovalRoute';
 import { applyApprovedQuotesToCase, type ApprovedQuotesPayload } from './liveApprovedQuote';
+import { benchApiFractionToUiPercent } from './liveBenchAssumptions';
 
 function pickPendingApprovalDetail(
   details: Record<number, VersionApprovalDetail | null>,
@@ -160,7 +161,9 @@ export async function hydratePricingCase(
   const draftEarly = draftRevision as {
     draft_status?: string;
     logical_working_version_number?: number | null;
+    bench_loading_pct?: unknown;
   } | null;
+  const benchUi = benchApiFractionToUiPercent(draftEarly?.bench_loading_pct);
   const caseEventsList = Array.isArray((caseEventsRaw as { events?: unknown[] } | null)?.events)
     ? ((caseEventsRaw as { events: unknown[] }).events as Record<string, unknown>[])
     : [];
@@ -176,6 +179,7 @@ export async function hydratePricingCase(
     draftStatus: draftStatusEarly,
     backendLogicalWorkingVersion: backendLogicalEarly,
     caseEvents: caseEventsList,
+    benchLoadingPct: draftEarly?.bench_loading_pct,
   });
   pricingCase = syncPricingCaseWorkingVersions(pricingCase, {
     draftStatus: draftStatusEarly,
@@ -184,6 +188,7 @@ export async function hydratePricingCase(
     on,
     off,
     costs,
+    bench: benchUi,
   });
   const colaBody = versionColaRaw as { snapshots?: ApiVersionColaSnapshot[] } | null;
   const snapshots = Array.isArray(colaBody?.snapshots) ? colaBody.snapshots : [];
@@ -260,6 +265,7 @@ export async function hydratePricingCase(
     on,
     off,
     costs,
+    bench: benchUi,
   });
   const authoritativeLogical = resolveAuthoritativeLogicalWorkingVersion({
     draftStatus,
@@ -324,6 +330,7 @@ export async function hydratePricingCase(
     on,
     off,
     costs,
+    bench: benchUi,
   });
   const finalLogical = resolveAuthoritativeLogicalWorkingVersion({
     draftStatus,

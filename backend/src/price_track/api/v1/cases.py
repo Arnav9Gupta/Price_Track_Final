@@ -59,6 +59,7 @@ def save_draft(case_id: UUID,payload: SaveDraftRequest,request: Request,
         case_id,
         payload.expected_revision,
         request_id=getattr(request.state, 'request_id', None),
+        bench_loading_pct=payload.bench_loading_pct,
     )
 
 @router.post('/pricing-cases/{case_id}/draft/reopen', response_model=WorkingDraftReopenResult)

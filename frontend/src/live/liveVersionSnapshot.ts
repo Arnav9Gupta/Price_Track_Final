@@ -1,6 +1,7 @@
 import type { WorkCopy } from '../domain/types';
 import { mapAdditionalCosts, mapResourceRow } from './liveMappers';
 import type { ApiAdditionalCost } from './apiTypes';
+import { benchApiFractionToUiPercent } from './liveBenchAssumptions';
 
 export type ApiVersionSnapshot = {
   version_number: number;
@@ -10,6 +11,7 @@ export type ApiVersionSnapshot = {
   additional_costs?: unknown[];
   provisional_result?: { preview_json?: string | Record<string, unknown> | null } | null;
   financial_result?: Record<string, unknown> | null;
+  assumptions?: { bench_loading_pct?: unknown } | null;
 };
 
 function versionResourceToApiRow(row: Record<string, unknown>) {
@@ -55,10 +57,16 @@ export function mapVersionSnapshotToWork(snapshot: ApiVersionSnapshot): WorkCopy
       }))
     : [];
   const odc = mapAdditionalCosts(costRows as ApiAdditionalCost[]);
+  const capturedBench =
+    snapshot.assumptions?.bench_loading_pct ??
+    (snapshot.financial_result as { bench_loading_pct?: unknown } | null)?.bench_loading_pct ??
+    (typeof snapshot.provisional_result?.preview_json === 'object'
+      ? (snapshot.provisional_result.preview_json as { bench_loading_pct?: unknown } | null)?.bench_loading_pct
+      : undefined);
   return {
     on,
     off,
-    bench: 0,
+    bench: benchApiFractionToUiPercent(capturedBench),
     odc,
     legacyODC: false,
     legacyAdditionalCost: 0,

@@ -1,5 +1,6 @@
 import type { AppDatabase, WorkCopy } from '../domain/types';
 import { isPersistedResourceId, rowToCreatePayload, validateResourceRow } from './liveResourcePayload';
+import { benchUiPercentToApiFraction } from './liveBenchAssumptions';
 
 export function buildFinancialCalculateBody(
   work: WorkCopy,
@@ -21,5 +22,7 @@ export function buildFinancialCalculateBody(
   if (hoursPerMonth != null && Number.isFinite(Number(hoursPerMonth))) {
     body.hours_per_month = String(hoursPerMonth);
   }
+  const benchFraction = benchUiPercentToApiFraction(work.bench);
+  if (benchFraction != null) body.bench_loading_pct = benchFraction;
   return body;
 }

@@ -8,13 +8,14 @@ import { displayMoney } from '../../live/liveDisplay';
 import { costOk, revOk } from '../../domain/permissions';
 import { workSig } from '../../domain/scenario';
 import type { AppDataMode } from '../../context/AppDataContext';
-import { formatLiveCm, formatLiveMoney, parseLiveFinancial } from '../../live/liveFinancial';
+import { formatLiveMoney, parseLiveFinancial } from '../../live/liveFinancial';
 import { formatLiveSavedCalculation } from '../../live/liveSavedCalculation';
 import { financialSummaryLiveCmState } from '../../live/liveFinancialSummaryCmDisplay';
 import {
   LOW_OVERALL_CM_WARNING,
   resolveLiveOverallCmForWarning,
 } from '../../live/liveLowContributionMargin';
+import { resolveLiveWorkspaceFinancialDisplay } from '../../live/liveWorkspaceFinancialDisplay';
 import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../../domain/types';
 
 const CM_WARN_ICON = (
@@ -70,6 +71,12 @@ export function FinancialSummary({
   approvedQuote?: number | null;
 }) {
   const liveFin = mode === 'live' ? parseLiveFinancial(apiFinancial ?? null) : null;
+  const liveDisplay = resolveLiveWorkspaceFinancialDisplay({
+    mode,
+    user,
+    db,
+    apiFinancial,
+  });
   const permissionBlockers =
     liveFin?.blockers.filter((b) => /financial permission/i.test(b)) ?? [];
   const t = isRenewal(c)
@@ -80,6 +87,11 @@ export function FinancialSummary({
   const why = t.rows ? 'Complete all rows and resolve missing rates' : 'Add resource rows';
   const stale = v.savedSig != null && workSig(work) !== versionSig({ on: work.on, off: work.off, bench: work.bench, odc: work.odc });
   const restricted = <span className="rs">Restricted</span>;
+  const liveAuthoritative =
+    mode === 'live' && liveDisplay != null && liveDisplay.source !== 'restricted';
+  const liveTotalsReady =
+    liveAuthoritative &&
+    (liveDisplay.source === 'workspace_preview' || liveDisplay.source === 'historical');
   const projectedOn = `${Math.round(VALUE_POLICY.onshoreExpectedGM * 100)}%`;
   const projectedOff = `${Math.round(VALUE_POLICY.offshoreExpectedGM * 100)}%`;
   const coveragePending = [...work.on, ...work.off].some(
@@ -93,35 +105,23 @@ export function FinancialSummary({
           ? 'Saved with incomplete inputs (unavailable)'
           : `Revenue ${money(v.savedRes.rev)}${cost && v.savedRes.cm != null ? ` · CM ${pc(v.savedRes.cm)}` : ''} · saved ${fT(v.savedRes.ts)}`
         : 'Not saved yet';
-  const preferEngineTotals =
-    mode === 'live' &&
-    liveFin != null &&
-    (liveFin.provisionalRevenue != null ||
-      liveFin.totalRevenue != null ||
-      (liveFin.blockers.length > 0 && !permissionBlockers.length));
-  const useClientTotals = mode === 'live' && cost && !preferEngineTotals;
-  const engineRevenue = liveFin?.provisionalRevenue ?? liveFin?.totalRevenue ?? null;
+  const useClientTotals = mode !== 'live';
   const finMoney = (n: number | null | undefined) =>
     n == null || !Number.isFinite(n) ? null : displayMoney(n, mode);
-  const heroRevenue =
-    preferEngineTotals && engineRevenue != null
-      ? formatLiveMoney(engineRevenue)!
-      : useClientTotals
-        ? t.rev == null
-          ? 'Not calculated'
-          : finMoney(t.rev)!
-        : t.rev == null
-          ? 'Not calculated'
-          : finMoney(t.rev)!;
-  const heroCost = useClientTotals
-    ? t.cost == null
-      ? 'Not calculated'
-      : finMoney(t.cost)!
-    : cost
-      ? t.cost == null
+  const heroRevenue = !revenueVisible
+    ? 'Restricted'
+    : liveDisplay
+      ? liveDisplay.revenueLabel
+      : t.rev == null
         ? 'Not calculated'
-        : finMoney(t.cost)!
-      : 'Restricted';
+        : finMoney(t.rev)!;
+  const heroCost = !cost
+    ? 'Restricted'
+    : liveDisplay
+      ? liveDisplay.costLabel
+      : t.cost == null
+        ? 'Not calculated'
+        : finMoney(t.cost)!;
   const overallCmForWarning =
     mode === 'live'
       ? resolveLiveOverallCmForWarning(c, v, work, db, apiFinancial)
@@ -129,23 +129,12 @@ export function FinancialSummary({
         ? t.cm
         : null;
   const { lowCmWarning, showBanner } = financialSummaryLiveCmState(mode, overallCmForWarning);
-  const heroCmFraction =
-    mode === 'live'
-      ? overallCmForWarning
-      : t.cm != null && Number.isFinite(t.cm)
-        ? t.cm
-        : null;
-  const engineCm = liveFin?.provisionalCm ?? liveFin?.cm ?? null;
-  const heroCm =
-    preferEngineTotals && engineCm != null
-      ? formatLiveCm(engineCm)
-      : useClientTotals
-        ? formatLiveCm(heroCmFraction)
-        : cost
-          ? mode === 'live'
-            ? formatLiveCm(heroCmFraction)
-            : pc(t.cm)
-          : 'Restricted';
+  const heroCmFraction = liveDisplay ? liveDisplay.cm : overallCmForWarning;
+  const heroCm = !cost
+    ? 'Restricted'
+    : liveDisplay
+      ? liveDisplay.cmLabel
+      : pc(t.cm);
   const heroCmNode = lowCmWarning ? (
     <span className="low-cm-warn" style={{ color: '#9b2323', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
       {CM_WARN_ICON}
@@ -155,41 +144,52 @@ export function FinancialSummary({
     <b>{heroCm}</b>
   );
 
-  const liveOnCost = useClientTotals
-    ? t.on.cost == null
-      ? null
-      : finMoney(t.on.cost)
-    : liveFin?.onshoreResourceCost != null
-      ? formatLiveMoney(liveFin.onshoreResourceCost)
+  const liveOnCost = liveTotalsReady
+    ? formatLiveMoney(liveDisplay.onshoreCost)
+    : useClientTotals
+      ? t.on.cost == null
+        ? null
+        : finMoney(t.on.cost)
+      : liveDisplay?.costLabel ?? null;
+  const liveOffCost = liveTotalsReady
+    ? formatLiveMoney(liveDisplay.offshoreCost)
+    : useClientTotals
+      ? t.off.cost == null
+        ? null
+        : finMoney(t.off.cost)
+      : liveDisplay?.costLabel ?? null;
+  const benchBaseAmount = liveTotalsReady
+    ? liveDisplay.benchBaseCost
+    : useClientTotals
+      ? t.benchBase
       : null;
-  const liveOffCost = useClientTotals
-    ? t.off.cost == null
-      ? null
-      : finMoney(t.off.cost)
-    : liveFin?.offshoreResourceCost != null
-      ? formatLiveMoney(liveFin.offshoreResourceCost)
+  const chargeableUnusedAmount = liveTotalsReady
+    ? liveDisplay.chargeableUnusedCost
+    : useClientTotals
+      ? t.chargeableUnused
       : null;
-  const benchBaseAmount = useClientTotals
-    ? t.benchBase
-    : liveFin?.benchBaseCost ?? null;
-  const chargeableUnusedAmount = useClientTotals
-    ? t.chargeableUnused
-    : liveFin?.chargeableUnusedCost ?? null;
-  const benchTotalAmount = useClientTotals ? t.bench : liveFin?.benchCost ?? null;
-  const liveTotalCost = useClientTotals
-    ? t.cost == null
-      ? null
-      : finMoney(t.cost)
-    : liveFin?.provisionalCost != null
-      ? formatLiveMoney(liveFin.provisionalCost)
+  const benchTotalAmount = liveTotalsReady
+    ? liveDisplay.benchCost
+    : useClientTotals
+      ? t.bench
       : null;
-  const liveTotalRev = useClientTotals
-    ? t.rev == null
+  const liveTotalCost = liveDisplay
+    ? liveDisplay.costLabel
+    : t.cost == null
       ? null
-      : finMoney(t.rev)
-    : liveFin?.provisionalRevenue != null
-      ? formatLiveMoney(liveFin.provisionalRevenue)
-      : null;
+      : finMoney(t.cost);
+  const liveTotalRev = liveDisplay
+    ? liveDisplay.revenueLabel
+    : t.rev == null
+      ? null
+      : finMoney(t.rev);
+  const liveAdditionalCost = liveTotalsReady
+    ? formatLiveMoney(liveDisplay.additionalCost)
+    : useClientTotals
+      ? t.odc?.cost == null
+        ? null
+        : finMoney(t.odc.cost)
+      : liveDisplay?.costLabel ?? null;
   const benchBreakdown = (base: number | null | undefined, chargeable: number | null | undefined, total: number | null | undefined) => {
     const fmt = (v: number | null | undefined) =>
       v == null || !Number.isFinite(v) ? unavail(why) : finMoney(v)!;
@@ -209,31 +209,20 @@ export function FinancialSummary({
   };
   const tableCmFraction =
     mode === 'live' ? heroCmFraction : t.cm != null && Number.isFinite(t.cm) ? t.cm : null;
-  const liveTableCm = useClientTotals
-    ? tableCmFraction == null
-      ? unavail(why)
-      : lowCmWarning
+  const liveTableCm = !cost
+    ? 'Restricted'
+    : liveDisplay
+      ? lowCmWarning && liveDisplay.cm != null
         ? (
             <span style={{ color: '#9b2323', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               {CM_WARN_ICON}
-              {formatLiveCm(tableCmFraction)}
+              {liveDisplay.cmLabel}
             </span>
           )
-        : formatLiveCm(tableCmFraction)
-    : cost
-      ? tableCmFraction == null
+        : liveDisplay.cmLabel
+      : tableCmFraction == null
         ? unavail(why)
-        : mode === 'live'
-          ? lowCmWarning
-            ? (
-                <span style={{ color: '#9b2323', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  {CM_WARN_ICON}
-                  {formatLiveCm(tableCmFraction)}
-                </span>
-              )
-            : formatLiveCm(tableCmFraction)
-          : pc(t.cm)
-      : 'Restricted';
+        : pc(t.cm);
   const benchField = editable ? (
     <>
       <input
@@ -300,7 +289,7 @@ export function FinancialSummary({
           label="Onshore cost"
           value={
             cost
-              ? liveOnCost ?? (t.on.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.on.cost)! : money(t.on.cost))
+              ? liveOnCost ?? (t.on.cost == null ? unavail(why) : money(t.on.cost))
               : restricted
           }
         />
@@ -308,7 +297,7 @@ export function FinancialSummary({
           label="Offshore cost"
           value={
             cost
-              ? liveOffCost ?? (t.off.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.off.cost)! : money(t.off.cost))
+              ? liveOffCost ?? (t.off.cost == null ? unavail(why) : money(t.off.cost))
               : restricted
           }
         />
@@ -329,14 +318,17 @@ export function FinancialSummary({
           label="Combined total cost"
           value={
             cost
-              ? liveTotalCost ??
-                (t.cost == null ? unavail(why) : mode === 'live' ? finMoney(t.cost)! : money(t.cost))
+              ? liveTotalCost ?? (t.cost == null ? unavail(why) : money(t.cost))
               : restricted
           }
         />
         <FinMetricCell
           label="Total revenue (calculated)"
-          value={liveTotalRev ?? (t.rev == null ? unavail(why) : mode === 'live' ? finMoney(t.rev)! : money(t.rev))}
+          value={
+            !revenueVisible
+              ? restricted
+              : liveTotalRev ?? (t.rev == null ? unavail(why) : money(t.rev))
+          }
         />
         <FinMetricCell label="Contribution margin %" value={liveTableCm} />
         <FinMetricCell
@@ -359,11 +351,8 @@ export function FinancialSummary({
           label="Additional Costs"
           value={
             cost
-              ? t.odc?.cost == null
-                ? unavail('Complete the entered Additional Costs')
-                : mode === 'live'
-                  ? finMoney(t.odc.cost)!
-                  : money(t.odc.cost)
+              ? liveAdditionalCost ??
+                (t.odc?.cost == null ? unavail('Complete the entered Additional Costs') : money(t.odc.cost))
               : restricted
           }
         />
@@ -371,11 +360,7 @@ export function FinancialSummary({
           label="Total project cost · including Additional Costs"
           value={
             cost
-              ? t.cost == null
-                ? unavail('Incomplete')
-                : mode === 'live'
-                  ? finMoney(t.cost)!
-                  : money(t.cost)
+              ? liveTotalCost ?? (t.cost == null ? unavail('Incomplete') : money(t.cost))
               : restricted
           }
         />

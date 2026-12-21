@@ -64,13 +64,14 @@ function workingDraftVersion(
   on: ResourceRow[],
   off: ResourceRow[],
   costs: OdcRow[],
+  bench: Version['bench'] = '',
 ): Version {
   return {
     n,
     state: 'Draft',
     on,
     off,
-    bench: 0,
+    bench,
     by: UNAVAIL,
     ts: new Date().toISOString(),
     savedSig: null,
@@ -114,6 +115,7 @@ export function syncPricingCaseWorkingVersions(
     on: ResourceRow[];
     off: ResourceRow[];
     costs: OdcRow[];
+    bench?: Version['bench'];
   },
 ): import('../domain/types').PricingCase {
   const logical = resolveAuthoritativeLogicalWorkingVersion({
@@ -123,7 +125,14 @@ export function syncPricingCaseWorkingVersions(
     assembled: pricingCase.vs,
   });
   if (logical == null) return pricingCase;
-  const vs = ensureActiveWorkingVersionStub(pricingCase.vs, logical, input.on, input.off, input.costs);
+  const vs = ensureActiveWorkingVersionStub(
+    pricingCase.vs,
+    logical,
+    input.on,
+    input.off,
+    input.costs,
+    input.bench ?? '',
+  );
   return vs === pricingCase.vs ? pricingCase : { ...pricingCase, vs };
 }
 
@@ -152,10 +161,12 @@ export function assemblePricingVersions(input: {
   on: ResourceRow[];
   off: ResourceRow[];
   costs: OdcRow[];
+  bench?: Version['bench'];
   financial: ApiFinancialPreview | null;
   caseEvents?: { event_type?: string; details_json?: string | Record<string, unknown> }[] | null;
 }): Version[] {
   const { versions, draftStatus, on, off, costs, caseEvents, backendLogicalWorkingVersion } = input;
+  const bench = input.bench ?? '';
   const sorted = [...versions]
     .filter((v) => v.version_number != null)
     .sort((a, b) => Number(a.version_number) - Number(b.version_number));
@@ -164,7 +175,7 @@ export function assemblePricingVersions(input: {
     state: mapCapturedVersionState(row.version_status),
     on: [],
     off: [],
-    bench: 0,
+    bench: '',
     by: UNAVAIL,
     ts: row.approved_at ?? new Date(0).toISOString(),
     savedSig: `historical-${row.version_number}`,
@@ -186,7 +197,7 @@ export function assemblePricingVersions(input: {
           capturedStatus === 'Provisional' ? 'Working Draft' : 'Draft';
         return stubs.map((stub) =>
           stub.n === maxCaptured
-            ? { ...stub, state: workingState, on, off, odc: costs }
+            ? { ...stub, state: workingState, on, off, odc: costs, bench }
             : stub,
         );
       }
@@ -195,21 +206,21 @@ export function assemblePricingVersions(input: {
         (topState === 'Returned' || topState === 'Approved') &&
         !stubs.some((s) => s.n === logicalAfterRework)
       ) {
-        return [...stubs, workingDraftVersion(logicalAfterRework, on, off, costs)];
+        return [...stubs, workingDraftVersion(logicalAfterRework, on, off, costs, bench)];
       }
       if (draftWorkspaceTouched(on, off, costs)) {
-        return [...stubs, workingDraftVersion(logicalAfterRework, on, off, costs)];
+        return [...stubs, workingDraftVersion(logicalAfterRework, on, off, costs, bench)];
       }
       return stubs;
     }
     if (fromEvent != null && maxCaptured > 0 && !stubs.some((s) => s.n === fromEvent)) {
-      return [...stubs, workingDraftVersion(fromEvent, on, off, costs)];
+      return [...stubs, workingDraftVersion(fromEvent, on, off, costs, bench)];
     }
     const workingN = fromEvent ?? 1;
     if (fromEvent != null && stubs.some((s) => s.n === fromEvent)) {
-      return stubs.map((stub) => (stub.n === fromEvent ? { ...stub, on, off, odc: costs } : stub));
+      return stubs.map((stub) => (stub.n === fromEvent ? { ...stub, on, off, odc: costs, bench } : stub));
     }
-    return [...stubs, workingDraftVersion(workingN, on, off, costs)];
+    return [...stubs, workingDraftVersion(workingN, on, off, costs, bench)];
   }
 
   if (stubs.length) {
@@ -222,7 +233,7 @@ export function assemblePricingVersions(input: {
       state: 'Draft',
       on,
       off,
-      bench: 0,
+      bench,
       by: UNAVAIL,
       ts: new Date().toISOString(),
       savedSig: null,
@@ -246,11 +257,14 @@ export function ensureActiveWorkingVersionStub(
   on: ResourceRow[],
   off: ResourceRow[],
   costs: OdcRow[],
+  bench: Version['bench'] = '',
 ): Version[] {
   if (versions.some((v) => v.n === activeN)) {
-    return versions.map((stub) => (stub.n === activeN ? { ...stub, on, off, odc: costs, state: 'Draft' } : stub));
+    return versions.map((stub) =>
+      stub.n === activeN ? { ...stub, on, off, odc: costs, bench, state: 'Draft' } : stub,
+    );
   }
-  return [...versions, workingDraftVersion(activeN, on, off, costs)];
+  return [...versions, workingDraftVersion(activeN, on, off, costs, bench)];
 }
 
 /** Choose workspace version after hydration; prefer backend logical working version over captured-only latest. */

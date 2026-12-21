@@ -122,7 +122,7 @@ class FinancialService:
                 request_id=request_id,
             )
 
-    def calculate_staged(self, case_id, *, hours_per_month, resource_lines, request_id=None):
+    def calculate_staged(self, case_id, *, hours_per_month, resource_lines, request_id=None, bench_loading_pct=None):
         """Non-persisting preview for staged resource inputs; committed Additional Costs only."""
         from price_track.security.financial_guard import FinancialGuard
 
@@ -132,8 +132,8 @@ class FinancialService:
                 with workspace_sql_phase(_log, 'financial_calculate_scope', case_id, self.session):
                     draft_id = self.resources.scope(case_id)
                 with workspace_sql_phase(_log, 'financial_calculate_load', case_id, self.session):
-                    bench_loading_pct = None
-                    if hours_per_month is None:
+                    staged_bench = bench_loading_pct
+                    if hours_per_month is None or staged_bench is None:
                         draft_row = self.session.execute(
                             text(
                                 'SELECT hours_per_month, bench_loading_pct '
@@ -142,13 +142,11 @@ class FinancialService:
                             {'id': str(draft_id)},
                         ).mappings().first()
                         if draft_row:
-                            hours_per_month = draft_row['hours_per_month']
-                            bench_loading_pct = draft_row['bench_loading_pct']
-                    else:
-                        bench_loading_pct = self.session.scalar(
-                            text('SELECT bench_loading_pct FROM pt.working_draft WHERE draft_id=:id'),
-                            {'id': str(draft_id)},
-                        )
+                            if hours_per_month is None:
+                                hours_per_month = draft_row['hours_per_month']
+                            if staged_bench is None:
+                                staged_bench = draft_row['bench_loading_pct']
+                    bench_loading_pct = staged_bench
                     rows = [dict(line) for line in resource_lines]
                     committed = AdditionalCostRepository(self.session).rows_for_draft(draft_id)
                 try:

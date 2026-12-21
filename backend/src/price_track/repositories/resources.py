@@ -28,7 +28,7 @@ class ResourceRepository:
         self.session.execute(text('INSERT INTO pt.draft_resource ('+','.join(COLUMNS)+') VALUES ('+','.join(':'+c for c in COLUMNS)+')'),row)
     def update(self,draft_id,resource_id,changes):
         if not changes:return
-        assert set(changes)<=set(COLUMNS)-{'draft_resource_id','draft_id','original_cost_rate','original_price_rate','rate_source_ref'}
+        assert set(changes) <= set(COLUMNS) - {'draft_resource_id', 'draft_id', 'original_cost_rate', 'original_price_rate'}
         self.session.execute(text('UPDATE pt.draft_resource SET '+','.join(c+'=:'+c for c in changes)+
           ' WHERE draft_id=:draft_id AND draft_resource_id=:resource_id'),dict(changes,draft_id=str(draft_id),resource_id=str(resource_id)))
     def delete(self,draft_id,resource_id):

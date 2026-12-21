@@ -1,19 +1,28 @@
 import type { AppDatabase, ResourceRow, WorkCopy } from '../domain/types';
 import { createResource, deleteResource, patchResource } from '../services/liveApiAdapter';
-import { isPersistedResourceId, rowToCreatePayload, rowToPatchPayload, validateResourceRow } from './liveResourcePayload';
+import {
+  isPersistedResourceId,
+  rowToCreatePayload,
+  rowToPatchPayload,
+  rowToRateOnlyPatchPayload,
+  validateResourceRow,
+} from './liveResourcePayload';
 import { resolvePersistableRates } from './liveResourceRates';
+
+/** True when the latest API hydration confirmed both effective rates in SQL. */
+export function ratesMarkedPersistedOnServer(row: ResourceRow): boolean {
+  return row.serverEffectiveRatesPersisted === true;
+}
 
 function rowNeedsPersistedRates(row: ResourceRow, side: 'Onshore' | 'Offshore', db?: AppDatabase): boolean {
   if (!db || !isPersistedResourceId(row.id)) return false;
-  const snap = row.rateSnapshot;
-  const hasSnap =
-    snap?.cost != null &&
-    snap?.price != null &&
-    Number.isFinite(Number(snap.cost)) &&
-    Number.isFinite(Number(snap.price));
-  if (hasSnap) return false;
   const { cost, price } = resolvePersistableRates(row, side, db);
-  return cost != null && price != null;
+  if (cost == null || price == null) return false;
+  if (ratesMarkedPersistedOnServer(row)) {
+    const snap = row.rateSnapshot!;
+    if (Number(snap.cost) === cost && Number(snap.price) === price) return false;
+  }
+  return true;
 }
 
 export async function syncResourceWork(caseId: string, work: WorkCopy, db?: AppDatabase) {
@@ -48,7 +57,7 @@ export async function persistResolvableResourceRates(caseId: string, work: WorkC
       if (!rowNeedsPersistedRates(row, side, db)) continue;
       const rowError = validateResourceRow(row, side);
       if (rowError) continue;
-      await patchResource(caseId, row.id, rowToPatchPayload(row, side, db));
+      await patchResource(caseId, row.id, rowToRateOnlyPatchPayload(row, side, db));
     }
   }
 }

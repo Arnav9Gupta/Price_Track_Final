@@ -75,6 +75,11 @@ export function mapResourceRow(row: ApiResource): ResourceRow {
       row.original_cost_rate != null && Number.isFinite(Number(row.original_cost_rate))
         ? Number(row.original_cost_rate)
         : undefined,
+    serverEffectiveRatesPersisted:
+      row.effective_cost_rate != null &&
+      row.effective_price_rate != null &&
+      Number.isFinite(Number(row.effective_cost_rate)) &&
+      Number.isFinite(Number(row.effective_price_rate)),
   };
 }
 

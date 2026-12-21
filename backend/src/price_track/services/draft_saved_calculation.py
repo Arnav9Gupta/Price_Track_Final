@@ -69,12 +69,12 @@ def preview_for_persisted_state(
     if ctx.get('project_vertical_source'):
         preview = preview.model_copy(update={'project_vertical_source': ctx['project_vertical_source']})
     if ctx.get('context_blockers'):
+        seen = set(preview.blockers)
         extra = list(preview.blockers)
-        extra.extend(ctx['context_blockers'])
-        preview = preview.model_copy(update={'blockers': extra})
-    if blockers:
-        extra = list(preview.blockers)
-        extra.extend(blockers)
+        for line in ctx['context_blockers']:
+            if line not in seen:
+                seen.add(line)
+                extra.append(line)
         preview = preview.model_copy(update={'blockers': extra})
     return preview
 

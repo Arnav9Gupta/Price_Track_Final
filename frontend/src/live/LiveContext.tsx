@@ -48,12 +48,19 @@ import { captureResourceBaseline, preserveResourceBaselineOnOdcMerge } from './l
 import { patchWorkingDraftOdcInDb } from './liveCaseWorkOdcPatch';
 import { resolveSavedCalculationForBundle } from './liveSavedCalculationSnapshot';
 import { mapVersionSnapshotFinancial, mapVersionSnapshotToWork, type ApiVersionSnapshot } from './liveVersionSnapshot';
-import { liveAdditionalCostsDirty, liveWorkspacePending, liveResourcesDirty } from './liveWorkspaceDomains';
-import { workHasResolvableUnpersistedRates } from './liveResourceSync';
+import {
+  liveAdditionalCostsDirty,
+  liveWorkspacePending,
+  liveResourcesDirty,
+} from './liveWorkspaceDomains';
 import { additionalCostsPending } from '../domain/odc';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
-import { removePersistedResource } from './liveResourceSync';
+import {
+  persistResolvableResourceRates,
+  removePersistedResource,
+  workHasResolvableUnpersistedRates,
+} from './liveResourceSync';
 import {
   LiveWorkspaceSaveError,
   ensureEditableWorkingDraft,
@@ -551,9 +558,9 @@ export function LiveProvider({
   );
 
   const openCaseHydrated = useCallback(
-    async (id: string, anchor?: string, hydrateOpts?: HydratePricingCaseOptions) => {
+    async (id: string, anchor?: string, hydrateOpts?: HydratePricingCaseOptions): Promise<boolean> => {
       const epoch = personaEpochRef.current;
-      if (stalePersona(epoch)) return;
+      if (stalePersona(epoch)) return false;
       const previousOpen = uiRef.current.open?.id === id ? uiRef.current.open.v : null;
       logWorkingDraftDiag('hydrate_start', {
         caseId: id,
@@ -588,7 +595,7 @@ export function LiveProvider({
           previousOpenVersion: hydrateOpts?.previousOpenVersion ?? previousOpen,
         });
         const openN = bundle.openVersionNumber ?? defaultOpenVersionNumber(hydrated.vs);
-        if (stalePersona(epoch)) return;
+        if (stalePersona(epoch)) return false;
         const priorCase = findCase(dbRef.current, id);
         const pricingCase = preserveScenarioFieldsOnHydrate(priorCase, {
           ...hydrated,
@@ -642,6 +649,7 @@ export function LiveProvider({
         ).then((fin) => {
           if (fin) setLiveCaseBundle((b) => (b?.draftRevision === bundle.draftRevision ? { ...b, financial: fin } : b));
         });
+        return true;
       } catch (e) {
         const message = liveApiErrorMessage(e);
         if (!stalePersona(epoch)) {
@@ -650,6 +658,7 @@ export function LiveProvider({
           setUi((prev) => (prev.open?.id === id ? { ...prev, work: null, dirty: false } : prev));
           toast(message);
         }
+        return false;
       } finally {
         if (!stalePersona(epoch)) setLiveCaseLoading(false);
       }
@@ -774,28 +783,98 @@ export function LiveProvider({
     const actions = {
       saveDraft: async () => {
         const caseId = ui.open?.id;
-        const rev = liveCaseBundle?.draftRevision;
-        if (!caseId || !rev) {
-          toast('Draft revision unavailable from API');
+        if (!caseId) return;
+        const work = uiRef.current.work;
+        if (!work) {
+          toast('Working draft not loaded');
           return;
         }
-        const pending = liveWorkspacePending(
-          uiRef.current.work,
-          uiRef.current.persistedResourceSig,
-          uiRef.current.additionalDraft,
-        );
-        if (pending) {
-          toast('Save draft first — workspace inputs are not fully persisted');
-          return;
-        }
+        const resourceDirty = liveResourcesDirty(work, uiRef.current.persistedResourceSig);
+        const acDirty = liveAdditionalCostsDirty(work, uiRef.current.additionalDraft);
+        const ratesNeeded = workHasResolvableUnpersistedRates(work, dbRef.current);
         try {
+          if (resourceDirty || acDirty) {
+            if (!ratesNeeded) {
+              toast('Save draft first — workspace inputs are not fully persisted');
+              return;
+            }
+            await ensureEditableWorkingDraft(caseId);
+            const stagedOdc = uiRef.current.additionalDraft ?? work.odc;
+            let catalog = liveCaseBundleRef.current?.additionalCostCatalog ?? [];
+            if (acDirty && !catalog.length) {
+              const catalogRaw = await fetchAdditionalCosts(caseId);
+              catalog = Array.isArray(catalogRaw) ? (catalogRaw as ApiAdditionalCost[]) : [];
+            }
+            await saveLiveWorkspaceDraft(
+              caseId,
+              work,
+              stagedOdc,
+              { saveResources: true, saveAdditionalCosts: acDirty },
+              catalog,
+              dbRef.current,
+            );
+            const workspaceHydrated = await openCaseHydrated(caseId, undefined, {
+              preserveWorkingVersion: true,
+            });
+            if (!workspaceHydrated) {
+              toast('Could not refresh working draft after workspace save — Save Draft aborted');
+              return;
+            }
+            if (workHasResolvableUnpersistedRates(uiRef.current.work!, dbRef.current)) {
+              toast('Effective rates were not confirmed on the server — Save Draft aborted');
+              return;
+            }
+          } else if (ratesNeeded) {
+            await ensureEditableWorkingDraft(caseId);
+            try {
+              await persistResolvableResourceRates(caseId, work, dbRef.current);
+            } catch (rateErr) {
+              toast(
+                `Effective rate persistence failed — Save Draft aborted. ${liveApiErrorMessage(rateErr)}`,
+              );
+              return;
+            }
+            const ratesHydrated = await openCaseHydrated(caseId, undefined, {
+              preserveWorkingVersion: true,
+            });
+            if (!ratesHydrated) {
+              toast('Could not refresh working draft after saving rates — Save Draft aborted');
+              return;
+            }
+            if (workHasResolvableUnpersistedRates(uiRef.current.work!, dbRef.current)) {
+              toast('Effective rates were not confirmed on the server — Save Draft aborted');
+              return;
+            }
+          }
+
+          const revAfterRates = liveCaseBundleRef.current?.draftRevision;
+          if (!revAfterRates) {
+            toast('Draft revision unavailable after refresh');
+            return;
+          }
+          const freshWork = uiRef.current.work;
+          if (!freshWork) {
+            toast('Working draft unavailable after refresh');
+            return;
+          }
+          if (
+            liveWorkspacePending(
+              freshWork,
+              uiRef.current.persistedResourceSig,
+              uiRef.current.additionalDraft,
+              dbRef.current,
+            )
+          ) {
+            toast('Save draft first — workspace inputs are not fully persisted');
+            return;
+          }
           logWorkingDraftDiag('save_draft_revision_start', {
             caseId,
             pricingCase: findCase(dbRef.current, caseId),
             bundle: liveCaseBundleRef.current,
             selectedVersion: uiRef.current.open?.v ?? null,
           });
-          const saved = (await saveDraftRevision(caseId, rev)) as {
+          const saved = (await saveDraftRevision(caseId, revAfterRates)) as {
             saved_revision?: string;
             saved_at?: string;
             saved_calculation?: {
@@ -826,7 +905,23 @@ export function LiveProvider({
                 : b,
             );
           }
-          toast('Working draft revision saved');
+          const calcAvailable = saved?.saved_calculation?.available === true;
+          const calcBlockers = Array.isArray(
+            (saved?.saved_calculation as { financial_preview?: { blockers?: string[] } } | undefined)
+              ?.financial_preview?.blockers,
+          )
+            ? ((saved?.saved_calculation as { financial_preview: { blockers: string[] } }).financial_preview
+                .blockers ?? [])
+            : [];
+          if (!calcAvailable) {
+            toast(
+              calcBlockers.length
+                ? `Draft saved on server; saved financial calculation blocked — ${calcBlockers[0]}`
+                : 'Draft saved on server; saved financial calculation is not available yet',
+            );
+          } else {
+            toast('Working draft revision saved');
+          }
           const activeN =
             liveCaseBundleRef.current?.activeWorkingVersionNumber ?? uiRef.current.open?.v ?? null;
           await openCaseHydrated(caseId, undefined, {
@@ -1047,6 +1142,7 @@ export function LiveProvider({
                 uiRef.current.work,
                 uiRef.current.persistedResourceSig,
                 uiRef.current.additionalDraft,
+                dbRef.current,
               )
             ) {
               return false;
@@ -1255,6 +1351,7 @@ export function LiveProvider({
           uiRef.current.work,
           uiRef.current.persistedResourceSig,
           uiRef.current.additionalDraft,
+          dbRef.current,
         );
         liveSubmitDiag('readiness workspace', { pendingSave: pending });
         if (pending) {

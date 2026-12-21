@@ -54,6 +54,60 @@ def master_cost_per_hour(
     return Decimal(str(value))
 
 
+def master_price_per_hour(
+    session: Session,
+    *,
+    delivery_side: str,
+    category_snapshot: str | None,
+    role_ref: str | None,
+    experience_snapshot: str | None,
+) -> Decimal | None:
+    """Return pt.master_cost_rate.price_per_hour when the column exists and a row matches."""
+    exists = session.scalar(
+        text("SELECT OBJECT_ID(N'pt.master_cost_rate', N'U')"),
+    )
+    if not exists:
+        return None
+    has_price = session.scalar(
+        text(
+            "SELECT CASE WHEN COL_LENGTH(OBJECT_ID(N'pt.master_cost_rate'), N'price_per_hour') IS NOT NULL "
+            'THEN 1 ELSE 0 END',
+        ),
+    )
+    if not has_price:
+        return None
+    cat = (category_snapshot or '').strip()
+    role = (role_ref or '').strip()
+    exp = (experience_snapshot or '').strip().replace('\u2013', '-')
+    if not cat or not role or not exp:
+        return None
+    side = (delivery_side or '').strip()
+    if side.lower() == 'onshore':
+        side = 'Onshore'
+    elif side.lower() == 'offshore':
+        side = 'Offshore'
+    else:
+        return None
+    value = session.scalar(
+        text(
+            '''
+        SELECT TOP (1) price_per_hour
+        FROM pt.master_cost_rate
+        WHERE delivery_side = :side
+          AND LTRIM(RTRIM(category_snapshot)) = :cat
+          AND LTRIM(RTRIM(role_ref)) = :role
+          AND REPLACE(LTRIM(RTRIM(experience_snapshot)), NCHAR(8211), N'-') = :exp
+        '''
+        ),
+        {'side': side, 'cat': cat, 'role': role, 'exp': exp},
+    )
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value))
+
+
 def master_cost_suggestion_message(
     session: Session,
     *,

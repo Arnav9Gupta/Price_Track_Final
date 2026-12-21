@@ -3,7 +3,8 @@ import type { OdcRow } from '../domain/types';
 import type { ApiAdditionalCost } from './apiTypes';
 import { attachPt5bCostTypeIds } from './liveAdditionalCostCatalog';
 import { validateAndBuildAdditionalCosts } from './liveAdditionalCostPayload';
-import { syncResourceWork } from './liveResourceSync';
+import { persistResolvableResourceRates, syncResourceWork, workHasResolvableUnpersistedRates } from './liveResourceSync';
+import type { AppDatabase } from '../domain/types';
 import { fetchDraftRevision, postDraftReopen, putAdditionalCosts } from '../services/liveApiAdapter';
 
 export type LiveWorkspaceSaveOptions = {
@@ -100,6 +101,7 @@ export async function saveLiveWorkspaceDraft(
   stagedOdc: OdcRow[],
   options: LiveWorkspaceDraftSaveOptions,
   additionalCostCatalog: ApiAdditionalCost[] = [],
+  db?: AppDatabase,
 ): Promise<LiveWorkspaceSaveResult> {
   if (!options.saveResources && !options.saveAdditionalCosts) {
     throw new Error('No workspace domains selected for save');
@@ -108,11 +110,22 @@ export async function saveLiveWorkspaceDraft(
   let resourcesSaved = false;
   if (options.saveResources) {
     try {
-      await syncResourceWork(caseId, work);
+      await syncResourceWork(caseId, work, db);
       resourcesSaved = true;
     } catch (error) {
       throw new LiveWorkspaceSaveError(
         error instanceof Error ? error.message : 'Resource save failed',
+        { resourcesSaved: false, additionalCostsSaved: false },
+        { cause: error },
+      );
+    }
+  } else if (db && workHasResolvableUnpersistedRates(work, db)) {
+    try {
+      await persistResolvableResourceRates(caseId, work, db);
+      resourcesSaved = true;
+    } catch (error) {
+      throw new LiveWorkspaceSaveError(
+        error instanceof Error ? error.message : 'Effective rate persistence failed',
         { resourcesSaved: false, additionalCostsSaved: false },
         { cause: error },
       );

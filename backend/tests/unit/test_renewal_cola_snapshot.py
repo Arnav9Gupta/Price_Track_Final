@@ -29,6 +29,37 @@ def test_renewal_advance_only_three_month_when_inside_window():
     assert lead == 3
 
 
+def test_evaluate_alerts_skips_advance_when_sow_expiry_missing(monkeypatch):
+    case_id = uuid4()
+
+    class Repo:
+        def assigned_tech_coe_user_id(self, _):
+            return uuid4()
+
+        def optional_case_utilization(self, _):
+            return {
+                'contract_end_date': None,
+                'prior_sow_weekly_hours': Decimal('320'),
+                'actual_weekly_hours': Decimal('360'),
+            }
+
+    class Notifications:
+        def schema_ok(self):
+            return True
+
+        def insert_in_app(self, **_kwargs):
+            return None
+
+    svc = RenewalReviewService(SimpleNamespace(), SimpleNamespace(user_id=uuid4()))
+    svc.repo = Repo()
+    svc.notifications = Notifications()
+    svc._scope = lambda _cid: uuid4()
+    svc._is_renewal = lambda _cid: (True, {'close_date': date(2027, 2, 1), 'name': 'Demo'})
+    svc._evaluate_renewal_advance = lambda *_a, **_k: pytest.fail('advance should not run without SOW expiry')
+    out = svc.evaluate_alerts(case_id)
+    assert out['alerts_created'] >= 0
+
+
 def test_advance_recipients_dedupe_evp_ceo(monkeypatch):
     uid = uuid4()
     evp = uuid4()

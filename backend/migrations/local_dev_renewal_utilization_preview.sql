@@ -61,12 +61,19 @@ DECLARE @SubmittedExclusions TABLE (proposal_number nvarchar(64) NOT NULL PRIMAR
 INSERT INTO @SubmittedExclusions (proposal_number)
 VALUES (N'PT5A-2026-0012'), (N'PT5A-2026-0015');
 
-PRINT N'=== Duplicate pricing_case.proposal_number among five Renewal demos ===';
-SELECT pc.proposal_number, COUNT_BIG(*) AS pricing_case_rows
-FROM pt.pricing_case AS pc
-INNER JOIN @DemoUtilization AS d ON d.proposal_number = pc.proposal_number
-GROUP BY pc.proposal_number
-HAVING COUNT_BIG(*) <> 1;
+PRINT N'=== Five-demo proposal / Salesforce match counts (expect 1 / 1 each) ===';
+SELECT
+    d.proposal_number,
+    COUNT_BIG(DISTINCT pc.case_id) AS pricing_case_rows,
+    COUNT_BIG(DISTINCT CONVERT(nvarchar(4000), sf.[Opportunity ID])) AS salesforce_match_rows
+FROM @DemoUtilization AS d
+LEFT JOIN pt.pricing_case AS pc ON pc.proposal_number = d.proposal_number
+LEFT JOIN [sandbox_project-track].dbo.salesforce_opportunities AS sf
+    ON pc.case_id IS NOT NULL
+   AND UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), sf.[Opportunity ID]))), N''))
+    = UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), pc.opportunity_id))), N''))
+GROUP BY d.proposal_number
+ORDER BY d.proposal_number;
 
 PRINT N'=== Ambiguous Salesforce opportunity matches (five-demo scope) ===';
 ;WITH sf AS (

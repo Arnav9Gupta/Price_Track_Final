@@ -125,18 +125,21 @@ export function RenewalWorkspace({
     }
   }, [c.id, onRenewalRefresh, onToast, v.renewal]);
 
-  const statusBadge =
-    util.status === 'unavailable' ? 'Data pending' : util.status === 'within' ? 'Within SOW' : 'Resource review';
-  const statusClass = util.status === 'unavailable' ? 'mu' : util.status === 'within' ? 'ok' : 'wa';
+  const statusBadge = util.statusLabel;
+  const statusClass =
+    util.status === 'unavailable' || util.status === 'invalid_contract'
+      ? 'mu'
+      : util.status === 'fully_utilized'
+        ? 'ok'
+        : 'wa';
 
   return (
     <div className="renewal-workspace">
       <div className="renewal-caption">
         <b>Renewal review</b>
         <span>
-          SOW expires{' '}
           {c.contractEndDate || renewalApi?.contract_end_date
-            ? esc(String(c.contractEndDate || renewalApi?.contract_end_date).slice(0, 10))
+            ? `SOW expires ${esc(String(c.contractEndDate || renewalApi?.contract_end_date).slice(0, 10))}`
             : 'SOW expiry date not available'}
         </span>
         {renewalApi?.salesforce_close_date ? (
@@ -284,15 +287,24 @@ export function RenewalWorkspace({
                 </td>
               </tr>
               <tr>
-                <th>Extra resources</th>
+                <th>Utilization %</th>
+                <td>{util.utilizationPct != null ? <b>{util.utilizationPct}%</b> : <span className="mut">—</span>}</td>
+              </tr>
+              <tr>
+                <th>Additional resource requirements</th>
                 <td>
-                  {util.extraResources == null ? (
-                    <span className="mut">—</span>
-                  ) : (
+                  {util.status === 'overutilized' && util.extraResources != null ? (
                     <>
-                      <b>{util.extraResources}</b>
+                      <b>{util.extraResources}</b> FTE equivalent
+                      {util.extraHours != null ? ` (+${util.extraHours} h/week)` : ''}
                       {util.roundingTbc ? <span className="bd mu"> Rounding TBC</span> : null}
                     </>
+                  ) : util.status === 'underutilized' && util.shortfallHours != null ? (
+                    <span className="mut">{util.shortfallHours} h/week below SOW — no extra resource</span>
+                  ) : util.status === 'fully_utilized' ? (
+                    <span className="mut">None</span>
+                  ) : (
+                    <span className="mut">—</span>
                   )}
                 </td>
               </tr>

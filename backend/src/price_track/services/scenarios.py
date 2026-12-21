@@ -134,10 +134,16 @@ def provisional(
     cola_fraction=None,
     project_vertical: str | None = None,
     gm_ratios: dict | None = None,
+    enrich_missing_rates_from_pricing_master: bool = False,
+    rate_enrichment_session=None,
 ):
     """Only snapshot inputs reach the unchanged Step 6E engine."""
     if not assumptions_valid(assumptions):return None,['Incomplete snapshot financial assumptions; no Current Draft fallback used']
     rows=[dict(r,draft_resource_id=r.get('scenario_resource_id',r.get('draft_resource_id'))) for r in resources]
+    if enrich_missing_rates_from_pricing_master and rate_enrichment_session is not None:
+        from price_track.calculations.master_rate_resolution import enrich_resource_rows_with_pricing_master
+
+        rows = enrich_resource_rows_with_pricing_master(rate_enrichment_session, rows)
     try:
         total=sum((cost_total(cost) for cost in costs),Decimal(0))
         discount=assumptions.get('discount_pct')
@@ -706,6 +712,8 @@ class ScenarioService:
                 cola_fraction=ctx['cola_fraction'],
                 project_vertical=ctx['project_vertical'],
                 gm_ratios=ctx['gm_ratios'],
+                enrich_missing_rates_from_pricing_master=True,
+                rate_enrichment_session=self.session,
             )
         except (ValueError,ValidationError,HTTPException):preview,blockers=None,['Inconsistent committed Additional Costs']
         return dict(scenario_id='current',draft_id=str(draft),resources=[dict(x,scenario_resource_id=x['draft_resource_id'],source_draft_resource_id=x['draft_resource_id']) for x in state['resources']],

@@ -103,6 +103,6 @@ export function rowToCreatePayload(
   return payload;
 }
 
-export function rowToPatchPayload(row: ResourceRow, side: 'Onshore' | 'Offshore') {
-  return rowToCreatePayload(row, side);
+export function rowToPatchPayload(row: ResourceRow, side: 'Onshore' | 'Offshore', db?: AppDatabase) {
+  return rowToCreatePayload(row, side, db);
 }

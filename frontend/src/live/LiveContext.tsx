@@ -49,6 +49,7 @@ import { patchWorkingDraftOdcInDb } from './liveCaseWorkOdcPatch';
 import { resolveSavedCalculationForBundle } from './liveSavedCalculationSnapshot';
 import { mapVersionSnapshotFinancial, mapVersionSnapshotToWork, type ApiVersionSnapshot } from './liveVersionSnapshot';
 import { liveAdditionalCostsDirty, liveWorkspacePending, liveResourcesDirty } from './liveWorkspaceDomains';
+import { workHasResolvableUnpersistedRates } from './liveResourceSync';
 import { additionalCostsPending } from '../domain/odc';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
 import { stampRenewalColaFromMaster } from './liveColaHydration';
@@ -964,7 +965,8 @@ export function LiveProvider({
         const acDirty =
           opts.includeAdditionalCosts &&
           liveAdditionalCostsDirty(work, uiRef.current.additionalDraft);
-        if (!resourceDirty && !acDirty) {
+        const ratePersistenceNeeded = workHasResolvableUnpersistedRates(work, dbRef.current);
+        if (!resourceDirty && !acDirty && !ratePersistenceNeeded) {
           toast('No unsaved workspace changes');
           return;
         }
@@ -1025,10 +1027,11 @@ export function LiveProvider({
             work,
             stagedOdc,
             {
-              saveResources: resourceDirty,
+              saveResources: resourceDirty || ratePersistenceNeeded,
               saveAdditionalCosts: acDirty,
             },
             catalog,
+            dbRef.current,
           );
           const refreshReadiness = async () => {
             const readiness = (await fetchApprovalReadiness(caseId)) as Record<string, unknown>;

@@ -202,7 +202,7 @@ class RenewalReviewService:
         if not is_renewal:
             return {'alerts_created': 0, 'scheduler_status': 'activity_driven_only'}
         util = self.repo.optional_case_utilization(case_id)
-        contract_end = util.get('contract_end_date') or (opportunity.get('close_date') if opportunity else None)
+        contract_end = util.get('contract_end_date')
         created = 0
         if contract_end and self.notifications.schema_ok():
             created += self._evaluate_renewal_advance(case_id, contract_end, opportunity)

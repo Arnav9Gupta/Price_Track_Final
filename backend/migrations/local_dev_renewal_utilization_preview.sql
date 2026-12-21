@@ -64,8 +64,8 @@ VALUES (N'PT5A-2026-0012'), (N'PT5A-2026-0015');
 PRINT N'=== Five-demo proposal / Salesforce match counts (expect 1 / 1 each) ===';
 SELECT
     d.proposal_number,
-    COUNT_BIG(DISTINCT pc.case_id) AS pricing_case_rows,
-    COUNT_BIG(DISTINCT CONVERT(nvarchar(4000), sf.[Opportunity ID])) AS salesforce_match_rows
+    COUNT_BIG(pc.case_id) AS pricing_case_rows,
+    COUNT_BIG(sf.[Opportunity ID]) AS salesforce_match_rows
 FROM @DemoUtilization AS d
 LEFT JOIN pt.pricing_case AS pc ON pc.proposal_number = d.proposal_number
 LEFT JOIN [sandbox_project-track].dbo.salesforce_opportunities AS sf
@@ -163,10 +163,17 @@ SELECT
         WHEN se.proposal_number IS NOT NULL THEN N'SUBMITTED_INTENTIONALLY_EXCLUDED'
         WHEN j.current_prior_sow_weekly_hours IS NOT NULL AND j.current_actual_weekly_hours IS NOT NULL
             THEN N'ALREADY_POPULATED_PRESERVED'
-        WHEN (j.current_prior_sow_weekly_hours IS NULL) <> (j.current_actual_weekly_hours IS NULL)
+        WHEN (
+            j.current_prior_sow_weekly_hours IS NULL
+            AND j.current_actual_weekly_hours IS NOT NULL
+        )
+        OR (
+            j.current_prior_sow_weekly_hours IS NOT NULL
+            AND j.current_actual_weekly_hours IS NULL
+        )
             THEN N'PARTIALLY_POPULATED_REVIEW_REQUIRED'
-        WHEN j.case_status <> N'Draft' THEN N'CASE_STATUS_NOT_DRAFT'
-        WHEN j.draft_status <> N'Editable' THEN N'WORKING_DRAFT_NOT_EDITABLE'
+        WHEN j.case_status IS NULL OR j.case_status <> N'Draft' THEN N'CASE_STATUS_NOT_DRAFT'
+        WHEN j.draft_status IS NULL OR j.draft_status <> N'Editable' THEN N'WORKING_DRAFT_NOT_EDITABLE'
         WHEN j.has_protected_version = 1 THEN N'PROTECTED_VERSION_SUBMITTED_OR_APPROVED'
         WHEN j.has_pending_approval = 1 THEN N'PENDING_APPROVAL_BLOCKING'
         WHEN ia.proposal_number IS NOT NULL

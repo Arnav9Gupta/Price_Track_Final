@@ -39,8 +39,8 @@ VALUES (N'PT5A-2026-0012'), (N'PT5A-2026-0015');
 PRINT N'=== Five-demo proposal / Salesforce match counts (expect 1 / 1 each) ===';
 SELECT
     e.proposal_number,
-    COUNT_BIG(DISTINCT pc.case_id) AS pricing_case_rows,
-    COUNT_BIG(DISTINCT CONVERT(nvarchar(4000), sf.[Opportunity ID])) AS salesforce_match_rows
+    COUNT_BIG(pc.case_id) AS pricing_case_rows,
+    COUNT_BIG(sf.[Opportunity ID]) AS salesforce_match_rows
 FROM @Expected AS e
 LEFT JOIN pt.pricing_case AS pc ON pc.proposal_number = e.proposal_number
 LEFT JOIN [sandbox_project-track].dbo.salesforce_opportunities AS sf
@@ -59,8 +59,8 @@ ORDER BY e.proposal_number;
 joined AS (
     SELECT
         e.proposal_number,
-        e.expected_prior,
-        e.expected_actual,
+        e.prior_sow_weekly_hours AS expected_prior,
+        e.actual_weekly_hours AS expected_actual,
         e.initial_apply_scope,
         pc.case_id,
         pc.case_status,
@@ -102,10 +102,19 @@ SELECT
         WHEN prior_sow_weekly_hours IS NOT NULL AND actual_weekly_hours IS NOT NULL
             AND (prior_sow_weekly_hours <> expected_prior OR actual_weekly_hours <> expected_actual)
             THEN N'MISMATCH'
-        WHEN (prior_sow_weekly_hours IS NULL) <> (actual_weekly_hours IS NULL)
+        WHEN (
+            prior_sow_weekly_hours IS NULL
+            AND actual_weekly_hours IS NOT NULL
+        )
+        OR (
+            prior_sow_weekly_hours IS NOT NULL
+            AND actual_weekly_hours IS NULL
+        )
             THEN N'PARTIALLY_POPULATED_REVIEW_REQUIRED'
         WHEN prior_sow_weekly_hours IS NOT NULL OR actual_weekly_hours IS NOT NULL
             THEN N'ALREADY_POPULATED_PRESERVED'
+        WHEN case_status IS NULL OR case_status <> N'Draft' THEN N'CASE_STATUS_NOT_DRAFT'
+        WHEN draft_status IS NULL OR draft_status <> N'Editable' THEN N'WORKING_DRAFT_NOT_EDITABLE'
         WHEN initial_apply_scope = 1
          AND case_status = N'Draft'
          AND draft_status = N'Editable'

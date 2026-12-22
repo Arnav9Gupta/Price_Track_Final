@@ -285,14 +285,17 @@ export type UiState = {
   noteOpen: string | null;
   selRow: string | null;
   dirty: boolean;
-  /** Live Mode — last persisted onshore/offshore/bench snapshot (resource domain only). */
+  /** Live Mode — last persisted onshore/offshore row snapshot (resource domain only). */
   persistedResourceSig: string | null;
+  /** Live Mode — last persisted bench loading assumption (percent UI value). */
+  persistedBenchSig: string | null;
   /** Server baseline captured at hydration — never patched from unsaved workspace edits. */
   serverResourceBaselineSig: string | null;
   /** Preserved editable working draft while viewing a historical pricing version. */
   liveWorkingStash: {
     work: WorkCopy;
     persistedResourceSig: string | null;
+    persistedBenchSig: string | null;
     additionalDraft: OdcRow[] | null;
   } | null;
   historicalVersionWork: WorkCopy | null;

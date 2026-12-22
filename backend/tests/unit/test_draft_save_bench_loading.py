@@ -94,3 +94,15 @@ def test_save_draft_persists_staged_bench_fraction():
     assert repo.applied
     assert repo.applied[0]['bench_loading_pct'] == Decimal('0.10')
     assert repo.state['draft']['bench_loading_pct'] == Decimal('0.10')
+    saved_revision = repo.state['draft']['saved_revision']
+    assert saved_revision == current_revision(repo.current_state(repo.draft))
+    assert saved_revision != revision
+
+
+def test_save_draft_bench_fraction_point_five():
+    repo = Repo()
+    actor = SimpleNamespace(user_id=uuid4())
+    svc = DraftSaveService(Session(repo), actor, repo, Scope(repo, actor))
+    revision = current_revision(repo.current_state(repo.draft))
+    svc.save(repo.case, revision, bench_loading_pct=Decimal('0.005'))
+    assert repo.state['draft']['bench_loading_pct'] == Decimal('0.005')

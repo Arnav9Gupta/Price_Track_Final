@@ -4,7 +4,7 @@ import {
   benchUiIsMissing,
   benchUiPercentToApiFraction,
 } from './liveBenchAssumptions';
-import { resourcesDirty } from './liveResourceBaseline';
+import { benchAssumptionDirty, captureBenchBaseline, resourcesDirty } from './liveResourceBaseline';
 import { buildFinancialCalculateBody } from './liveFinancialCalculate';
 import type { WorkCopy } from '../domain/types';
 
@@ -66,10 +66,12 @@ describe('bench loading fraction ↔ UI percent', () => {
     expect(benchUiPercentToApiFraction('   ')).toBe(null);
   });
 
-  it('treats bench-only edits as dirty and includes them in financial calculate', () => {
+  it('treats bench-only edits as assumption dirty and includes them in financial calculate', () => {
     const baseline: WorkCopy = { on: [], off: [], bench: 5, odc: [] };
     const edited: WorkCopy = { ...baseline, bench: 10 };
-    expect(resourcesDirty(edited, JSON.stringify([baseline.on, baseline.off, baseline.bench]))).toBe(true);
+    expect(resourcesDirty(edited, JSON.stringify([baseline.on, baseline.off]))).toBe(false);
+    expect(resourcesDirty(edited, JSON.stringify([baseline.on, baseline.off, baseline.bench]))).toBe(false);
+    expect(benchAssumptionDirty(edited, captureBenchBaseline(baseline))).toBe(true);
     const body = buildFinancialCalculateBody(edited);
     expect(body.bench_loading_pct).toBe('0.1');
   });

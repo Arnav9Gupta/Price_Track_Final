@@ -38,7 +38,7 @@ import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
 import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
 import { applyDemoRateFieldChange } from '../../live/liveRateInput';
 import { liveWorkspaceSaveBlockedReason } from '../../live/liveWorkspaceSave';
-import { liveResourcesDirty } from '../../live/liveWorkspaceDomains';
+import { liveBenchAssumptionDirty, liveResourcesDirty } from '../../live/liveWorkspaceDomains';
 import { resourceBaselineUnset, resourceWorkSig } from '../../live/liveResourceBaseline';
 import { LiveEffortPricingPanel } from '../../live/LiveEffortPricingPanel';
 import { totalsWithRenewalCola } from '../../domain/renewalCola';
@@ -221,6 +221,8 @@ export function CaseOverlay() {
     : additionalCostsPending(ui.work.odc, staged);
   const resourcesDirtyLive =
     mode === 'live' ? liveResourcesDirty(ui.work, ui.persistedResourceSig) : ui.dirty;
+  const benchDirtyLive =
+    mode === 'live' ? liveBenchAssumptionDirty(ui.work, ui.persistedBenchSig) : false;
   const resourceBaselineMissing =
     mode === 'live' && !viewingHistorical && resourceBaselineUnset(ui.work, ui.persistedResourceSig);
 
@@ -228,7 +230,9 @@ export function CaseOverlay() {
     if (mode === 'live') {
       setUi((prev) => ({
         work,
-        dirty: liveResourcesDirty(work, prev.persistedResourceSig),
+        dirty:
+          liveResourcesDirty(work, prev.persistedResourceSig) ||
+          liveBenchAssumptionDirty(work, prev.persistedBenchSig),
       }));
       return;
     }
@@ -321,6 +325,7 @@ export function CaseOverlay() {
     db,
     mode === 'live',
     mode === 'live' ? (liveCaseBundle?.renewalReview as import('../../live/liveRenewalReviewState').RenewalReviewApi | null) : null,
+    mode === 'live' ? benchDirtyLive : false,
   );
   const blockers =
     mode === 'live' && liveCaseBundle
@@ -385,7 +390,7 @@ export function CaseOverlay() {
   const handleSubmit = async () => {
     const workspaceBlocked =
       mode === 'live'
-        ? resourcesDirtyLive || additionalPending
+        ? resourcesDirtyLive || additionalPending || benchDirtyLive
         : ui.dirty;
     if (workspaceBlocked || blockers.length) return;
     if (mode === 'live' && liveActions) {
@@ -422,6 +427,7 @@ export function CaseOverlay() {
           setUi({
             work: ui.liveWorkingStash.work,
             persistedResourceSig: ui.liveWorkingStash.persistedResourceSig,
+            persistedBenchSig: ui.liveWorkingStash.persistedBenchSig,
             additionalDraft: ui.liveWorkingStash.additionalDraft,
             liveWorkingStash: null,
             historicalVersionWork: null,
@@ -896,7 +902,7 @@ export function CaseOverlay() {
                       savedFinancial={liveCaseBundle?.savedFinancial ?? null}
                       draftSavedAt={liveCaseBundle?.draftSavedAt ?? null}
                       editable={editable}
-                      onBench={(bench) => markResourceWork({ ...ui.work!, bench })}
+                      onBench={(bench) => markResourceWork({ ...ui.work!, bench: Number(bench) })}
                       approvedQuote={approvedQuoteDisplay}
                     />
                   )}
@@ -996,6 +1002,7 @@ export function CaseOverlay() {
             reworkRevisionNeeded={reworkRevisionNeeded}
             additionalPending={additionalPending}
             resourcesDirty={resourcesDirtyLive}
+            benchDirty={benchDirtyLive}
             resourceBaselineMissing={resourceBaselineMissing}
             onCreateRevision={() => {
               if (mode === 'live' && liveActions && reworkRevisionNeeded.required) {
@@ -1519,6 +1526,7 @@ function ActionBar({
   rateFieldsEditable,
   additionalPending,
   resourcesDirty,
+  benchDirty = false,
   resourceBaselineMissing,
   liveCaseBundle,
   openVersion,
@@ -1544,6 +1552,7 @@ function ActionBar({
   rateFieldsEditable: boolean;
   additionalPending: boolean;
   resourcesDirty: boolean;
+  benchDirty?: boolean;
   resourceBaselineMissing: boolean;
   liveCaseBundle?: import('../../context/AppDataContext').LiveCaseBundle | null;
   openVersion: number;
@@ -1585,22 +1594,30 @@ function ActionBar({
         permitted: liveCaseBundle?.reopenPermitted,
         blockReason: liveCaseBundle?.reopenBlockReason,
       });
-      const workspaceDirty = resourcesDirty || additionalPending;
+      const workspaceDirty = resourcesDirty || additionalPending || benchDirty;
       const dirtyTitle = workspaceDirty ? 'Save draft first' : 'Submit for approval';
       return (
         <>
           <span className="mut">
             {blockedReopen
               ? blockedReopen
-              : resourcesDirty && additionalPending
-                ? '● Unsaved resource changes and Additional Costs'
-                : resourcesDirty
-                  ? '● Unsaved resource changes'
-                  : additionalPending
-                    ? '● Unsaved Additional Costs — section Save commits costs only; Save draft persists the full workspace'
-                    : liveCaseBundle?.draftStatus === 'Locked' && liveCaseBundle?.reopenPermitted
-                      ? 'Locked working draft — Save reopens it for revision when authorized'
-                      : '✔ Workspace matches server'}
+              : resourcesDirty && additionalPending && benchDirty
+                ? '● Unsaved resource changes, bench loading, and Additional Costs'
+                : resourcesDirty && benchDirty
+                  ? '● Unsaved resource changes and bench loading'
+                  : benchDirty && additionalPending
+                    ? '● Unsaved bench loading and Additional Costs'
+                    : resourcesDirty && additionalPending
+                      ? '● Unsaved resource changes and Additional Costs'
+                      : benchDirty
+                        ? '● Unsaved financial assumptions (bench loading)'
+                        : resourcesDirty
+                          ? '● Unsaved resource changes'
+                          : additionalPending
+                            ? '● Unsaved Additional Costs — section Save commits costs only; Save draft persists the full workspace'
+                            : liveCaseBundle?.draftStatus === 'Locked' && liveCaseBundle?.reopenPermitted
+                              ? 'Locked working draft — Save reopens it for revision when authorized'
+                              : '✔ Workspace matches server'}
           </span>
           <span className="sp" style={{ flex: 1 }} />
           <button
@@ -1609,7 +1626,9 @@ function ActionBar({
             disabled={!!blockedReopen || !workspaceDirty || !!resourceBaselineMissing}
             title={
               workspaceDirty
-                ? 'Save Onshore/Offshore resources, pending Additional Costs, and refresh financial context'
+                ? benchDirty && !resourcesDirty && !additionalPending
+                  ? 'Persist bench loading and capture working draft revision'
+                  : 'Save Onshore/Offshore resources, bench loading, pending Additional Costs, and refresh financial context'
                 : 'No unsaved workspace changes'
             }
             onClick={onSaveWorkspace}

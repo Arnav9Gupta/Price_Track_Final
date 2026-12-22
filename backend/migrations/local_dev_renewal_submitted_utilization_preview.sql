@@ -127,6 +127,8 @@ joined AS (
             WHERE pv.case_id = pc.case_id
               AND pv.version_number = 1
               AND pv.version_status = N'Submitted'
+              AND pv.submitted_at IS NOT NULL
+              AND pv.approved_at IS NULL
         ) THEN 1 ELSE 0 END AS bit) AS has_v1_submitted,
         CAST(CASE WHEN EXISTS (
             SELECT 1
@@ -147,7 +149,25 @@ joined AS (
               AND pv.version_number = 1
               AND ar.status = N'Illustrative'
               AND CHARINDEX(N'PROVISIONAL', CONVERT(nvarchar(max), ar.route_snapshot)) > 0
-        ) THEN 1 ELSE 0 END AS bit) AS has_v1_illustrative_provisional
+        ) THEN 1 ELSE 0 END AS bit) AS has_v1_illustrative_provisional,
+        CAST(CASE WHEN pc.case_id IS NULL THEN NULL
+            ELSE (
+                SELECT COUNT_BIG(*)
+                FROM pt.working_draft AS wd2
+                WHERE wd2.case_id = pc.case_id
+            )
+        END AS bigint) AS working_draft_rows,
+        CAST(CASE WHEN pc.case_id IS NULL THEN NULL
+            ELSE (
+                SELECT COUNT_BIG(*)
+                FROM pt.approval_request AS ar
+                INNER JOIN pt.pricing_version AS pv ON pv.version_id = ar.version_id
+                WHERE pv.case_id = pc.case_id
+                  AND pv.version_number = 1
+                  AND ar.status = N'Illustrative'
+                  AND CHARINDEX(N'PROVISIONAL', CONVERT(nvarchar(max), ar.route_snapshot)) > 0
+            )
+        END AS bigint) AS illustrative_provisional_v1_count
     FROM @SubmittedUtilization AS d
     LEFT JOIN pt.pricing_case AS pc ON pc.proposal_number = d.proposal_number
     LEFT JOIN pt.working_draft AS wd ON wd.case_id = pc.case_id
@@ -177,7 +197,8 @@ SELECT
         WHEN j.has_approved_version = 1 THEN N'APPROVED_VERSION_BLOCKING'
         WHEN j.has_pending_approval = 1 THEN N'PENDING_APPROVAL_BLOCKING'
         WHEN j.has_v1_submitted = 0 THEN N'HISTORICAL_V1_NOT_SUBMITTED'
-        WHEN j.has_v1_illustrative_provisional = 0 THEN N'ILLUSTRATIVE_APPROVAL_MISMATCH'
+        WHEN ISNULL(j.illustrative_provisional_v1_count, 0) <> 1 THEN N'ILLUSTRATIVE_APPROVAL_MISMATCH'
+        WHEN ISNULL(j.working_draft_rows, 0) <> 1 THEN N'WORKING_DRAFT_AMBIGUOUS'
         WHEN sa.proposal_number IS NOT NULL
          AND j.case_status = N'Submitted'
          AND j.draft_status = N'Editable'
@@ -187,7 +208,8 @@ SELECT
          AND j.has_approved_version = 0
          AND j.has_pending_approval = 0
          AND j.has_v1_submitted = 1
-         AND j.has_v1_illustrative_provisional = 1
+         AND j.illustrative_provisional_v1_count = 1
+         AND j.working_draft_rows = 1
             THEN N'SUBMITTED_APPLY_ELIGIBLE'
         WHEN sa.proposal_number IS NOT NULL THEN N'SUBMITTED_APPLY_INELIGIBLE'
         ELSE N'OUT_OF_SUBMITTED_APPLY_SCOPE'

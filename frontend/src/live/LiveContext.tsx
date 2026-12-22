@@ -69,7 +69,7 @@ import {
 } from './liveWorkspaceFinancialPreview';
 import { additionalCostsPending } from '../domain/odc';
 import { fetchCostMasterIntoDb } from './liveCostMaster';
-import { stampRenewalColaFromMaster } from './liveColaHydration';
+import { stampRenewalColaFromMaster, syncPricingCaseRenewalColaFromReview } from './liveColaHydration';
 import {
   persistResolvableResourceRates,
   removePersistedResource,
@@ -618,10 +618,14 @@ export function LiveProvider({
         const openN = bundle.openVersionNumber ?? defaultOpenVersionNumber(hydrated.vs);
         if (stalePersona(epoch)) return false;
         const priorCase = findCase(dbRef.current, id);
-        const pricingCase = preserveScenarioFieldsOnHydrate(priorCase, {
+        let pricingCase = preserveScenarioFieldsOnHydrate(priorCase, {
           ...hydrated,
           vs: hydrated.vs.map((v) => ({ ...v })),
         });
+        pricingCase = syncPricingCaseRenewalColaFromReview(
+          pricingCase,
+          bundle.renewalReview as import('./liveRenewalReviewState').RenewalReviewApi | null,
+        );
         const dbForCola: AppDatabase = { ...db, cases: upsertCase(db.cases, pricingCase) };
         stampRenewalColaFromMaster(dbForCola, pricingCase);
         setDbState((d) => ({ ...d, cases: upsertCase(d.cases, pricingCase) }));

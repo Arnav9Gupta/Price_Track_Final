@@ -317,6 +317,15 @@ export function CaseOverlay() {
     mode === 'live' && (workingVersion.state === 'Draft' || workingVersion.state === 'Working Draft')
       ? workingVersion
       : v;
+  const masterColaPctForChecks =
+    db.cola?.find((row) => row.region === c.region)?.pct ?? null;
+  const renewalReviewForChecks: import('../../live/liveRenewalReviewState').RenewalReviewApi | null | undefined =
+    mode !== 'live'
+      ? null
+      : liveCaseBundle == null
+        ? undefined
+        : ((liveCaseBundle.renewalReview as import('../../live/liveRenewalReviewState').RenewalReviewApi | null) ??
+          null);
   const caseChecks = runCaseChecks(
     c,
     actionVersion,
@@ -324,8 +333,9 @@ export function CaseOverlay() {
     resourcesDirtyLive,
     db,
     mode === 'live',
-    mode === 'live' ? (liveCaseBundle?.renewalReview as import('../../live/liveRenewalReviewState').RenewalReviewApi | null) : null,
+    renewalReviewForChecks,
     mode === 'live' ? benchDirtyLive : false,
+    masterColaPctForChecks,
   );
   const blockers =
     mode === 'live' && liveCaseBundle
@@ -965,12 +975,15 @@ export function CaseOverlay() {
           <aside className="rr" id="rr">
             <ChecksRail
               c={c}
-              v={v}
-              work={ui.work}
+              v={actionVersion}
+              work={displayWork}
               user={user}
               db={db}
               dirty={resourcesDirtyLive}
+              financialAssumptionsDirty={benchDirtyLive}
               liveMode={mode === 'live'}
+              renewalReview={renewalReviewForChecks}
+              masterColaPct={masterColaPctForChecks}
               collapsed={ui.checksCollapsed}
               onToggle={() => setUi({ checksCollapsed: !ui.checksCollapsed })}
             />
@@ -1461,7 +1474,10 @@ function ChecksRail({
   user,
   db,
   dirty,
+  financialAssumptionsDirty,
   liveMode,
+  renewalReview,
+  masterColaPct,
   collapsed,
   onToggle,
 }: {
@@ -1471,11 +1487,24 @@ function ChecksRail({
   user: import('../../domain/types').DemoUser;
   db: import('../../domain/types').AppDatabase;
   dirty: boolean;
+  financialAssumptionsDirty?: boolean;
   liveMode?: boolean;
+  renewalReview?: import('../../live/liveRenewalReviewState').RenewalReviewApi | null | undefined;
+  masterColaPct?: number | null;
   collapsed: boolean;
   onToggle: () => void;
 }) {
-  const checks = runCaseChecks(c, v, work, dirty, db, liveMode);
+  const checks = runCaseChecks(
+    c,
+    v,
+    work,
+    dirty,
+    db,
+    liveMode,
+    renewalReview,
+    financialAssumptionsDirty,
+    masterColaPct,
+  );
   const fails = checks.filter((x) => !x[0]).length;
   return (
     <section className={`rc compact-checks ${collapsed ? 'is-collapsed' : ''}`}>

@@ -192,6 +192,11 @@ WHERE pc.case_status = N'Submitted'
     END = N'Renewal'
   AND pc.prior_sow_weekly_hours IS NULL
   AND pc.actual_weekly_hours IS NULL
+  AND (
+      SELECT COUNT_BIG(*)
+      FROM pt.working_draft AS wd2
+      WHERE wd2.case_id = pc.case_id
+  ) = 1
   AND EXISTS (
       SELECT 1
       FROM pt.pricing_version AS pv
@@ -212,15 +217,6 @@ WHERE pc.case_status = N'Submitted'
       INNER JOIN pt.pricing_version AS pv ON pv.version_id = ar.version_id
       WHERE pv.case_id = pc.case_id AND ar.status = N'Pending'
   )
-  AND EXISTS (
-      SELECT 1
-      FROM pt.approval_request AS ar
-      INNER JOIN pt.pricing_version AS pv ON pv.version_id = ar.version_id
-      WHERE pv.case_id = pc.case_id
-        AND pv.version_number = 1
-        AND ar.status = N'Illustrative'
-        AND CHARINDEX(N'PROVISIONAL', CONVERT(nvarchar(max), ar.route_snapshot)) > 0
-  )
   AND (
       SELECT COUNT_BIG(*)
       FROM pt.approval_request AS ar
@@ -228,6 +224,7 @@ WHERE pc.case_status = N'Submitted'
       WHERE pv.case_id = pc.case_id
         AND pv.version_number = 1
         AND ar.status = N'Illustrative'
+        AND CHARINDEX(N'PROVISIONAL', CONVERT(nvarchar(max), ar.route_snapshot)) > 0
   ) = 1;
 
 DECLARE @EligibleTargetCount int = (SELECT COUNT(*) FROM @Targets);
@@ -276,11 +273,31 @@ BEGIN TRY
         contract_end_date_baseline date NULL
     );
 
+    /* Preserve Draft-scope utilization rows — lock before any mutation */
+    DECLARE @PreservedUtilizationTxn TABLE (
+        proposal_number nvarchar(64) NOT NULL PRIMARY KEY,
+        prior_sow_weekly_hours decimal(18, 4) NOT NULL,
+        actual_weekly_hours decimal(18, 4) NOT NULL
+    );
+    INSERT INTO @PreservedUtilizationTxn (proposal_number, prior_sow_weekly_hours, actual_weekly_hours)
+    SELECT pp.proposal_number, pc.prior_sow_weekly_hours, pc.actual_weekly_hours
+    FROM @PreservedPopulated AS pp
+    INNER JOIN pt.pricing_case AS pc WITH (UPDLOCK, HOLDLOCK) ON pc.proposal_number = pp.proposal_number
+    WHERE pc.prior_sow_weekly_hours = pp.prior_sow_weekly_hours
+      AND pc.actual_weekly_hours = pp.actual_weekly_hours;
+
+    IF (SELECT COUNT(*) FROM @PreservedUtilizationTxn) <> 3
+        THROW 59217, N'Preserved Draft-scope utilization rows could not be locked at expected values inside transaction', 1;
+
     INSERT INTO @LockedTargets (case_id, proposal_number, prior_sow_weekly_hours, actual_weekly_hours, contract_end_date_baseline)
     SELECT t.case_id, t.proposal_number, t.prior_sow_weekly_hours, t.actual_weekly_hours, t.contract_end_date_baseline
     FROM @Targets AS t
     INNER JOIN pt.pricing_case AS pc WITH (UPDLOCK, HOLDLOCK) ON pc.case_id = t.case_id
     INNER JOIN pt.working_draft AS wd WITH (UPDLOCK, HOLDLOCK) ON wd.case_id = pc.case_id
+    INNER JOIN pt.pricing_version AS pv_v1 WITH (UPDLOCK, HOLDLOCK)
+        ON pv_v1.case_id = pc.case_id
+       AND pv_v1.version_number = 1
+       AND pv_v1.version_status = N'Submitted'
     INNER JOIN [sandbox_project-track].dbo.salesforce_opportunities AS sf
         ON UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), sf.[Opportunity ID]))), N''))
          = UPPER(NULLIF(LTRIM(RTRIM(CONVERT(nvarchar(4000), pc.opportunity_id))), N''))
@@ -295,6 +312,11 @@ BEGIN TRY
         END = N'Renewal'
       AND pc.prior_sow_weekly_hours IS NULL
       AND pc.actual_weekly_hours IS NULL
+      AND (
+          SELECT COUNT_BIG(*)
+          FROM pt.working_draft AS wd2
+          WHERE wd2.case_id = pc.case_id
+      ) = 1
       AND EXISTS (
           SELECT 1
           FROM pt.pricing_version AS pv
@@ -315,15 +337,15 @@ BEGIN TRY
           INNER JOIN pt.pricing_version AS pv ON pv.version_id = ar.version_id
           WHERE pv.case_id = pc.case_id AND ar.status = N'Pending'
       )
-      AND EXISTS (
-          SELECT 1
+      AND (
+          SELECT COUNT_BIG(*)
           FROM pt.approval_request AS ar
           INNER JOIN pt.pricing_version AS pv ON pv.version_id = ar.version_id
           WHERE pv.case_id = pc.case_id
             AND pv.version_number = 1
             AND ar.status = N'Illustrative'
             AND CHARINDEX(N'PROVISIONAL', CONVERT(nvarchar(max), ar.route_snapshot)) > 0
-      );
+      ) = 1;
 
     IF (SELECT COUNT(*) FROM @LockedTargets) <> @ExpectedTargetCount
         THROW 59205, N'Locked eligible count mismatch inside transaction', 1;
@@ -336,8 +358,17 @@ BEGIN TRY
     IF OBJECT_ID(N'tempdb..#SrBaseline') IS NOT NULL DROP TABLE #SrBaseline;
     IF OBJECT_ID(N'tempdb..#ResBaseline') IS NOT NULL DROP TABLE #ResBaseline;
     IF OBJECT_ID(N'tempdb..#SacBaseline') IS NOT NULL DROP TABLE #SacBaseline;
+    IF OBJECT_ID(N'tempdb..#PcBaseline') IS NOT NULL DROP TABLE #PcBaseline;
     IF OBJECT_ID(N'tempdb..#PvBaseline') IS NOT NULL DROP TABLE #PvBaseline;
     IF OBJECT_ID(N'tempdb..#VfrBaseline') IS NOT NULL DROP TABLE #VfrBaseline;
+    IF OBJECT_ID(N'tempdb..#VrBaseline') IS NOT NULL DROP TABLE #VrBaseline;
+    IF OBJECT_ID(N'tempdb..#VacBaseline') IS NOT NULL DROP TABLE #VacBaseline;
+    IF OBJECT_ID(N'tempdb..#VcBaseline') IS NOT NULL DROP TABLE #VcBaseline;
+    IF OBJECT_ID(N'tempdb..#VprBaseline') IS NOT NULL DROP TABLE #VprBaseline;
+
+    DECLARE @HasCaseDisplayId bit = CASE WHEN COL_LENGTH(N'pt.pricing_case', N'case_display_id') IS NOT NULL THEN 1 ELSE 0 END;
+    DECLARE @HasVersionCola bit = CASE WHEN OBJECT_ID(N'pt.version_cola', N'U') IS NOT NULL THEN 1 ELSE 0 END;
+    DECLARE @HasVersionProvisionalResult bit = CASE WHEN OBJECT_ID(N'pt.version_provisional_result', N'U') IS NOT NULL THEN 1 ELSE 0 END;
     IF OBJECT_ID(N'tempdb..#ArBaseline') IS NOT NULL DROP TABLE #ArBaseline;
     IF OBJECT_ID(N'tempdb..#AsBaseline') IS NOT NULL DROP TABLE #AsBaseline;
     IF OBJECT_ID(N'tempdb..#AdBaseline') IS NOT NULL DROP TABLE #AdBaseline;
@@ -589,75 +620,80 @@ BEGIN TRY
     FROM pt.scenario_additional_cost AS sac WITH (UPDLOCK, HOLDLOCK)
     INNER JOIN #PsSnapshotBaseline AS psb ON psb.scenario_id = sac.scenario_id;
 
-    SELECT TOP (0)
-        pv.version_id,
-        pv.case_id,
-        pv.version_number,
-        pv.version_status,
-        pv.captured_at,
-        pv.captured_by,
-        pv.source_draft_id,
-        pv.captured_draft_revision,
-        pv.submitted_at,
-        pv.submitted_by,
-        pv.governance_version_id
+    SELECT TOP (0) pc.*
+    INTO #PcBaseline
+    FROM pt.pricing_case AS pc;
+
+    INSERT INTO #PcBaseline
+    SELECT pc.*
+    FROM pt.pricing_case AS pc WITH (UPDLOCK, HOLDLOCK)
+    INNER JOIN @LockedTargets AS lt ON lt.case_id = pc.case_id;
+
+    SELECT TOP (0) pv.*
     INTO #PvBaseline
     FROM pt.pricing_version AS pv;
 
     INSERT INTO #PvBaseline
-    SELECT
-        pv.version_id,
-        pv.case_id,
-        pv.version_number,
-        pv.version_status,
-        pv.captured_at,
-        pv.captured_by,
-        pv.source_draft_id,
-        pv.captured_draft_revision,
-        pv.submitted_at,
-        pv.submitted_by,
-        pv.governance_version_id
+    SELECT pv.*
     FROM pt.pricing_version AS pv WITH (UPDLOCK, HOLDLOCK)
     INNER JOIN @LockedTargets AS lt ON lt.case_id = pv.case_id;
 
-    SELECT TOP (0)
-        vfr.version_id,
-        vfr.onshore_cost,
-        vfr.offshore_cost,
-        vfr.bench_cost,
-        vfr.additional_cost,
-        vfr.ip_product_cost,
-        vfr.ip_product_revenue,
-        vfr.total_cost,
-        vfr.total_revenue,
-        vfr.cm_pct,
-        vfr.projected_onshore_gm_pct,
-        vfr.projected_offshore_gm_pct,
-        vfr.total_projected_gm_pct,
-        vfr.calculator_revision,
-        vfr.calculated_at
+    SELECT TOP (0) vfr.*
     INTO #VfrBaseline
     FROM pt.version_financial_result AS vfr;
 
     INSERT INTO #VfrBaseline
-    SELECT
-        vfr.version_id,
-        vfr.onshore_cost,
-        vfr.offshore_cost,
-        vfr.bench_cost,
-        vfr.additional_cost,
-        vfr.ip_product_cost,
-        vfr.ip_product_revenue,
-        vfr.total_cost,
-        vfr.total_revenue,
-        vfr.cm_pct,
-        vfr.projected_onshore_gm_pct,
-        vfr.projected_offshore_gm_pct,
-        vfr.total_projected_gm_pct,
-        vfr.calculator_revision,
-        vfr.calculated_at
+    SELECT vfr.*
     FROM pt.version_financial_result AS vfr WITH (UPDLOCK, HOLDLOCK)
     INNER JOIN #PvBaseline AS pb ON pb.version_id = vfr.version_id;
+
+    IF OBJECT_ID(N'pt.version_resource', N'U') IS NOT NULL
+    BEGIN
+        SELECT TOP (0) vr.*
+        INTO #VrBaseline
+        FROM pt.version_resource AS vr;
+
+        INSERT INTO #VrBaseline
+        SELECT vr.*
+        FROM pt.version_resource AS vr WITH (UPDLOCK, HOLDLOCK)
+        INNER JOIN #PvBaseline AS pb ON pb.version_id = vr.version_id;
+    END;
+
+    IF OBJECT_ID(N'pt.version_additional_cost', N'U') IS NOT NULL
+    BEGIN
+        SELECT TOP (0) vac.*
+        INTO #VacBaseline
+        FROM pt.version_additional_cost AS vac;
+
+        INSERT INTO #VacBaseline
+        SELECT vac.*
+        FROM pt.version_additional_cost AS vac WITH (UPDLOCK, HOLDLOCK)
+        INNER JOIN #PvBaseline AS pb ON pb.version_id = vac.version_id;
+    END;
+
+    IF @HasVersionCola = 1
+    BEGIN
+        SELECT TOP (0) vc.*
+        INTO #VcBaseline
+        FROM pt.version_cola AS vc;
+
+        INSERT INTO #VcBaseline
+        SELECT vc.*
+        FROM pt.version_cola AS vc WITH (UPDLOCK, HOLDLOCK)
+        INNER JOIN #PvBaseline AS pb ON pb.version_id = vc.version_id;
+    END;
+
+    IF @HasVersionProvisionalResult = 1
+    BEGIN
+        SELECT TOP (0) vpr.*
+        INTO #VprBaseline
+        FROM pt.version_provisional_result AS vpr;
+
+        INSERT INTO #VprBaseline
+        SELECT vpr.*
+        FROM pt.version_provisional_result AS vpr WITH (UPDLOCK, HOLDLOCK)
+        INNER JOIN #PvBaseline AS pb ON pb.version_id = vpr.version_id;
+    END;
 
     SELECT TOP (0)
         ar.approval_request_id,
@@ -754,6 +790,52 @@ BEGIN TRY
            OR pc.contract_end_date <> lt.contract_end_date_baseline
     )
         THROW 59208, N'contract_end_date changed — rolling back', 1;
+
+    /* pricing_case business columns (excluding utilization and optional DB-managed updated_at; case_display_id when present) */
+    IF @HasCaseDisplayId = 1
+    BEGIN
+        IF EXISTS (
+            SELECT b.case_id, b.opportunity_id, b.proposal_number, b.case_status, b.created_by, b.created_at, b.contract_end_date, b.case_display_id
+            FROM #PcBaseline AS b
+            INNER JOIN pt.pricing_case AS pc ON pc.case_id = b.case_id
+            EXCEPT
+            SELECT pc.case_id, pc.opportunity_id, pc.proposal_number, pc.case_status, pc.created_by, pc.created_at, pc.contract_end_date, pc.case_display_id
+            FROM pt.pricing_case AS pc
+            INNER JOIN @LockedTargets AS lt ON lt.case_id = pc.case_id
+        )
+        OR EXISTS (
+            SELECT pc.case_id, pc.opportunity_id, pc.proposal_number, pc.case_status, pc.created_by, pc.created_at, pc.contract_end_date, pc.case_display_id
+            FROM pt.pricing_case AS pc
+            INNER JOIN @LockedTargets AS lt ON lt.case_id = pc.case_id
+            EXCEPT
+            SELECT b.case_id, b.opportunity_id, b.proposal_number, b.case_status, b.created_by, b.created_at, b.contract_end_date, b.case_display_id
+            FROM #PcBaseline AS b
+            INNER JOIN pt.pricing_case AS pc2 ON pc2.case_id = b.case_id
+        )
+            THROW 59232, N'Post-update failed: pricing_case business columns changed in target scope', 1;
+    END
+    ELSE
+    BEGIN
+        IF EXISTS (
+            SELECT b.case_id, b.opportunity_id, b.proposal_number, b.case_status, b.created_by, b.created_at, b.contract_end_date
+            FROM #PcBaseline AS b
+            INNER JOIN pt.pricing_case AS pc ON pc.case_id = b.case_id
+            EXCEPT
+            SELECT pc.case_id, pc.opportunity_id, pc.proposal_number, pc.case_status, pc.created_by, pc.created_at, pc.contract_end_date
+            FROM pt.pricing_case AS pc
+            INNER JOIN @LockedTargets AS lt ON lt.case_id = pc.case_id
+        )
+        OR EXISTS (
+            SELECT pc.case_id, pc.opportunity_id, pc.proposal_number, pc.case_status, pc.created_by, pc.created_at, pc.contract_end_date
+            FROM pt.pricing_case AS pc
+            INNER JOIN @LockedTargets AS lt ON lt.case_id = pc.case_id
+            EXCEPT
+            SELECT b.case_id, b.opportunity_id, b.proposal_number, b.case_status, b.created_by, b.created_at, b.contract_end_date
+            FROM #PcBaseline AS b
+            INNER JOIN pt.pricing_case AS pc2 ON pc2.case_id = b.case_id
+        )
+            THROW 59232, N'Post-update failed: pricing_case business columns changed in target scope', 1;
+    END;
 
     /* --- Post-update baseline comparison (scoped EXCEPT — target case_ids only) --- */
     IF EXISTS (
@@ -929,54 +1011,114 @@ BEGIN TRY
         THROW 59226, N'Post-update failed: scenario_additional_cost baseline changed in target scope', 1;
 
     IF EXISTS (
-        SELECT version_id, case_id, version_number, version_status, captured_at, captured_by, source_draft_id,
-               captured_draft_revision, submitted_at, submitted_by, governance_version_id
-        FROM #PvBaseline
+        SELECT * FROM #PvBaseline
         EXCEPT
-        SELECT pv.version_id, pv.case_id, pv.version_number, pv.version_status, pv.captured_at, pv.captured_by,
-               pv.source_draft_id, pv.captured_draft_revision, pv.submitted_at, pv.submitted_by, pv.governance_version_id
+        SELECT pv.*
         FROM pt.pricing_version AS pv
         INNER JOIN @LockedTargets AS lt ON lt.case_id = pv.case_id
     )
     OR EXISTS (
-        SELECT pv.version_id, pv.case_id, pv.version_number, pv.version_status, pv.captured_at, pv.captured_by,
-               pv.source_draft_id, pv.captured_draft_revision, pv.submitted_at, pv.submitted_by, pv.governance_version_id
+        SELECT pv.*
         FROM pt.pricing_version AS pv
         INNER JOIN @LockedTargets AS lt ON lt.case_id = pv.case_id
         EXCEPT
-        SELECT version_id, case_id, version_number, version_status, captured_at, captured_by, source_draft_id,
-               captured_draft_revision, submitted_at, submitted_by, governance_version_id
-        FROM #PvBaseline
+        SELECT * FROM #PvBaseline
     )
         THROW 59227, N'Post-update failed: pricing_version baseline changed in target scope', 1;
 
     IF EXISTS (
-        SELECT version_id, onshore_cost, offshore_cost, bench_cost, additional_cost, ip_product_cost, ip_product_revenue,
-               total_cost, total_revenue, cm_pct, projected_onshore_gm_pct, projected_offshore_gm_pct,
-               total_projected_gm_pct, calculator_revision, calculated_at
-        FROM #VfrBaseline
+        SELECT * FROM #VfrBaseline
         EXCEPT
-        SELECT vfr.version_id, vfr.onshore_cost, vfr.offshore_cost, vfr.bench_cost, vfr.additional_cost,
-               vfr.ip_product_cost, vfr.ip_product_revenue, vfr.total_cost, vfr.total_revenue, vfr.cm_pct,
-               vfr.projected_onshore_gm_pct, vfr.projected_offshore_gm_pct, vfr.total_projected_gm_pct,
-               vfr.calculator_revision, vfr.calculated_at
+        SELECT vfr.*
         FROM pt.version_financial_result AS vfr
         INNER JOIN #PvBaseline AS pb ON pb.version_id = vfr.version_id
     )
     OR EXISTS (
-        SELECT vfr.version_id, vfr.onshore_cost, vfr.offshore_cost, vfr.bench_cost, vfr.additional_cost,
-               vfr.ip_product_cost, vfr.ip_product_revenue, vfr.total_cost, vfr.total_revenue, vfr.cm_pct,
-               vfr.projected_onshore_gm_pct, vfr.projected_offshore_gm_pct, vfr.total_projected_gm_pct,
-               vfr.calculator_revision, vfr.calculated_at
+        SELECT vfr.*
         FROM pt.version_financial_result AS vfr
         INNER JOIN #PvBaseline AS pb ON pb.version_id = vfr.version_id
         EXCEPT
-        SELECT version_id, onshore_cost, offshore_cost, bench_cost, additional_cost, ip_product_cost, ip_product_revenue,
-               total_cost, total_revenue, cm_pct, projected_onshore_gm_pct, projected_offshore_gm_pct,
-               total_projected_gm_pct, calculator_revision, calculated_at
-        FROM #VfrBaseline
+        SELECT * FROM #VfrBaseline
     )
         THROW 59228, N'Post-update failed: version_financial_result baseline changed in target scope', 1;
+
+    IF OBJECT_ID(N'tempdb..#VrBaseline') IS NOT NULL
+    AND (
+        EXISTS (
+            SELECT * FROM #VrBaseline
+            EXCEPT
+            SELECT vr.*
+            FROM pt.version_resource AS vr
+            INNER JOIN #PvBaseline AS pb ON pb.version_id = vr.version_id
+        )
+        OR EXISTS (
+            SELECT vr.*
+            FROM pt.version_resource AS vr
+            INNER JOIN #PvBaseline AS pb ON pb.version_id = vr.version_id
+            EXCEPT
+            SELECT * FROM #VrBaseline
+        )
+    )
+        THROW 59234, N'Post-update failed: version_resource baseline changed in target scope', 1;
+
+    IF OBJECT_ID(N'tempdb..#VacBaseline') IS NOT NULL
+    AND (
+        EXISTS (
+            SELECT * FROM #VacBaseline
+            EXCEPT
+            SELECT vac.*
+            FROM pt.version_additional_cost AS vac
+            INNER JOIN #PvBaseline AS pb ON pb.version_id = vac.version_id
+        )
+        OR EXISTS (
+            SELECT vac.*
+            FROM pt.version_additional_cost AS vac
+            INNER JOIN #PvBaseline AS pb ON pb.version_id = vac.version_id
+            EXCEPT
+            SELECT * FROM #VacBaseline
+        )
+    )
+        THROW 59235, N'Post-update failed: version_additional_cost baseline changed in target scope', 1;
+
+    IF @HasVersionCola = 1
+    AND OBJECT_ID(N'tempdb..#VcBaseline') IS NOT NULL
+    AND (
+        EXISTS (
+            SELECT * FROM #VcBaseline
+            EXCEPT
+            SELECT vc.*
+            FROM pt.version_cola AS vc
+            INNER JOIN #PvBaseline AS pb ON pb.version_id = vc.version_id
+        )
+        OR EXISTS (
+            SELECT vc.*
+            FROM pt.version_cola AS vc
+            INNER JOIN #PvBaseline AS pb ON pb.version_id = vc.version_id
+            EXCEPT
+            SELECT * FROM #VcBaseline
+        )
+    )
+        THROW 59236, N'Post-update failed: version_cola baseline changed in target scope', 1;
+
+    IF @HasVersionProvisionalResult = 1
+    AND OBJECT_ID(N'tempdb..#VprBaseline') IS NOT NULL
+    AND (
+        EXISTS (
+            SELECT * FROM #VprBaseline
+            EXCEPT
+            SELECT vpr.*
+            FROM pt.version_provisional_result AS vpr
+            INNER JOIN #PvBaseline AS pb ON pb.version_id = vpr.version_id
+        )
+        OR EXISTS (
+            SELECT vpr.*
+            FROM pt.version_provisional_result AS vpr
+            INNER JOIN #PvBaseline AS pb ON pb.version_id = vpr.version_id
+            EXCEPT
+            SELECT * FROM #VprBaseline
+        )
+    )
+        THROW 59237, N'Post-update failed: version_provisional_result baseline changed in target scope', 1;
 
     IF EXISTS (
         SELECT approval_request_id, version_id, governance_version_id, status, submitted_at, requested_by, route_snapshot
@@ -1036,6 +1178,18 @@ BEGIN TRY
         )
     )
         THROW 59231, N'Post-update failed: approval_decision baseline changed in target scope', 1;
+
+    IF EXISTS (
+        SELECT pp.proposal_number
+        FROM @PreservedPopulated AS pp
+        LEFT JOIN pt.pricing_case AS pc ON pc.proposal_number = pp.proposal_number
+        WHERE pc.case_id IS NULL
+           OR pc.prior_sow_weekly_hours IS NULL
+           OR pc.actual_weekly_hours IS NULL
+           OR pc.prior_sow_weekly_hours <> pp.prior_sow_weekly_hours
+           OR pc.actual_weekly_hours <> pp.actual_weekly_hours
+    )
+        THROW 59233, N'Preserved Draft-scope utilization (0003, 0006, 0009) changed before commit — rolling back', 1;
 
     IF @Execute = 0
     BEGIN

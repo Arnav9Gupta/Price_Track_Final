@@ -76,7 +76,40 @@ joined AS (
             WHERE pv.case_id = pc.case_id
               AND pv.version_number = 1
               AND pv.version_status = N'Submitted'
-        ) THEN 1 ELSE 0 END AS bit) AS has_v1_submitted
+              AND pv.submitted_at IS NOT NULL
+              AND pv.approved_at IS NULL
+        ) THEN 1 ELSE 0 END AS bit) AS has_v1_submitted,
+        CAST(CASE WHEN EXISTS (
+            SELECT 1
+            FROM pt.pricing_version AS pv
+            WHERE pv.case_id = pc.case_id AND pv.version_status = N'Approved'
+        ) THEN 1 ELSE 0 END AS bit) AS has_approved_version,
+        CAST(CASE WHEN EXISTS (
+            SELECT 1
+            FROM pt.approval_request AS ar
+            INNER JOIN pt.pricing_version AS pv ON pv.version_id = ar.version_id
+            WHERE pv.case_id = pc.case_id AND ar.status = N'Pending'
+        ) THEN 1 ELSE 0 END AS bit) AS has_pending_approval,
+        CAST(CASE WHEN pc.case_id IS NULL THEN NULL
+            ELSE (
+                SELECT COUNT_BIG(*)
+                FROM pt.working_draft AS wd2
+                WHERE wd2.case_id = pc.case_id
+            )
+        END AS bigint) AS working_draft_rows,
+        CAST(CASE WHEN pc.case_id IS NULL THEN NULL
+            ELSE (
+                SELECT COUNT_BIG(*)
+                FROM pt.approval_request AS ar
+                INNER JOIN pt.pricing_version AS pv ON pv.version_id = ar.version_id
+                WHERE pv.case_id = pc.case_id
+                  AND pv.version_number = 1
+                  AND ar.status = N'Illustrative'
+                  AND CHARINDEX(N'PROVISIONAL', CONVERT(nvarchar(max), ar.route_snapshot)) > 0
+            )
+        END AS bigint) AS illustrative_provisional_v1_count,
+        wd.saved_at AS draft_saved_at,
+        wd.saved_revision AS draft_saved_revision
     FROM @Expected AS e
     LEFT JOIN pt.pricing_case AS pc ON pc.proposal_number = e.proposal_number
     LEFT JOIN pt.working_draft AS wd ON wd.case_id = pc.case_id
@@ -94,12 +127,38 @@ SELECT
     j.mapped_rate_card_type,
     j.contract_end_date,
     j.has_v1_submitted,
+    j.has_approved_version,
+    j.has_pending_approval,
+    j.working_draft_rows,
+    j.illustrative_provisional_v1_count,
+    j.draft_saved_at,
+    j.draft_saved_revision,
     CASE
         WHEN j.case_id IS NULL THEN N'MISSING_OR_UNEXPECTED_TARGET'
         WHEN j.mapped_rate_card_type <> N'Renewal' THEN N'NOT_RENEWAL_CLASSIFIED'
+        WHEN j.submitted_apply_scope = 1 AND j.working_draft_rows <> 1 THEN N'WORKING_DRAFT_AMBIGUOUS'
+        WHEN j.submitted_apply_scope = 1 AND j.case_status <> N'Submitted' THEN N'CASE_STATUS_NOT_SUBMITTED'
+        WHEN j.submitted_apply_scope = 1 AND (j.draft_status IS NULL OR j.draft_status <> N'Editable')
+            THEN N'WORKING_DRAFT_NOT_EDITABLE'
+        WHEN j.submitted_apply_scope = 1
+         AND (j.draft_saved_at IS NOT NULL OR j.draft_saved_revision IS NOT NULL)
+            THEN N'WORKING_DRAFT_REVISION_UNEXPECTED'
+        WHEN j.submitted_apply_scope = 1 AND j.has_approved_version = 1 THEN N'APPROVED_VERSION_UNEXPECTED'
+        WHEN j.submitted_apply_scope = 1 AND j.has_pending_approval = 1 THEN N'PENDING_APPROVAL_UNEXPECTED'
+        WHEN j.submitted_apply_scope = 1 AND j.has_v1_submitted = 0 THEN N'HISTORICAL_V1_NOT_SUBMITTED'
+        WHEN j.submitted_apply_scope = 1 AND ISNULL(j.illustrative_provisional_v1_count, 0) <> 1
+            THEN N'ILLUSTRATIVE_APPROVAL_MISMATCH'
         WHEN j.submitted_apply_scope = 1
          AND j.prior_sow_weekly_hours = j.expected_prior
          AND j.actual_weekly_hours = j.expected_actual
+         AND j.case_status = N'Submitted'
+         AND j.draft_status = N'Editable'
+         AND j.has_v1_submitted = 1
+         AND j.illustrative_provisional_v1_count = 1
+         AND j.has_approved_version = 0
+         AND j.has_pending_approval = 0
+         AND j.draft_saved_at IS NULL
+         AND j.draft_saved_revision IS NULL
             THEN N'SYNTHETIC_DEV_POPULATED'
         WHEN j.submitted_apply_scope = 0
          AND j.prior_sow_weekly_hours = j.expected_prior

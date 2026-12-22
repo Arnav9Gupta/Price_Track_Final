@@ -3,6 +3,8 @@ import { latest } from '../domain/permissions';
 import { stampMandatoryCola, validRegionalPct } from '../domain/renewalCola';
 import type { AppDatabase, PricingCase, Version } from '../domain/types';
 import type { ApiVersionColaSnapshot } from './apiTypes';
+import type { RenewalReviewApi } from './liveRenewalReviewState';
+import { applyRenewalReviewHydration } from './liveRenewalHydration';
 
 function applySnapToVersion(v: Version, snap: ApiVersionColaSnapshot, regionFallback?: string): Version {
   const region = snap.region_snapshot?.trim() || regionFallback || undefined;
@@ -49,4 +51,19 @@ export function stampRenewalColaFromMaster(db: AppDatabase, c: PricingCase): Pri
   if (validRegionalPct(v.colaSnapshot?.pct)) return c;
   stampMandatoryCola(db, c, v);
   return c;
+}
+
+/** Align pricing-case version COLA fields with authoritative renewal-review API (post-save / bundle sync). */
+export function syncPricingCaseRenewalColaFromReview(
+  c: PricingCase,
+  api: RenewalReviewApi | null | undefined,
+): PricingCase {
+  if (!api || !isRenewal(c)) return c;
+  const targetN =
+    api.version_number != null && Number.isFinite(Number(api.version_number))
+      ? Number(api.version_number)
+      : latest(c).n;
+  const v = c.vs.find((row) => row.n === targetN);
+  if (!v) return c;
+  return applyRenewalReviewHydration(c, v, api);
 }

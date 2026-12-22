@@ -10,13 +10,14 @@ describe('applyRenewalReviewHydration', () => {
       vs: [],
     } as PricingCase;
     const v: Version = { n: 1, state: 'Draft', on: [], off: [] };
-    applyRenewalReviewHydration(c, v, {
+    c.vs = [v];
+    const next = applyRenewalReviewHydration(c, v, {
       mandatory_cola: true,
       version_cola_pct: 3,
       region: 'APAC',
       client_partner_review: 'Pending',
     });
-    expect(v.mandatoryCola).toBe(true);
-    expect(v.colaSnapshot?.pct).toBe(3);
+    expect(next.vs[0].mandatoryCola).toBe(true);
+    expect(next.vs[0].colaSnapshot?.pct).toBe(3);
   });
 });

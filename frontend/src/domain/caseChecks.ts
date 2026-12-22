@@ -1,10 +1,8 @@
 import { calcRow } from './calc';
 import type { AppDatabase, PricingCase, Version, WorkCopy } from './types';
 import type { RenewalReviewApi } from '../live/liveRenewalReviewState';
-import { numOrNull } from '../live/liveRenewalReviewState';
 import { isRenewal } from './deckHelpers';
-import { validRegionalPct } from './renewalCola';
-import { resolveVersionColaPct } from '../live/liveRenewalReviewState';
+import { liveColaCheckFromReadiness, resolveLiveColaReadiness } from '../live/liveColaReadiness';
 import {
   LOW_OVERALL_CM_WARNING,
   overallCmLowWarning,
@@ -20,8 +18,9 @@ export function runCaseChecks(
   dirty: boolean,
   db?: AppDatabase,
   liveMode?: boolean,
-  renewalReview?: RenewalReviewApi | null,
+  renewalReview?: RenewalReviewApi | null | undefined,
   financialAssumptionsDirty?: boolean,
+  dbMasterColaPct?: number | null,
 ): CaseCheck[] {
   const out: CaseCheck[] = [];
   if (!work.on.length && !work.off.length) out.push([false, 'Add resource requirements', 'sec-eff']);
@@ -49,25 +48,10 @@ export function runCaseChecks(
     out.push([false, liveMode ? 'Save resource changes first' : 'Save draft first', 'sec-eff']);
   }
   if (isRenewal(c)) {
-    const mandatoryCola = v.mandatoryCola || renewalReview?.mandatory_cola === true;
-    const snapPct = resolveVersionColaPct(c, v, renewalReview);
-    if (mandatoryCola) {
-      if (!validRegionalPct(snapPct)) {
-        out.push([
-          false,
-          `Working-draft Regional COLA snapshot missing for ${c.region}; reload the case or save draft to capture the active master`,
-          'sec-eff',
-        ]);
-      }
-    } else if (!validRegionalPct(snapPct)) {
-      const pendingCp =
-        renewalReview?.client_partner_review === 'Pending' ||
-        renewalReview?.client_partner_review === 'Not requested';
-      if (pendingCp && validRegionalPct(numOrNull(renewalReview?.master_cola_pct))) {
-        out.push([false, 'Client Partner COLA review pending', 'sec-eff']);
-      } else {
-        out.push([false, 'COLA awaits Finance definition', 'sec-eff']);
-      }
+    const colaReadiness = resolveLiveColaReadiness(c, v, renewalReview, dbMasterColaPct);
+    const colaCheck = liveColaCheckFromReadiness(colaReadiness);
+    if (colaCheck) {
+      out.push([colaCheck[0], colaCheck[1], 'sec-eff']);
     }
   }
   if (!c.bur) out.push([false, 'Assign BU Head', 'sec-rev']);

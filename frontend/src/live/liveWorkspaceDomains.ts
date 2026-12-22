@@ -1,6 +1,6 @@
 import { additionalCostsPending } from '../domain/odc';
 import type { AppDatabase, OdcRow, WorkCopy } from '../domain/types';
-import { resourcesDirty, resourcesDirtyExcludingBench } from './liveResourceBaseline';
+import { benchAssumptionDirty, resourcesDirty } from './liveResourceBaseline';
 import { workHasResolvableUnpersistedRates } from './liveResourceSync';
 
 export function liveResourcesDirty(
@@ -8,6 +8,13 @@ export function liveResourcesDirty(
   persistedResourceSig: string | null,
 ): boolean {
   return resourcesDirty(work, persistedResourceSig);
+}
+
+export function liveBenchAssumptionDirty(
+  work: WorkCopy | null,
+  persistedBenchSig: string | null,
+): boolean {
+  return benchAssumptionDirty(work, persistedBenchSig);
 }
 
 export function liveAdditionalCostsDirty(work: WorkCopy | null, additionalDraft: OdcRow[] | null): boolean {
@@ -26,9 +33,11 @@ export function liveWorkspacePending(
   persistedResourceSig: string | null,
   additionalDraft: OdcRow[] | null,
   db?: AppDatabase,
+  persistedBenchSig: string | null = null,
 ): boolean {
   return (
     liveResourcesDirty(work, persistedResourceSig) ||
+    liveBenchAssumptionDirty(work, persistedBenchSig) ||
     liveAdditionalCostsDirty(work, additionalDraft) ||
     liveRatesPersistencePending(work, db)
   );
@@ -42,7 +51,7 @@ export function liveWorkspacePendingExcludingBench(
   db?: AppDatabase,
 ): boolean {
   return (
-    resourcesDirtyExcludingBench(work, persistedResourceSig) ||
+    liveResourcesDirty(work, persistedResourceSig) ||
     liveAdditionalCostsDirty(work, additionalDraft) ||
     liveRatesPersistencePending(work, db)
   );

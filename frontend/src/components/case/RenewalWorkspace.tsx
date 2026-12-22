@@ -10,6 +10,7 @@ import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../.
 import { markRenewalColaReviewed, persistRegionalCola } from '../../preview/previewActions';
 import {
   colaCalculationLabel,
+  numOrNull,
   resolveMasterColaPct,
   resolveVersionColaPct,
   type RenewalReviewApi,
@@ -79,9 +80,17 @@ export function RenewalWorkspace({
     : v;
   const t = totalsWithRenewalCola(c, versionForTotals, work, db);
   const colaAmount = 'colaAmount' in t ? t.colaAmount : null;
+  const contractedWeeklyHours =
+    c.sow != null && Number.isFinite(Number(c.sow))
+      ? Number(c.sow)
+      : numOrNull(renewalApi?.prior_sow_weekly_hours);
+  const actualWeeklyHours =
+    c.actual != null && Number.isFinite(Number(c.actual))
+      ? Number(c.actual)
+      : numOrNull(renewalApi?.actual_weekly_hours);
   const util = computeUtilization({
-    contractedWeeklyHours: c.sow != null && Number.isFinite(Number(c.sow)) ? Number(c.sow) : null,
-    actualWeeklyHours: c.actual != null && Number.isFinite(Number(c.actual)) ? Number(c.actual) : null,
+    contractedWeeklyHours,
+    actualWeeklyHours,
   });
   const isCurrentVersion = v.n === latest(c).n;
   const [savingCola, setSavingCola] = useState(false);

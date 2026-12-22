@@ -44,7 +44,13 @@ import { defaultOpenVersionNumber } from './liveVersionLifecycle';
 import { buildFinancialCalculateBody } from './liveFinancialCalculate';
 import { saveAdditionalCostsOnly } from './liveAdditionalCostsSave';
 import { refreshWorkspaceFinancialPreview } from './liveAdditionalCostsAfterSave';
-import { captureResourceBaseline, preserveResourceBaselineOnOdcMerge } from './liveResourceBaseline';
+import {
+  benchAssumptionDirty,
+  captureBenchBaseline,
+  captureResourceBaseline,
+  needsDraftRevisionCapture,
+  preserveResourceBaselineOnOdcMerge,
+} from './liveResourceBaseline';
 import { patchWorkingDraftOdcInDb } from './liveCaseWorkOdcPatch';
 import { resolveSavedCalculationForBundle } from './liveSavedCalculationSnapshot';
 import { mapVersionSnapshotFinancial, mapVersionSnapshotToWork, type ApiVersionSnapshot } from './liveVersionSnapshot';
@@ -53,6 +59,7 @@ import {
   liveWorkspacePending,
   liveWorkspacePendingExcludingBench,
   liveResourcesDirty,
+  liveBenchAssumptionDirty,
 } from './liveWorkspaceDomains';
 import { mergeUnsavedBenchAfterHydrate } from './liveHydrationWork';
 import { benchUiPercentToApiFraction } from './liveBenchAssumptions';
@@ -448,6 +455,7 @@ export function LiveProvider({
         work,
         dirty: false,
         persistedResourceSig: captureResourceBaseline(work),
+        persistedBenchSig: captureBenchBaseline(work),
         overlayExpanded: entry.overlayExpanded,
         caseScrollAnchor: entry.anchor,
         scenarioOpen: null,
@@ -571,10 +579,10 @@ export function LiveProvider({
       if (stalePersona(epoch)) return false;
       const previousOpen = uiRef.current.open?.id === id ? uiRef.current.open.v : null;
       const priorWork = uiRef.current.open?.id === id ? uiRef.current.work : null;
+      const priorBenchDirty = benchAssumptionDirty(priorWork, uiRef.current.persistedBenchSig);
+      const priorResourceDirty = liveResourcesDirty(priorWork, uiRef.current.persistedResourceSig);
       const priorDirty =
-        Boolean(priorWork) &&
-        (uiRef.current.dirty ||
-          liveResourcesDirty(priorWork, uiRef.current.persistedResourceSig));
+        Boolean(priorWork) && (uiRef.current.dirty || priorResourceDirty || priorBenchDirty);
       logWorkingDraftDiag('hydrate_start', {
         caseId: id,
         selectedVersion: previousOpen,
@@ -624,13 +632,16 @@ export function LiveProvider({
         const hydratedWork = openCaseWork(c, v);
         const work = mergeUnsavedBenchAfterHydrate(priorWork, hydratedWork, priorDirty);
         const baseline = captureResourceBaseline(hydratedWork);
-        const dirtyAfter = liveResourcesDirty(work, baseline);
+        const benchBaseline = captureBenchBaseline(hydratedWork);
+        const dirtyAfter =
+          liveResourcesDirty(work, baseline) || benchAssumptionDirty(work, benchBaseline);
         setUi((prev) => ({
           navStack: prev.open ? prev.navStack : [...prev.navStack, snapshotNav(prev)],
           open: { id, v: openN, an: anchor },
           work,
           dirty: dirtyAfter,
           persistedResourceSig: baseline,
+          persistedBenchSig: benchBaseline,
           serverResourceBaselineSig: baseline,
           liveWorkingStash: null,
           historicalVersionWork: null,
@@ -825,10 +836,56 @@ export function LiveProvider({
           return;
         }
         const resourceDirty = liveResourcesDirty(work, uiRef.current.persistedResourceSig);
+        const benchDirty = liveBenchAssumptionDirty(work, uiRef.current.persistedBenchSig);
         const acDirty = liveAdditionalCostsDirty(work, uiRef.current.additionalDraft);
         const ratesNeeded = workHasResolvableUnpersistedRates(work, dbRef.current);
         workspaceSaveInFlight.current = true;
         try {
+          if (!resourceDirty && !acDirty && !ratesNeeded && benchDirty) {
+            await ensureEditableWorkingDraft(caseId);
+            const revNow = liveCaseBundleRef.current?.draftRevision;
+            if (!revNow) {
+              toast('Draft revision unavailable');
+              return;
+            }
+            const saved = (await saveDraftRevision(caseId, revNow, {
+              bench_loading_pct: benchUiPercentToApiFraction(work.bench),
+            })) as {
+              saved_revision?: string;
+              saved_at?: string;
+              saved_calculation?: Record<string, unknown> | null;
+            };
+            const savedCalc = resolveSavedCalculationForBundle(
+              caseId,
+              {
+                saved_revision: saved?.saved_revision ?? null,
+                draft_saved_at: saved?.saved_at ?? null,
+                current_revision: saved?.saved_revision ?? revNow,
+              },
+              (saved?.saved_calculation as Record<string, unknown> | null) ?? null,
+            );
+            if (savedCalc.savedFinancial) {
+              setLiveCaseBundle((b) =>
+                b
+                  ? {
+                      ...b,
+                      savedFinancial: savedCalc.savedFinancial,
+                      draftSavedAt: savedCalc.draftSavedAt,
+                      savedRevision: savedCalc.savedRevision,
+                      draftRevision: saved?.saved_revision ?? b.draftRevision,
+                    }
+                  : b,
+              );
+            }
+            const activeN =
+              liveCaseBundleRef.current?.activeWorkingVersionNumber ?? uiRef.current.open?.v ?? null;
+            await openCaseHydrated(caseId, undefined, {
+              preferredOpenVersion: activeN,
+              preserveWorkingVersion: true,
+            });
+            toast('Working draft revision saved');
+            return;
+          }
           if (resourceDirty || acDirty) {
             await ensureEditableWorkingDraft(caseId);
             const stagedOdc = uiRef.current.additionalDraft ?? work.odc;
@@ -1074,6 +1131,7 @@ export function LiveProvider({
                 ? {
                     work: prev.work,
                     persistedResourceSig: prev.persistedResourceSig,
+                    persistedBenchSig: prev.persistedBenchSig,
                     additionalDraft: prev.additionalDraft,
                   }
                 : null);
@@ -1099,11 +1157,12 @@ export function LiveProvider({
         workspaceSaveInFlight.current = true;
         try {
         const resourceDirty = liveResourcesDirty(work, uiRef.current.persistedResourceSig);
+        const benchDirty = liveBenchAssumptionDirty(work, uiRef.current.persistedBenchSig);
         const acDirty =
           opts.includeAdditionalCosts &&
           liveAdditionalCostsDirty(work, uiRef.current.additionalDraft);
         const ratePersistenceNeeded = workHasResolvableUnpersistedRates(work, dbRef.current);
-        if (!resourceDirty && !acDirty && !ratePersistenceNeeded) {
+        if (!resourceDirty && !acDirty && !ratePersistenceNeeded && !benchDirty) {
           toast('No unsaved workspace changes');
           return;
         }
@@ -1132,6 +1191,66 @@ export function LiveProvider({
         }
         if (blocked) {
           toast(blocked);
+          return;
+        }
+        if (benchDirty && !resourceDirty && !acDirty && !ratePersistenceNeeded) {
+          try {
+            const ensured = await ensureEditableWorkingDraft(caseId);
+            if (ensured.currentRevision) {
+              setLiveCaseBundle((b) =>
+                b ? { ...b, draftRevision: ensured.currentRevision ?? b.draftRevision } : b,
+              );
+            }
+            const revNow = ensured.currentRevision ?? liveCaseBundleRef.current?.draftRevision;
+            if (!revNow) {
+              toast('Draft revision unavailable');
+              return;
+            }
+            const saved = (await saveDraftRevision(caseId, revNow, {
+              bench_loading_pct: benchUiPercentToApiFraction(work.bench),
+            })) as {
+              saved_revision?: string;
+              saved_at?: string;
+              saved_calculation?: Record<string, unknown> | null;
+            };
+            const savedCalc = resolveSavedCalculationForBundle(
+              caseId,
+              {
+                saved_revision: saved?.saved_revision ?? null,
+                draft_saved_at: saved?.saved_at ?? null,
+                current_revision: saved?.saved_revision ?? revNow,
+              },
+              (saved?.saved_calculation as Record<string, unknown> | null) ?? null,
+            );
+            if (savedCalc.savedFinancial) {
+              setLiveCaseBundle((b) =>
+                b
+                  ? {
+                      ...b,
+                      savedFinancial: savedCalc.savedFinancial,
+                      draftSavedAt: savedCalc.draftSavedAt,
+                      savedRevision: savedCalc.savedRevision,
+                      draftRevision: saved?.saved_revision ?? b.draftRevision,
+                    }
+                  : b,
+              );
+            }
+            const activeN =
+              liveCaseBundleRef.current?.activeWorkingVersionNumber ?? uiRef.current.open?.v ?? null;
+            await openCaseHydrated(caseId, undefined, {
+              preferredOpenVersion: activeN,
+              preserveWorkingVersion: true,
+            });
+            try {
+              const readiness = (await fetchApprovalReadiness(caseId)) as Record<string, unknown>;
+              setLiveCaseBundle((b) => (b ? { ...b, approvalReadiness: readiness } : b));
+            } catch {
+              /* optional */
+            }
+            toast('Working draft revision saved');
+          } catch (e) {
+            toast(liveApiErrorMessage(e));
+          }
           return;
         }
         const stagedOdc = uiRef.current.additionalDraft ?? work.odc;
@@ -1178,7 +1297,19 @@ export function LiveProvider({
             const bundleNow = liveCaseBundleRef.current;
             const revNow = bundleNow?.draftRevision;
             if (!revNow || bundleNow?.draftStatus !== 'Editable') return false;
-            if (bundleNow.savedRevision === revNow) return false;
+            const benchDirtyNow = liveBenchAssumptionDirty(
+              uiRef.current.work,
+              uiRef.current.persistedBenchSig,
+            );
+            if (
+              !needsDraftRevisionCapture({
+                savedRevision: bundleNow.savedRevision,
+                currentRevision: revNow,
+                benchDirty: benchDirtyNow,
+              })
+            ) {
+              return false;
+            }
             if (
               liveWorkspacePendingExcludingBench(
                 uiRef.current.work,
@@ -1244,6 +1375,10 @@ export function LiveProvider({
             const captured = await captureRevisionAfterWorkspaceSave(activeBefore);
             if (captured) {
               toast('Draft saved and revision captured — ready for approval when checks pass');
+            } else if (
+              liveBenchAssumptionDirty(uiRef.current.work, uiRef.current.persistedBenchSig)
+            ) {
+              toast('Workspace saved; bench loading still needs Save draft revision');
             }
           } else if (result.additionalCostsSaved) {
             const costsRaw = await fetchAdditionalCosts(caseId);
@@ -1429,10 +1564,19 @@ export function LiveProvider({
           uiRef.current.persistedResourceSig,
           uiRef.current.additionalDraft,
           dbRef.current,
+          uiRef.current.persistedBenchSig,
         );
         liveSubmitDiag('readiness workspace', { pendingSave: pending });
         if (pending) {
-          toast('Save draft first — workspace inputs are not fully persisted');
+          if (
+            liveBenchAssumptionDirty(uiRef.current.work, uiRef.current.persistedBenchSig) &&
+            !liveResourcesDirty(uiRef.current.work, uiRef.current.persistedResourceSig) &&
+            !liveAdditionalCostsDirty(uiRef.current.work, uiRef.current.additionalDraft)
+          ) {
+            toast('Save bench loading changes first');
+          } else {
+            toast('Save draft first — workspace inputs are not fully persisted');
+          }
           return;
         }
         const pricingCase = findCase(dbRef.current, caseId);
@@ -1779,6 +1923,7 @@ export function LiveProvider({
             work: null,
             dirty: false,
             persistedResourceSig: null,
+            persistedBenchSig: null,
             navStack: [],
             adm: null,
             f: defaultFilters(),

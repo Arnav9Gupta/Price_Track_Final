@@ -28,6 +28,7 @@ export const defaultUiState = (): UiState => ({
   selRow: null,
   dirty: false,
   persistedResourceSig: null,
+  persistedBenchSig: null,
   serverResourceBaselineSig: null,
   liveWorkingStash: null,
   historicalVersionWork: null,

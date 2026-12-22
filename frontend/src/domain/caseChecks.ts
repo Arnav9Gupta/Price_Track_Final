@@ -4,6 +4,7 @@ import type { RenewalReviewApi } from '../live/liveRenewalReviewState';
 import { numOrNull } from '../live/liveRenewalReviewState';
 import { isRenewal } from './deckHelpers';
 import { validRegionalPct } from './renewalCola';
+import { resolveVersionColaPct } from '../live/liveRenewalReviewState';
 import {
   LOW_OVERALL_CM_WARNING,
   overallCmLowWarning,
@@ -20,6 +21,7 @@ export function runCaseChecks(
   db?: AppDatabase,
   liveMode?: boolean,
   renewalReview?: RenewalReviewApi | null,
+  financialAssumptionsDirty?: boolean,
 ): CaseCheck[] {
   const out: CaseCheck[] = [];
   if (!work.on.length && !work.off.length) out.push([false, 'Add resource requirements', 'sec-eff']);
@@ -41,14 +43,14 @@ export function runCaseChecks(
       }
     });
   }
-  if (dirty) out.push([false, liveMode ? 'Save resource changes first' : 'Save draft first', 'sec-eff']);
+  if (financialAssumptionsDirty) {
+    out.push([false, liveMode ? 'Save bench loading changes first' : 'Save financial assumptions first', 'sec-eff']);
+  } else if (dirty) {
+    out.push([false, liveMode ? 'Save resource changes first' : 'Save draft first', 'sec-eff']);
+  }
   if (isRenewal(c)) {
     const mandatoryCola = v.mandatoryCola || renewalReview?.mandatory_cola === true;
-    const snapPct = validRegionalPct(v.colaSnapshot?.pct)
-      ? v.colaSnapshot!.pct!
-      : validRegionalPct(numOrNull(renewalReview?.version_cola_pct))
-        ? numOrNull(renewalReview!.version_cola_pct)!
-        : null;
+    const snapPct = resolveVersionColaPct(c, v, renewalReview);
     if (mandatoryCola) {
       if (!validRegionalPct(snapPct)) {
         out.push([
@@ -57,8 +59,15 @@ export function runCaseChecks(
           'sec-eff',
         ]);
       }
-    } else if (snapPct == null) {
-      out.push([false, 'COLA awaits Finance definition', 'sec-eff']);
+    } else if (!validRegionalPct(snapPct)) {
+      const pendingCp =
+        renewalReview?.client_partner_review === 'Pending' ||
+        renewalReview?.client_partner_review === 'Not requested';
+      if (pendingCp && validRegionalPct(numOrNull(renewalReview?.master_cola_pct))) {
+        out.push([false, 'Client Partner COLA review pending', 'sec-eff']);
+      } else {
+        out.push([false, 'COLA awaits Finance definition', 'sec-eff']);
+      }
     }
   }
   if (!c.bur) out.push([false, 'Assign BU Head', 'sec-rev']);

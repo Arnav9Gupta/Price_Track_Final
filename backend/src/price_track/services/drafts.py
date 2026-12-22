@@ -149,8 +149,8 @@ class DraftSaveService:
                 if not self.repo.draft_save_contract():
                     raise HTTPException(409,'Deployed Save Draft columns are not verified')
                 state=self.repo.current_state(draft_id)
-                revision=current_revision(state)
-                if revision!=expected_revision:
+                revision_before=current_revision(state)
+                if revision_before!=expected_revision:
                     raise HTTPException(409,'Working Draft changed before Save Draft')
                 if bench_loading_pct is not None and hasattr(self.repo, 'apply_draft_assumptions'):
                     from decimal import Decimal
@@ -163,6 +163,14 @@ class DraftSaveService:
                         'calculation_revision': state['draft'].get('calculation_revision'),
                     }
                     self.repo.apply_draft_assumptions(draft_id, assumptions)
+                else:
+                    if bench_loading_pct is not None and not hasattr(self.repo, 'apply_draft_assumptions'):
+                        raise HTTPException(
+                            409,
+                            'Bench loading cannot be saved — draft assumptions contract is unavailable',
+                        )
+                state=self.repo.current_state(draft_id)
+                revision=current_revision(state)
                 saved=self.repo.save_draft(case_id,draft_id,self.principal.user_id,revision)
                 if not saved:
                     raise HTTPException(409,'Working Draft is no longer editable')

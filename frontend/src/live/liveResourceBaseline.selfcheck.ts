@@ -1,6 +1,11 @@
 /** Offline — run: npx tsx src/live/liveResourceBaseline.selfcheck.ts */
 import assert from 'node:assert/strict';
-import { captureResourceBaseline, resourcesDirty } from './liveResourceBaseline';
+import {
+  benchAssumptionDirty,
+  captureBenchBaseline,
+  captureResourceBaseline,
+  resourcesDirty,
+} from './liveResourceBaseline';
 import type { WorkCopy } from '../domain/types';
 
 const base: WorkCopy = {
@@ -18,5 +23,9 @@ const odcOnly: WorkCopy = {
   odc: [{ item: 'Travel', quantity: '1', unitCost: '1', months: '1', notes: '', costTypeId: 'x' }],
 };
 assert.equal(resourcesDirty(odcOnly, sig), false, 'ODC-only edits must not mark resources dirty');
+
+const benchBaseline = captureBenchBaseline(base);
+assert.equal(benchAssumptionDirty({ ...base, bench: 0.5 }, benchBaseline), true);
+assert.equal(resourcesDirty({ ...base, bench: 0.5 }, sig), false, 'bench-only must not mark resource rows dirty');
 
 console.log('liveResourceBaseline.selfcheck: ok');

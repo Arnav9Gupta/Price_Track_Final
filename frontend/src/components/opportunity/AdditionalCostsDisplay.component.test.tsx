@@ -53,7 +53,7 @@ describe('PricingApprovalReviewPage Additional Costs row', () => {
         sessionUserId={null}
         onBack={() => undefined}
         onClose={() => undefined}
-        onDecide={() => undefined}
+        onSubmitDecision={async () => undefined}
       />,
     );
     await userEvent.click(screen.getByRole('button', { name: /Additional Costs/i }));

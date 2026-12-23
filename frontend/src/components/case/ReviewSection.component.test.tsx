@@ -6,7 +6,7 @@ import { defaultUiState } from '../../state/defaultUi';
 import { seedApprovalReviewCase, viewerUser } from '../../test/seedApprovalReviewCase';
 
 describe('ReviewSection approval controls', () => {
-  it('shows required approvals journey and chained approve label', () => {
+  it('hides inline decision controls in Live mode (dedicated approval workspace)', () => {
     const { c, v, user, db } = seedApprovalReviewCase();
     render(
       <ReviewSection
@@ -16,6 +16,29 @@ describe('ReviewSection approval controls', () => {
         db={db}
         ui={defaultUiState}
         mode="live"
+        setUi={() => undefined}
+        persist={() => undefined}
+        onValidateHrPrice={() => undefined}
+        onValidateLegacyHr={() => undefined}
+        onRevise={() => undefined}
+        onDecide={() => undefined}
+        onNegotiate={() => null}
+      />,
+    );
+    expect(screen.queryByLabelText(/Decision reason/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Approve/i })).not.toBeInTheDocument();
+  });
+
+  it('shows required approvals journey and chained approve label in Preview', () => {
+    const { c, v, user, db } = seedApprovalReviewCase();
+    render(
+      <ReviewSection
+        c={c}
+        v={v}
+        user={user}
+        db={db}
+        ui={defaultUiState}
+        mode="preview"
         setUi={() => undefined}
         persist={() => undefined}
         onValidateHrPrice={() => undefined}
@@ -55,7 +78,7 @@ describe('ReviewSection approval controls', () => {
     expect(screen.getByText(/Only the assigned active reviewer can decide/i)).toBeInTheDocument();
   });
 
-  it('fires return and approve with reason from textarea', async () => {
+  it('fires return and approve with reason from textarea in Preview', async () => {
     const userEvt = userEvent.setup();
     const onDecide = vi.fn();
     const { c, v, user, db } = seedApprovalReviewCase();
@@ -66,7 +89,7 @@ describe('ReviewSection approval controls', () => {
         user={user}
         db={db}
         ui={defaultUiState}
-        mode="live"
+        mode="preview"
         setUi={() => undefined}
         persist={() => undefined}
         onValidateHrPrice={() => undefined}
@@ -87,7 +110,7 @@ describe('ReviewSection approval controls', () => {
     expect(onDecide).toHaveBeenCalledWith('Returned', 'Fix rates');
   });
 
-  it('uses final Approve label on last step', () => {
+  it('uses final Approve label on last step in Preview', () => {
     const route = {
       ver: 2,
       steps: [{ role: 'EVP' as const, who: 'EVP', dec: null }],
@@ -105,7 +128,7 @@ describe('ReviewSection approval controls', () => {
         user={user}
         db={db}
         ui={defaultUiState}
-        mode="live"
+        mode="preview"
         setUi={() => undefined}
         persist={() => undefined}
         onValidateHrPrice={() => undefined}

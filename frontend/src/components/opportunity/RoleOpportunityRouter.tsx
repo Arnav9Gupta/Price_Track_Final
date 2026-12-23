@@ -1,12 +1,10 @@
 import { findCase } from '../../preview/previewActions';
 import { latest } from '../../domain/permissions';
 import { useAppData } from '../../context/AppDataContext';
-import { opportunityViewForUser, usesDedicatedOpportunityPage } from '../../live/roleOpportunityView';
 import { EmployeeCostRequestPage } from './EmployeeCostRequestPage';
 import { PricingApprovalReviewPage } from './PricingApprovalReviewPage';
-import { postApprovalDecision } from '../../services/liveApiAdapter';
-import { pendingRequestId, liveMyApprovalStep } from '../../live/liveApprovalRoute';
-import type { VersionApprovalDetail } from '../../live/liveApprovalByVersion';
+import { resolveDedicatedOpportunityView } from './resolveRoleOpportunityView';
+import { submitLiveApprovalDecision } from './submitLiveApprovalDecision';
 
 export function RoleOpportunityRouter() {
   const {
@@ -27,8 +25,8 @@ export function RoleOpportunityRouter() {
   const c = findCase(db, ui.open.id);
   if (!c) return null;
   const v = c.vs.find((row) => row.n === ui.open!.v) ?? latest(c);
-  const viewKind = opportunityViewForUser(user);
-  if (!usesDedicatedOpportunityPage(viewKind)) return null;
+  const viewKind = resolveDedicatedOpportunityView(user, mode, c, liveCaseBundle ?? null, liveSessionUserId ?? null);
+  if (!viewKind) return null;
 
   const onBack = () => (ui.navStack?.length ? deckBack() : closeCase());
 
@@ -47,6 +45,7 @@ export function RoleOpportunityRouter() {
         onBack={onBack}
         onClose={closeCase}
         persist={persistFn}
+        toast={toast}
       />
     );
   }
@@ -64,37 +63,14 @@ export function RoleOpportunityRouter() {
         sessionUserId={liveSessionUserId ?? null}
         onBack={onBack}
         onClose={closeCase}
-        onDecide={(decision, reason) => {
-          if (mode === 'live') {
-            const details =
-              (liveCaseBundle?.approvalDetailsByVersion as Record<number, VersionApprovalDetail | null> | null) ??
-              null;
-            const reviewV =
-              [...c.vs]
-                .sort((a, b) => b.n - a.n)
-                .find((row) => details?.[row.n]?.request) ?? latest(c);
-            const detail = (details?.[reviewV.n] ?? null) as Parameters<typeof liveMyApprovalStep>[0];
-            const requestId = pendingRequestId(detail);
-            const step = liveMyApprovalStep(detail, liveSessionUserId ?? null);
-            if (!requestId || !step) {
-              toast('No active approval action is assigned to you for this opportunity');
-              return;
-            }
-            if (decision === 'Returned' && !reason.trim()) {
-              toast('A reason is required to return for rework');
-              return;
-            }
-            const kind =
-              decision === 'Approved' ? 'approve' : decision === 'Rejected' ? 'reject' : 'request-changes';
-            void postApprovalDecision(c.id, requestId, kind, reason)
-              .then(() => {
-                toast('Decision recorded');
-                void liveActions?.reloadOpenCase?.();
-              })
-              .catch((e) => toast(e instanceof Error ? e.message : 'Decision blocked'));
-            return;
+        onSubmitDecision={async (decision, reason) => {
+          if (mode !== 'live') {
+            toast('Approval actions are available in Live mode when you are the assigned reviewer');
+            throw new Error('Preview mode');
           }
-          toast('Approval actions are available in Live mode when you are the assigned reviewer');
+          await submitLiveApprovalDecision(c, liveCaseBundle ?? null, liveSessionUserId ?? null, decision, reason);
+          toast('Decision recorded');
+          await liveActions?.reloadOpenCase?.();
         }}
       />
     );

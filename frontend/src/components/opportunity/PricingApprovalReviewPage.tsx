@@ -7,7 +7,7 @@ import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../.
 import type { AppDataMode, LiveCaseBundle } from '../../context/AppDataContext';
 import type { VersionApprovalDetail } from '../../live/liveApprovalByVersion';
 import { routeForVersionDetail } from '../../live/liveApprovalByVersion';
-import { liveMyApprovalStep, pendingRequestId } from '../../live/liveApprovalRoute';
+import { liveMyApprovalStep, pendingRequestId, pickReviewVersion } from '../../live/liveApprovalRoute';
 import { caseUserLabel } from '../../domain/caseDisplay';
 import { FinancialSummary } from '../case/FinancialSummary';
 import { RenewalWorkspace } from '../case/RenewalWorkspace';
@@ -19,21 +19,7 @@ import { approvalWorkflowStages, formatDeviationLine, pricingDeviationRows } fro
 import { usesReviewerWorkspaceChrome } from './roleWorkspaceUi';
 import { displayCatalogItemName } from '../../domain/displayText';
 import { SOURCE_BADGE_ASSIGNMENT } from './caseSummaryBadges';
-
-function pickReviewVersion(
-  c: PricingCase,
-  detailsByVersion: Record<number, VersionApprovalDetail | null> | null | undefined,
-): Version {
-  const ordered = [...c.vs].sort((a, b) => b.n - a.n);
-  for (const ver of ordered) {
-    const d = detailsByVersion?.[ver.n];
-    if (d?.request && ['Pending', 'Approved', 'ChangesRequested'].includes(String(d.request.status ?? ''))) {
-      return ver;
-    }
-    if (ver.state === 'Submitted' || ver.state === 'Approved' || ver.state === 'Returned') return ver;
-  }
-  return latest(c);
-}
+import { ApprovalDecisionModals, type ApprovalDecisionModalKind } from './ApprovalDecisionModals';
 
 export function PricingApprovalReviewPage({
   c,
@@ -46,7 +32,7 @@ export function PricingApprovalReviewPage({
   sessionUserId,
   onBack,
   onClose,
-  onDecide,
+  onSubmitDecision,
 }: {
   c: PricingCase;
   v: Version;
@@ -58,7 +44,7 @@ export function PricingApprovalReviewPage({
   sessionUserId: string | null | undefined;
   onBack: () => void;
   onClose: () => void;
-  onDecide: (d: 'Approved' | 'Returned' | 'Rejected', reason: string) => void;
+  onSubmitDecision: (d: 'Approved' | 'Returned' | 'Rejected', reason: string) => Promise<void>;
 }) {
   const detailsByVersion =
     (liveCaseBundle?.approvalDetailsByVersion as Record<number, VersionApprovalDetail | null> | null) ?? null;
@@ -68,8 +54,45 @@ export function PricingApprovalReviewPage({
   const approvalDetail = detail as Parameters<typeof liveMyApprovalStep>[0];
   const myStep = mode === 'live' ? liveMyApprovalStep(approvalDetail, sessionUserId) : null;
   const canAct = mode === 'live' ? Boolean(myStep && pendingRequestId(approvalDetail)) : false;
-  const [comments, setComments] = useState('');
   const renewal = isRenewal(c);
+
+  const [modalKind, setModalKind] = useState<ApprovalDecisionModalKind | null>(null);
+  const [pendingDecision, setPendingDecision] = useState<'Approved' | 'Returned' | 'Rejected' | null>(null);
+  const [modalText, setModalText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  const openModal = (kind: ApprovalDecisionModalKind, decision: 'Approved' | 'Returned' | 'Rejected') => {
+    setModalKind(kind);
+    setPendingDecision(decision);
+    setModalText('');
+    setModalError(null);
+  };
+
+  const closeModal = () => {
+    if (submitting) return;
+    setModalKind(null);
+    setPendingDecision(null);
+    setModalText('');
+    setModalError(null);
+  };
+
+  const confirmModal = async () => {
+    if (!pendingDecision || submitting) return;
+    setSubmitting(true);
+    setModalError(null);
+    try {
+      await onSubmitDecision(pendingDecision, modalText);
+      setModalKind(null);
+      setPendingDecision(null);
+      setModalText('');
+      setModalError(null);
+    } catch (e) {
+      setModalError(e instanceof Error ? e.message : 'Decision could not be recorded');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const versionFin = detail?.version_financial ?? null;
   const fin = (versionFin ?? liveCaseBundle?.financial ?? null) as Record<string, unknown> | null;
@@ -171,13 +194,28 @@ export function PricingApprovalReviewPage({
       }
       footerActions={
         <>
-          <button type="button" className="btn er" disabled={!canAct} onClick={() => onDecide('Rejected', comments)}>
+          <button
+            type="button"
+            className="btn er"
+            disabled={!canAct || submitting}
+            onClick={() => openModal('reject', 'Rejected')}
+          >
             Reject
           </button>
-          <button type="button" className="btn wa" disabled={!canAct} onClick={() => onDecide('Returned', comments)}>
+          <button
+            type="button"
+            className="btn wa"
+            disabled={!canAct || submitting}
+            onClick={() => openModal('return', 'Returned')}
+          >
             Return for rework
           </button>
-          <button type="button" className="btn p" disabled={!canAct} onClick={() => onDecide('Approved', comments)}>
+          <button
+            type="button"
+            className="btn p"
+            disabled={!canAct || submitting}
+            onClick={() => openModal('approve', 'Approved')}
+          >
             Approve
           </button>
         </>
@@ -281,21 +319,15 @@ export function PricingApprovalReviewPage({
         </ul>
       </CollapsibleSection>
 
-      <section className="sec role-opp-comments-sec">
-        <div className="cardh">
-          <b>Reviewer comments</b>
-        </div>
-        <div className="in2">
-          <textarea
-            className="in2 role-opp-comments-input"
-            rows={3}
-            value={comments}
-            disabled={!canAct}
-            onChange={(e) => setComments(e.target.value)}
-            placeholder={canAct ? 'Comments required when returning for rework' : 'Read-only'}
-          />
-        </div>
-      </section>
+      <ApprovalDecisionModals
+        openKind={modalKind}
+        text={modalText}
+        submitting={submitting}
+        error={modalError}
+        onTextChange={setModalText}
+        onClose={closeModal}
+        onConfirm={() => void confirmModal()}
+      />
     </OpportunityDetailShell>
   );
 }

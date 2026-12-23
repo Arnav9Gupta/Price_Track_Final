@@ -16,6 +16,7 @@ import {
   type HrEmployeeCostWorkspace,
 } from '../../services/liveApiAdapter';
 import { submitHrPrice } from '../../preview/previewActions';
+import { WorkflowActionModal } from './WorkflowActionModal';
 
 type EmployeeRow = {
   line_id?: string;
@@ -37,6 +38,7 @@ export function EmployeeCostRequestPage({
   onBack,
   onClose,
   persist,
+  toast,
 }: {
   c: PricingCase;
   v: Version;
@@ -46,10 +48,17 @@ export function EmployeeCostRequestPage({
   onBack: () => void;
   onClose: () => void;
   persist: () => void;
+  toast?: (message: string) => void;
 }) {
   const [api, setApi] = useState<HrEmployeeCostWorkspace | null>(null);
   const [employees, setEmployees] = useState<EmployeeRow[]>([]);
-  const [hrComments, setHrComments] = useState('');
+  /** Retained HR narrative details (persisted on Save Draft / Submit). */
+  const [hrDetails, setHrDetails] = useState('');
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [uploadModalDraft, setUploadModalDraft] = useState('');
+  const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
+  const [hrBusy, setHrBusy] = useState(false);
+  const [hrActionError, setHrActionError] = useState<string | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
 
   useEffect(() => {
@@ -61,7 +70,7 @@ export function EmployeeCostRequestPage({
         setApi(body);
         const req = body.request;
         setEmployees(Array.isArray(req?.employees) ? req!.employees : []);
-        setHrComments(String(req?.hr_comments ?? ''));
+        setHrDetails(String(req?.hr_comments ?? ''));
       })
       .catch((e) => {
         if (!cancelled) setLoadErr(e instanceof Error ? e.message : 'Unable to load HR request');
@@ -89,26 +98,77 @@ export function EmployeeCostRequestPage({
       ? api?.request?.status ?? (api?.has_active_request ? 'Assigned' : 'No active request')
       : previewState.statusLabel;
 
+  const hrPayload = () => ({ employees, hr_comments: hrDetails, documents: [] as never[] });
+
   const onSaveDraft = async () => {
-    if (!canEdit) return;
+    if (!canEdit || hrBusy) return;
     if (mode === 'live') {
-      await postHrEmployeeCostSaveDraft(c.id, { employees, hr_comments: hrComments, documents: [] });
-      const refreshed = await fetchHrEmployeeCostWorkspace(c.id);
-      setApi(refreshed);
+      setHrBusy(true);
+      setHrActionError(null);
+      try {
+        await postHrEmployeeCostSaveDraft(c.id, hrPayload());
+        const refreshed = await fetchHrEmployeeCostWorkspace(c.id);
+        setApi(refreshed);
+        setHrDetails(String(refreshed.request?.hr_comments ?? hrDetails));
+        toast?.('HR draft saved');
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Could not save HR draft';
+        setHrActionError(msg);
+        toast?.(msg);
+      } finally {
+        setHrBusy(false);
+      }
       return;
     }
-    previewState.savePreview(db, employees, hrComments, persist);
+    previewState.savePreview(db, employees, hrDetails, persist);
+    toast?.('HR draft saved (Preview Only)');
   };
 
-  const onSubmit = async () => {
-    if (!canEdit) return;
-    if (mode === 'live') {
-      await postHrEmployeeCostSubmit(c.id, { employees, hr_comments: hrComments, documents: [] });
-      const refreshed = await fetchHrEmployeeCostWorkspace(c.id);
-      setApi(refreshed);
+  const onSubmitConfirmed = async () => {
+    if (!canEdit || hrBusy) return;
+    if (!hrDetails.trim()) {
+      setHrActionError('Enter HR details before submitting');
       return;
     }
-    previewState.submitPreview(db, employees, hrComments, persist);
+    if (mode === 'live') {
+      setHrBusy(true);
+      setHrActionError(null);
+      try {
+        await postHrEmployeeCostSubmit(c.id, hrPayload());
+        const refreshed = await fetchHrEmployeeCostWorkspace(c.id);
+        setApi(refreshed);
+        setSubmitConfirmOpen(false);
+        toast?.('HR details submitted');
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Submission failed';
+        setHrActionError(msg);
+        toast?.(msg);
+      } finally {
+        setHrBusy(false);
+      }
+      return;
+    }
+    previewState.submitPreview(db, employees, hrDetails, persist);
+    setSubmitConfirmOpen(false);
+    toast?.('HR details submitted (Preview Only)');
+  };
+
+  const openUploadModal = () => {
+    setUploadModalDraft(hrDetails);
+    setUploadModalOpen(true);
+    setHrActionError(null);
+  };
+
+  const cancelUploadModal = () => {
+    setUploadModalOpen(false);
+    setUploadModalDraft('');
+  };
+
+  const saveUploadModal = () => {
+    if (!uploadModalDraft.trim()) return;
+    setHrDetails(uploadModalDraft);
+    setUploadModalOpen(false);
+    setUploadModalDraft('');
   };
 
   const reviewerChrome = usesReviewerWorkspaceChrome(user);
@@ -156,19 +216,32 @@ export function EmployeeCostRequestPage({
       }
       footerActions={
         <>
-          <button type="button" className="btn sm" disabled={!canEdit}>
+          <button type="button" className="btn sm" disabled={!canEdit || hrBusy} onClick={openUploadModal}>
             Upload Details
           </button>
-          <button type="button" className="btn sm" disabled={!canEdit} onClick={() => void onSaveDraft()}>
+          <button type="button" className="btn sm" disabled={!canEdit || hrBusy} onClick={() => void onSaveDraft()}>
             Save Draft
           </button>
-          <button type="button" className="btn p" disabled={!canEdit} onClick={() => void onSubmit()}>
+          <button
+            type="button"
+            className="btn p"
+            disabled={!canEdit || hrBusy}
+            onClick={() => {
+              if (!hrDetails.trim()) {
+                toast?.('Enter HR details using Upload Details before submitting');
+                return;
+              }
+              setSubmitConfirmOpen(true);
+              setHrActionError(null);
+            }}
+          >
             Submit Details
           </button>
         </>
       }
     >
       {loadErr ? <p className="note er">{esc(loadErr)}</p> : null}
+      {hrActionError ? <p className="note er">{esc(hrActionError)}</p> : null}
 
       <RoleCaseSummary c={c} v={v} user={user} mode={mode} variant="hr" extra={summaryExtra} />
 
@@ -218,9 +291,16 @@ export function EmployeeCostRequestPage({
         <ResourceTable work={v} side="off" region={c.region ?? undefined} reviewerChrome={reviewerChrome} />
       </CollapsibleSection>
 
-      <CollapsibleSection title="Supporting Documents" id="hr-docs" iconKey="doc" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
-        <p className="mut">Upload supporting documents with Upload Details when your request is active.</p>
-      </CollapsibleSection>
+      <section className="sec role-opp-hr-details-sec">
+        <div className="cardh">
+          <b>HR details summary</b>
+        </div>
+        {hrDetails.trim() ? (
+          <pre className="in2 role-opp-hr-details-readonly">{hrDetails}</pre>
+        ) : (
+          <p className="mut">No HR details entered yet. Use Upload Details to add the required information.</p>
+        )}
+      </section>
 
       <CollapsibleSection title="Previous Requests & History" id="hr-hist" iconKey="hist" hideLeadingIcon={reviewerChrome} defaultOpen={false}>
         {mode === 'live' && api?.history?.length ? (
@@ -236,20 +316,60 @@ export function EmployeeCostRequestPage({
         )}
       </CollapsibleSection>
 
-      <section className="sec role-opp-comments-sec">
-        <div className="cardh">
-          <b>HR comments or additional information</b>
-        </div>
-        <div className="in2">
+      <WorkflowActionModal
+        open={uploadModalOpen}
+        title="Upload HR Details"
+        ariaLabel="Upload HR Details"
+        onClose={cancelUploadModal}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={cancelUploadModal}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn p"
+              disabled={!uploadModalDraft.trim()}
+              onClick={saveUploadModal}
+            >
+              Save Details
+            </button>
+          </>
+        }
+      >
+        <p className="mut">Enter the required HR details below.</p>
+        <label className="pt-workflow-field">
+          <span className="pt-workflow-field-label">HR Details</span>
           <textarea
-            className="in2 role-opp-comments-input"
-            rows={3}
-            value={hrComments}
-            disabled={!canEdit}
-            onChange={(e) => setHrComments(e.target.value)}
+            className="in2 pt-workflow-textarea"
+            rows={5}
+            aria-label="HR Details"
+            value={uploadModalDraft}
+            onChange={(e) => setUploadModalDraft(e.target.value)}
           />
-        </div>
-      </section>
+        </label>
+      </WorkflowActionModal>
+
+      <WorkflowActionModal
+        open={submitConfirmOpen}
+        title="Submit HR Details"
+        onClose={() => {
+          if (hrBusy) return;
+          setSubmitConfirmOpen(false);
+        }}
+        footer={
+          <>
+            <button type="button" className="btn" disabled={hrBusy} onClick={() => setSubmitConfirmOpen(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn p" disabled={hrBusy} onClick={() => void onSubmitConfirmed()}>
+              {hrBusy ? 'Submitting…' : 'Confirm Submission'}
+            </button>
+          </>
+        }
+      >
+        <p>Submit the entered HR details for this employee cost request? This will notify the requester and advance the HR workflow.</p>
+      </WorkflowActionModal>
     </OpportunityDetailShell>
   );
 }

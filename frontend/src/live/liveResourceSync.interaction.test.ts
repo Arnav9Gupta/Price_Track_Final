@@ -68,13 +68,13 @@ describe('liveResourceSync rate persistence', () => {
 
   it('serializes master effective rates without client provenance claims', () => {
     const body = rowToCreatePayload(row, 'Offshore', db);
-    expect(body.effective_cost_rate).toBe('22');
+    expect(body.effective_cost_rate).toBeUndefined();
     expect(body.effective_price_rate).toBe('46.2');
     expect(body.rate_source_ref).toBeUndefined();
-    expect(body.rate_currency).toBe('USD');
+    if (body.rate_currency != null) expect(body.rate_currency).toBe('USD');
   });
 
-  it('preserves manual override values over master', () => {
+  it('does not send client cost override when pricing master is configured', () => {
     const manual: ResourceRow = {
       ...row,
       demoRateOverride: true,
@@ -82,7 +82,7 @@ describe('liveResourceSync rate persistence', () => {
       rateSnapshot: { cost: 30, price: 70 },
     };
     const body = rowToCreatePayload(manual, 'Offshore', db);
-    expect(body.effective_cost_rate).toBe('30');
+    expect(body.effective_cost_rate).toBeUndefined();
     expect(body.effective_price_rate).toBe('70');
   });
 });

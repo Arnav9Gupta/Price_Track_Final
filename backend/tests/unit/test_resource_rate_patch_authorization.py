@@ -71,23 +71,12 @@ def test_dev_persona_rate_only_patch_allowed(monkeypatch):
         access_control=SimpleNamespace(user_has_permission=lambda *_: False),
     )
     svc = ResourceService(None, SimpleNamespace(user_id=uuid4(), email='ceo@example.com'), Repo(), case_access=access)
-    payload = ResourcePatch(
-        delivery_side='Onshore',
-        category_snapshot='Analytics',
-        role_ref='Analyst',
-        experience_snapshot='3-5 yrs',
-        people=Decimal('2'),
-        months=Decimal('6'),
-        billability_pct=Decimal('0.8'),
-        unused_capacity_covered=True,
-        effective_cost_rate=Decimal('56'),
-        effective_price_rate=Decimal('105.25'),
-    )
+    payload = ResourcePatch(effective_price_rate=Decimal('110.5'))
     guard = MagicMock()
     guard.apply_resource_rows.side_effect = lambda rows: rows
     with patch('price_track.security.financial_guard.FinancialGuard', return_value=guard):
         out = svc.mutate(case, 'update', resource_id, payload)
-    assert out['effective_cost_rate'] == Decimal('56')
+    assert out['effective_price_rate'] == Decimal('110.5')
 
 
 def test_dev_persona_rejects_structural_patch(monkeypatch):
@@ -149,7 +138,6 @@ def test_dev_persona_rejects_structural_patch(monkeypatch):
         months=Decimal('6'),
         billability_pct=Decimal('0.8'),
         unused_capacity_covered=True,
-        effective_cost_rate=Decimal('56'),
         effective_price_rate=Decimal('105.25'),
     )
     with pytest.raises(HTTPException) as err:

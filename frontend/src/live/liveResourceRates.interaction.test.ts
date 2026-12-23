@@ -43,7 +43,7 @@ describe('Simulation resource rate capture', () => {
     expect(row.rateSnapshot?.price).toBe(98);
     expect(row.source).toBe('Pricing Master');
     const body = rowToCreatePayload(row, 'Onshore', db);
-    expect(body.effective_cost_rate).toBe('52');
+    expect(body.effective_cost_rate).toBeUndefined();
     expect(body.effective_price_rate).toBe('98');
     expect(body.rate_source_ref).toBeUndefined();
   });
@@ -68,7 +68,7 @@ describe('Simulation resource rate capture', () => {
     expect(next.scenarioPinnedRate).toBe(false);
   });
 
-  it('accepts table-visible prototype rates when pricing master is configured but has no row', () => {
+  it('blocks persistence when pricing master is configured but has no row for the combination', () => {
     const row: ResourceRow = {
       id: 'draft-clone',
       cat: 'Data Engineering',
@@ -81,13 +81,10 @@ describe('Simulation resource rate capture', () => {
       notes: '',
     };
     const db = { cases: [], users: [], costMasterConfigured: true, costMaster: {} } as AppDatabase;
-    const displayed = effectiveCostPrice(calcRow('Onshore', row, db));
-    expect(displayed.cost).toBe(80);
-    expect(displayed.price).toBe(156);
-    expect(validateResourceRates(row, 'Onshore', db)).toBeNull();
+    expect(validateResourceRates(row, 'Onshore', db)).toMatch(/Cost \$\/hr/);
     const body = rowToCreatePayload(row, 'Onshore', db);
-    expect(body.effective_cost_rate).toBe('80');
-    expect(body.effective_price_rate).toBe('156');
+    expect(body.effective_cost_rate).toBeUndefined();
+    expect(body.effective_price_rate).toBeUndefined();
   });
 
   it('serializes decimal manual overrides matching validation', () => {
@@ -105,10 +102,15 @@ describe('Simulation resource rate capture', () => {
       demoRateInputs: { cost: 26.5, price: 55.65 },
       rateSnapshot: { cost: 26.5, price: 55.65 },
     };
-    const db = { cases: [], users: [], costMasterConfigured: true, costMaster: {} } as AppDatabase;
+    const db = {
+      cases: [],
+      users: [],
+      costMasterConfigured: true,
+      costMaster: { 'Onshore|Analytics|Analyst|3-5 yrs': { cost: 22, price: 46, by: 'Pricing Master', ts: '' } },
+    } as AppDatabase;
     expect(validateResourceRates(row, 'Onshore', db)).toBeNull();
     const body = rowToCreatePayload(row, 'Onshore', db);
-    expect(body.effective_cost_rate).toBe('26.5');
+    expect(body.effective_cost_rate).toBeUndefined();
     expect(body.effective_price_rate).toBe('55.65');
   });
 

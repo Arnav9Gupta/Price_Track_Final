@@ -147,7 +147,15 @@ class FinancialService:
                             if staged_bench is None:
                                 staged_bench = draft_row['bench_loading_pct']
                     bench_loading_pct = staged_bench
-                    rows = [dict(line) for line in resource_lines]
+                    from price_track.calculations.master_rate_resolution import (
+                        enrich_resource_rows_with_pricing_master,
+                    )
+
+                    rows = enrich_resource_rows_with_pricing_master(
+                        self.session,
+                        [dict(line) for line in resource_lines],
+                        refresh_cost_from_master=True,
+                    )
                     committed = AdditionalCostRepository(self.session).rows_for_draft(draft_id)
                 try:
                     saved_total, saved_count = aggregate_saved_costs(committed)

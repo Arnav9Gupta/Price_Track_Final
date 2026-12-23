@@ -647,7 +647,11 @@ class ScenarioService:
                     state=self.repo.current_state(draft)
                 existing={str(row['draft_resource_id']):row for row in state['resources']}
                 rows=[];used=set()
-                for line in r:
+                from price_track.policies.resource_master_cost import validate_scenario_apply_master_costs
+
+                scenario_lines = [dict(line) for line in r]
+                validate_scenario_apply_master_costs(self.session, scenario_lines)
+                for line in scenario_lines:
                     source=line['source_draft_resource_id']
                     if source:
                         identifier=str(source)

@@ -57,7 +57,7 @@ export function buildStagingScenarioCreateBody(
         const rateErr = validateResourceRates(row, side, db);
         if (rateErr) return { body: null as unknown as StagingScenarioCreateBody, error: rateErr };
       }
-      const payload = rowToCreatePayload(row, side, db);
+      const payload = rowToCreatePayload(row, side, db, { live: true });
       payload.scenario_resource_id = crypto.randomUUID();
       if (isPersistedResourceId(row.id)) {
         payload.source_draft_resource_id = row.id.toLowerCase();

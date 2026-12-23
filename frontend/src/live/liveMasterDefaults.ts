@@ -36,8 +36,6 @@ export function applyMasterDefaultsOnEdit(
   const role = (next.role || next.roleLabel || '').trim();
   const exp = String(next.exp || '').trim();
   if (!next.cat.trim() || !role || !exp) return next;
-  if (next.demoRateOverride) return next;
-
   const refCost = resolveReferenceCost(side, next.cat, role, exp, db);
   const refPrice = resolveReferencePrice(side, next.cat, role, exp, db);
   if (refCost == null || refPrice == null) return next;

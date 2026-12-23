@@ -34,6 +34,19 @@ class Store:
 
 class Session:
     def __init__(self,store):self.store=store
+    def scalar(self,sql,params=None):
+        text=str(sql)
+        if 'OBJECT_ID' in text or 'COL_LENGTH' in text:return 1
+        if 'COUNT(*)' in text:return 1
+        if 'cost_per_hour' in text:
+            if params and params.get('side')=='Offshore' and params.get('role')=='Lead Analyst' and params.get('exp')=='6-9 yrs':
+                return D(20)
+            return D(50)
+        if 'price_per_hour' in text:
+            if params and params.get('side')=='Offshore' and params.get('role')=='Lead Analyst' and params.get('exp')=='6-9 yrs':
+                return D(50)
+            return D(100)
+        return None
     @contextmanager
     def begin(self):
         s=self.store

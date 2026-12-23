@@ -2,13 +2,15 @@
   local_dev_master_cost_rate_synthetic_preview.sql
   READ-ONLY — PriceTrack_Dev synthetic Pricing Master proposal (no INSERT/UPDATE/DELETE).
 
-  Live roster: 2 x 4 x 3 x 4 = 96 combinations; 87 insertable rates; 9 missing references.
+  Live roster: 2 x 4 x 3 x 4 = 96 combinations. As of PriceTrack_Dev verification (Steps 155D.1–155D.3),
+  all 96 normalized keys exist in pt.master_cost_rate — synthetic_ref_cost NULL rows below are historical
+  prototype-mapping notes only, not gaps in the deployed database.
   Analytics: Live roles match prototype Analytics roles.
   Data Engineering: Analyst→Engineer, Senior Analyst→Senior Engineer, Lead Analyst→Architect.
-  BI: Analyst→BI Developer, Senior Analyst→BI Lead; Lead Analyst has no prototype role (MISSING).
+  BI: Analyst→BI Developer, Senior Analyst→BI Lead, Lead Analyst→(no prototype role — DB has authoritative rates).
   AIML: Analyst→ML Engineer, Senior Analyst→Data Scientist, Lead Analyst→Principal (category AI/ML in prototype).
   Experience: Live hyphen labels map to prototype en-dash (0-2 yrs → 0–2 yrs).
-  Known prototype gap: Offshore AI/ML Principal 10+ yrs (affects Live AIML Lead Analyst 10+ yrs offshore).
+  Rows with synthetic_ref_cost NULL below are prototype-mapping gaps only; PriceTrack_Dev master_cost_rate is complete (96 rows).
 
   Next step: local_dev_master_cost_rate_synthetic_apply.sql (set @CONFIRM_APPLY = 1 there only).
 */

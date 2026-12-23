@@ -44,7 +44,7 @@ function financialCell(
   mode: AppDataMode,
 ) {
   const col = COLS[side].find((x) => x[0] === key);
-  const x = calcRow(side, r, db);
+  const x = calcRow(side, r, db, mode);
   if (col && col[2] && !costOk(user, db, mode)) return <span className="rs">Restricted</span>;
 
   if (key === 'unused') {
@@ -59,7 +59,43 @@ function financialCell(
     if (x.err === 'select') return '—';
     const { cost, price } = effectiveCostPrice(x);
     const val = kind === 'cost' ? cost : price;
-    if (val == null || !Number.isFinite(val)) return <span className="miss">Enter rate</span>;
+    if (kind === 'cost' && mode === 'live') {
+      if (r.masterCostLookupState === 'loading') {
+        return <span className="mut">Resolving…</span>;
+      }
+      if (r.masterCostLookupState === 'error') {
+        return (
+          <span className="miss" title={r.masterCostLookupError || 'Pricing Master lookup failed'}>
+            Lookup failed
+          </span>
+        );
+      }
+      if (val == null || !Number.isFinite(val)) {
+        return (
+          <span className="miss" title={r.masterCostLookupError || undefined}>
+            {r.masterCostLookupState === 'missing' ? 'Missing master cost' : 'Missing master cost'}
+          </span>
+        );
+      }
+      return (
+        <span className="ro db-cost-rate" title="Cost ($/hr) is controlled by Pricing Master">
+          {displayRate(val, mode)}
+        </span>
+      );
+    }
+    if (val == null || !Number.isFinite(val)) {
+      if (kind === 'cost' && db.costMasterConfigured) {
+        return <span className="miss">Missing master cost</span>;
+      }
+      return <span className="miss">Enter rate</span>;
+    }
+    if (kind === 'cost' && db.costMasterConfigured) {
+      return (
+        <span className="ro db-cost-rate" title="Cost ($/hr) is controlled by Pricing Master">
+          {displayRate(val, mode)}
+        </span>
+      );
+    }
     return displayRate(val, mode);
   }
 
@@ -314,7 +350,14 @@ export function ResourceTable({
       default:
         return (
           <td key={colKey} className={className}>
-            {demoRateEd && isRateInputColumn(side, colKey) ? (
+            {(() => {
+              const kind = columnRateKind(side, colKey);
+              const costLocked = kind === 'cost' && (mode === 'live' || db.costMasterConfigured);
+              const priceEditable = demoRateEd && isRateInputColumn(side, colKey) && kind === 'price';
+              if (costLocked || !priceEditable) {
+                return financialCell(side, r, colKey, user, db, mode);
+              }
+              return (
               <input
                 className="ed n"
                 type={mode === 'live' ? 'text' : 'number'}
@@ -329,16 +372,10 @@ export function ResourceTable({
                 })()}
                 onFocus={() => setFocusedField(inputKey(i, colKey))}
                 onBlur={() => setFocusedField((cur) => (cur === inputKey(i, colKey) ? null : cur))}
-                onChange={(e) => {
-                  const kind = columnRateKind(side, colKey);
-                  if (kind === 'cost' || kind === 'price') {
-                    onChange(side, i, `demoRate:${kind}`, e.target.value);
-                  }
-                }}
+                onChange={(e) => onChange(side, i, `demoRate:price`, e.target.value)}
               />
-            ) : (
-              financialCell(side, r, colKey, user, db, mode)
-            )}
+              );
+            })()}
           </td>
         );
     }

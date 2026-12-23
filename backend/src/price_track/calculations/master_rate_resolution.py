@@ -8,12 +8,17 @@ from sqlalchemy.orm import Session
 from price_track.calculations.master_cost_lookup import master_cost_per_hour, master_price_per_hour
 
 
-def enrich_resource_rows_with_pricing_master(session: Session, rows: list[dict]) -> list[dict]:
+def enrich_resource_rows_with_pricing_master(
+    session: Session,
+    rows: list[dict],
+    *,
+    refresh_cost_from_master: bool = False,
+) -> list[dict]:
     """
-    Fill missing effective $/hr from pt.master_cost_rate for editable working-draft previews only.
+    Fill missing effective $/hr from pt.master_cost_rate for working-draft previews.
 
-    Never overwrites captured effective_cost_rate / effective_price_rate on snapshot rows.
-    Historical Saved, Base and LegacyBase scenarios must not call this helper.
+    When refresh_cost_from_master is True, authoritative cost replaces staged values
+    (financial-calculate only). Snapshot rows must not call this helper.
     """
     out: list[dict] = []
     for raw in rows or []:
@@ -24,16 +29,16 @@ def enrich_resource_rows_with_pricing_master(session: Session, rows: list[dict])
         cat = row.get('category_snapshot')
         role = row.get('role_ref')
         exp = row.get('experience_snapshot')
-        if cost is None:
-            resolved = master_cost_per_hour(
+        if refresh_cost_from_master or cost is None:
+            resolved_cost = master_cost_per_hour(
                 session,
                 delivery_side=side,
                 category_snapshot=cat,
                 role_ref=role,
                 experience_snapshot=exp,
             )
-            if resolved is not None:
-                row['effective_cost_rate'] = resolved
+            if resolved_cost is not None:
+                row['effective_cost_rate'] = resolved_cost
         if price is None:
             resolved = master_price_per_hour(
                 session,

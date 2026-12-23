@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { calcRow, totals, versionSig } from '../../domain/calc';
 import { additionalCostsPending } from '../../domain/odc';
-import { clone, esc, fT, money, pc } from '../../domain/format';
+import { clone, esc, fT, money, newRowId, pc } from '../../domain/format';
 import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
 import { resolveLiveWorkspaceFinancialDisplay } from '../../live/liveWorkspaceFinancialDisplay';
 import {
@@ -28,6 +28,7 @@ import {
   rowsFromApprovedVersions,
   rowsFromCaseEvents,
 } from '../../live/liveCaseHistory';
+import type { ResourceRow } from '../../domain/types';
 import type { VersionApprovalDetail } from '../../live/liveApprovalByVersion';
 import type { ApprovedQuotesPayload } from '../../live/liveApprovedQuote';
 import { runCaseChecks } from '../../domain/caseChecks';
@@ -78,6 +79,11 @@ import { resolveDedicatedOpportunityView } from '../opportunity/resolveRoleOppor
 import { shouldSuppressStandaloneReviewerComments } from '../../live/roleStandaloneCommentsPolicy';
 import { RoleOpportunityRouter } from '../opportunity/RoleOpportunityRouter';
 import { canCollapseFinancialSummary } from '../opportunity/roleWorkspaceUi';
+import {
+  afterLiveResourceFieldEdit,
+  liveResourceRowAfterInsert,
+  type LiveResourceCostEditContext,
+} from '../../live/liveResourceCostEdit';
 
 export function CaseOverlay() {
   const {
@@ -96,6 +102,7 @@ export function CaseOverlay() {
     liveCaseLoading,
     liveCaseHydrateError,
     liveSessionUserId,
+    livePersonaEpoch,
   } = usePreview();
   const csRef = useRef<HTMLDivElement>(null);
   const [additionalSaving, setAdditionalSaving] = useState(false);
@@ -258,6 +265,35 @@ export function CaseOverlay() {
     setUi({ work, dirty: workSig(work) !== versionSig({ ...saved, odc: work.odc }) });
   };
 
+  const applyLiveCostRow = useCallback(
+    (side: 'Onshore' | 'Offshore', index: number, update: (row: ResourceRow) => ResourceRow) => {
+      setUi((prev) => {
+        if (!prev.work || !prev.open || prev.open.id !== ui.open?.id) return prev;
+        const work = { ...prev.work, on: [...prev.work.on], off: [...prev.work.off] };
+        const arr = side === 'Onshore' ? work.on : work.off;
+        if (index < 0 || index >= arr.length) return prev;
+        arr[index] = update({ ...arr[index] });
+        const dirty =
+          mode === 'live'
+            ? liveResourcesDirty(work, prev.persistedResourceSig) ||
+              liveBenchAssumptionDirty(work, prev.persistedBenchSig)
+            : prev.dirty;
+        return { ...prev, work, dirty };
+      });
+    },
+    [mode, setUi, ui.open?.id],
+  );
+
+  const liveCostEditCtx = useMemo((): LiveResourceCostEditContext | null => {
+    if (mode !== 'live' || !ui.open?.id) return null;
+    return {
+      mode,
+      caseId: ui.open.id,
+      personaEpoch: livePersonaEpoch ?? 0,
+      applyRow: applyLiveCostRow,
+    };
+  }, [mode, ui.open?.id, livePersonaEpoch, applyLiveCostRow]);
+
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
     const work = { ...ui.work!, on: [...ui.work!.on], off: [...ui.work!.off] };
     const arr = side === 'Onshore' ? work.on : work.off;
@@ -273,8 +309,14 @@ export function CaseOverlay() {
       }
       if (field === 'role') row.exp = '';
     }
-    arr[index] =
-      mode === 'live' ? applyMasterDefaultsOnEdit(side, row, field, db) : row;
+    if (mode === 'live') {
+      arr[index] =
+        liveCostEditCtx && (field === 'cat' || field === 'role' || field === 'exp')
+          ? afterLiveResourceFieldEdit(liveCostEditCtx, side, index, field, row)
+          : row;
+    } else {
+      arr[index] = applyMasterDefaultsOnEdit(side, row, field, db);
+    }
     markResourceWork(work);
   };
 
@@ -813,7 +855,12 @@ export function CaseOverlay() {
                   onAdd={() => markResourceWork(addResourceRow(ui.work!, 'Onshore'))}
                   onDup={(i) => {
                     const work = { ...ui.work!, on: [...ui.work!.on] };
-                    work.on.splice(i + 1, 0, { ...clone(work.on[i]), id: 'dup' + i });
+                    const ins = i + 1;
+                    const dupRow = liveResourceRowAfterInsert(liveCostEditCtx, 'Onshore', ins, {
+                      ...clone(work.on[i]),
+                      id: newRowId(),
+                    });
+                    work.on.splice(ins, 0, dupRow);
                     markResourceWork(work);
                   }}
                   onDel={(i) => void removeRow('Onshore', i)}
@@ -837,7 +884,12 @@ export function CaseOverlay() {
                   onAdd={() => markResourceWork(addResourceRow(ui.work!, 'Offshore'))}
                   onDup={(i) => {
                     const work = { ...ui.work!, off: [...ui.work!.off] };
-                    work.off.splice(i + 1, 0, { ...clone(work.off[i]), id: 'dup' + i });
+                    const ins = i + 1;
+                    const dupRow = liveResourceRowAfterInsert(liveCostEditCtx, 'Offshore', ins, {
+                      ...clone(work.off[i]),
+                      id: newRowId(),
+                    });
+                    work.off.splice(ins, 0, dupRow);
                     markResourceWork(work);
                   }}
                   onDel={(i) => void removeRow('Offshore', i)}

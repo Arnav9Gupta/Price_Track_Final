@@ -226,16 +226,41 @@ function effectiveRates(
   side: 'Onshore' | 'Offshore',
   r: ResourceRow,
   db?: AppDatabase,
+  mode?: import('../context/AppDataContext').AppDataMode,
 ): { cost: number | null; price: number | null; fromMaster: { cost: number; price: number } | null } {
+  if (mode === 'live') {
+    const snapCost = r.rateSnapshot?.cost;
+    const cost =
+      snapCost != null && Number.isFinite(Number(snapCost)) ? Number(snapCost) : null;
+    let price: number | null = null;
+    if (r.demoRateInputs?.price != null && Number.isFinite(Number(r.demoRateInputs.price))) {
+      price = Number(r.demoRateInputs.price);
+    } else if (r.rateSnapshot?.price != null && Number.isFinite(r.rateSnapshot.price)) {
+      price = r.rateSnapshot.price;
+    }
+    return { cost, price, fromMaster: null };
+  }
   if (r.demoRateOverride) {
     let cost: number | null = null;
     let price: number | null = null;
     const di = r.demoRateInputs;
-    if (di?.cost != null && Number.isFinite(Number(di.cost))) cost = Number(di.cost);
-    else if (r.rateSnapshot?.cost != null && Number.isFinite(r.rateSnapshot.cost)) cost = r.rateSnapshot.cost;
+    const lockCost = db?.costMasterConfigured === true;
+    if (!lockCost) {
+      if (di?.cost != null && Number.isFinite(Number(di.cost))) cost = Number(di.cost);
+      else if (r.rateSnapshot?.cost != null && Number.isFinite(r.rateSnapshot.cost)) cost = r.rateSnapshot.cost;
+    }
     if (di?.price != null && Number.isFinite(Number(di.price))) price = Number(di.price);
     else if (r.rateSnapshot?.price != null && Number.isFinite(r.rateSnapshot.price)) price = r.rateSnapshot.price;
-    return { cost, price, fromMaster: null };
+    if (lockCost) {
+      const role = (r.role || r.roleLabel || '').trim();
+      const cat = r.cat.trim();
+      const exp = normalizeLiveExperience(String(r.exp));
+      const mc = cat && role && exp ? pickMasterCost(side, cat, role, exp, db) : null;
+      if (mc != null) cost = mc;
+    }
+    const fromMaster =
+      lockCost && cost != null && price != null ? ({ cost, price } as { cost: number; price: number }) : null;
+    return { cost, price, fromMaster };
   }
   const snap = ratesFromSnapshot(r, side);
   if (snap) {
@@ -267,7 +292,7 @@ function effectiveRates(
     const mp = pickMasterPrice(side, cat, role, exp, db);
     if (mc != null && mp != null) return { cost: mc, price: mp, fromMaster: { cost: mc, price: mp } };
   }
-  if (!sqlBackedResourceRow(r)) {
+  if (!db?.costMasterConfigured && !sqlBackedResourceRow(r)) {
     const protoRole = resolvePrototypeRole(r.cat, role);
     const base =
       protoRole &&
@@ -288,12 +313,18 @@ export function resolveEffectiveResourceRates(
   side: 'Onshore' | 'Offshore',
   r: ResourceRow,
   db?: AppDatabase,
+  mode?: import('../context/AppDataContext').AppDataMode,
 ): EffectiveResourceRates {
-  const rates = effectiveRates(side, r, db);
+  const rates = effectiveRates(side, r, db, mode);
   let cost = rates.cost;
   let price = rates.price;
   if (r.demoRateInputs) {
-    if (r.demoRateInputs.cost != null && Number.isFinite(Number(r.demoRateInputs.cost))) {
+    const lockCost = mode === 'live' || db?.costMasterConfigured === true;
+    if (
+      !lockCost &&
+      r.demoRateInputs.cost != null &&
+      Number.isFinite(Number(r.demoRateInputs.cost))
+    ) {
       cost = Number(r.demoRateInputs.cost);
     }
     if (r.demoRateInputs.price != null && Number.isFinite(Number(r.demoRateInputs.price))) {
@@ -307,7 +338,12 @@ export function resolveEffectiveResourceRates(
   };
 }
 
-export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDatabase): CalcRowResult {
+export function calcRow(
+  side: 'Onshore' | 'Offshore',
+  r: ResourceRow,
+  db?: AppDatabase,
+  mode?: import('../context/AppDataContext').AppDataMode,
+): CalcRowResult {
   const role = (r.role || r.roleLabel || '').trim();
   const manualRates = hasManualRateInput(r);
   const rateSource = hasEffectiveRateSource(r, side);
@@ -322,7 +358,7 @@ export function calcRow(side: 'Onshore' | 'Offshore', r: ResourceRow, db?: AppDa
     return { err: 'select' };
   }
 
-  const { cost: effCost, price: effPrice } = resolveEffectiveResourceRates(side, r, db);
+  const { cost: effCost, price: effPrice } = resolveEffectiveResourceRates(side, r, db, mode);
 
   const bad =
     [r.ppl, r.mo, r.bill].some((x) => x === '' || x == null || isNaN(+x) || +x < 0) ||

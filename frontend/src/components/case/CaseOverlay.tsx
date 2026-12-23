@@ -74,7 +74,8 @@ import { RenewalWorkspace } from './RenewalWorkspace';
 import { valueRoleLabel } from '../../domain/valueApproval';
 import { isPersistedResourceId } from '../../live/liveResourcePayload';
 import { caseUserLabel } from '../../domain/caseDisplay';
-import { usesDedicatedOpportunitySurface } from '../opportunity/resolveRoleOpportunityView';
+import { resolveDedicatedOpportunityView } from '../opportunity/resolveRoleOpportunityView';
+import { shouldSuppressStandaloneReviewerComments } from '../../live/roleStandaloneCommentsPolicy';
 import { RoleOpportunityRouter } from '../opportunity/RoleOpportunityRouter';
 import { canCollapseFinancialSummary } from '../opportunity/roleWorkspaceUi';
 
@@ -131,6 +132,20 @@ export function CaseOverlay() {
   }, [mode, ui.open?.id, ui.open?.v, stagedFinancialSig, liveActions, ui.work, additionalSaving, db]);
 
   if (!ui.open || !open) return null;
+
+  const dedicatedView =
+    mode === 'live'
+      ? resolveDedicatedOpportunityView(user, mode, open.case, liveCaseBundle ?? null, liveSessionUserId ?? null)
+      : null;
+
+  if (dedicatedView === 'employee_cost_request') {
+    return (
+      <div id="ov" className="on" role="dialog" aria-modal="true" aria-label="Opportunity detail">
+        <RoleOpportunityRouter />
+      </div>
+    );
+  }
+
   if (!ui.work) {
     if (mode === 'live' && liveCaseLoading) {
       return (
@@ -166,17 +181,15 @@ export function CaseOverlay() {
     }
     return null;
   }
-  const overlayCase = findCase(db, ui.open.id);
-  if (
-    overlayCase &&
-    usesDedicatedOpportunitySurface(user, mode, overlayCase, liveCaseBundle ?? null, liveSessionUserId ?? null)
-  ) {
+
+  if (dedicatedView === 'pricing_approval_review') {
     return (
       <div id="ov" className="on" role="dialog" aria-modal="true" aria-label="Opportunity detail">
         <RoleOpportunityRouter />
       </div>
     );
   }
+
   const { case: c, version: v } = open;
   const workingN = mode === 'live' ? activeWorkingVersionNumber(c, liveCaseBundle) : latest(c).n;
   const viewingHistorical = mode === 'live' && ui.open.v !== workingN;
@@ -1325,15 +1338,17 @@ export function ReviewSection({
               : 'This version has not been submitted for approval.'}
           </div>
         )}
-        <HrWorkflowPanel
-          c={c}
-          v={v}
-          user={user}
-          db={db}
-          persist={persist}
-          onValidateRequest={onValidateHrPrice}
-          onValidateLegacy={onValidateLegacyHr}
-        />
+        {shouldSuppressStandaloneReviewerComments(user, mode) ? null : (
+          <HrWorkflowPanel
+            c={c}
+            v={v}
+            user={user}
+            db={db}
+            persist={persist}
+            onValidateRequest={onValidateHrPrice}
+            onValidateLegacy={onValidateLegacyHr}
+          />
+        )}
         {canNeg && cur && (c.quote != null || c.status === 'Approved') ? (
           <details className="compact-help" style={{ marginBottom: 16 }}>
             <summary>Negotiation · new offer version</summary>

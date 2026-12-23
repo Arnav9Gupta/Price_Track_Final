@@ -21,7 +21,7 @@ export function RoleOpportunityRouter() {
     liveSessionUserId,
   } = useAppData();
 
-  if (!ui.open || !ui.work) return null;
+  if (!ui.open) return null;
   const c = findCase(db, ui.open.id);
   if (!c) return null;
   const v = c.vs.find((row) => row.n === ui.open!.v) ?? latest(c);
@@ -51,11 +51,21 @@ export function RoleOpportunityRouter() {
   }
 
   if (viewKind === 'pricing_approval_review') {
+    const work = ui.work;
+    if (!work) {
+      return (
+        <div className="win role-opp-win" role="document" aria-busy="true" aria-label="Loading approval review">
+          <div className="note i" style={{ margin: 24 }}>
+            Loading pricing workspace for approval review…
+          </div>
+        </div>
+      );
+    }
     return (
       <PricingApprovalReviewPage
         c={c}
         v={v}
-        work={ui.work}
+        work={work}
         user={user}
         db={db}
         mode={mode}

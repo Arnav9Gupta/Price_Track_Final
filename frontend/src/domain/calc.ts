@@ -1,4 +1,7 @@
 import { ANNUAL_HOURS, CATS, EXPS, HPM } from './constants';
+import { resolveHoursPerMonth } from './resourceUtilization';
+
+export type CalcOptions = { hoursPerMonth?: number | null };
 import { odcDefaults, odcResult } from './odc';
 import { clone } from './format';
 import { normalizeLiveExperience } from '../live/liveResourceOptions';
@@ -343,7 +346,13 @@ export function calcRow(
   r: ResourceRow,
   db?: AppDatabase,
   mode?: import('../context/AppDataContext').AppDataMode,
+  calcOptions?: CalcOptions,
 ): CalcRowResult {
+  const hpmExplicit = calcOptions?.hoursPerMonth;
+  const hpm =
+    hpmExplicit === null
+      ? null
+      : resolveHoursPerMonth(hpmExplicit);
   const role = (r.role || r.roleLabel || '').trim();
   const manualRates = hasManualRateInput(r);
   const rateSource = hasEffectiveRateSource(r, side);
@@ -363,7 +372,8 @@ export function calcRow(
   const bad =
     [r.ppl, r.mo, r.bill].some((x) => x === '' || x == null || isNaN(+x) || +x < 0) ||
     +r.bill > 100 ||
-    !Number.isInteger(+r.ppl);
+    +r.ppl <= 0 ||
+    +r.mo <= 0;
   if (bad) {
     const stubCost = effCost ?? 0;
     const stubPrice = effPrice ?? 0;
@@ -396,7 +406,20 @@ export function calcRow(
     db,
   );
 
-  const available = +r.ppl * +r.mo * HPM;
+  if (hpm === null) {
+    return {
+      err: 'input',
+      m: displayRates(
+        side,
+        r,
+        Number.isFinite(effCost as number) ? (effCost as number) : NaN,
+        Number.isFinite(effPrice as number) ? (effPrice as number) : NaN,
+        db,
+      ),
+      refMissing,
+    };
+  }
+  const available = +r.ppl * +r.mo * hpm;
   const billable = available * (+r.bill / 100);
   const unused = 100 - Number(r.bill);
   const coveredYes = r.covered === 'Yes';
@@ -455,12 +478,13 @@ export function totals(
   legacyODC = false,
   legacyAdditionalCost = 0,
   db?: AppDatabase,
+  calcOptions?: CalcOptions,
 ): Totals {
   const side = (s: 'Onshore' | 'Offshore', a: ResourceRow[]) => {
     if (a.length === 0) {
       return { people: 0, cost: 0, rev: 0, cm: null, n: 0 };
     }
-    const xs = a.map((r) => calcRow(s, r, db));
+    const xs = a.map((r) => calcRow(s, r, db, undefined, calcOptions));
     const cost = xs.every((x) => x.cost == null) ? null : xs.reduce((p, x) => p + (x.cost ?? 0), 0);
     const rev = xs.every((x) => x.rev == null) ? null : xs.reduce((p, x) => p + (x.rev ?? 0), 0);
     const cm = cost != null && rev != null && rev > 0 ? (rev - cost) / rev : null;
@@ -474,8 +498,8 @@ export function totals(
     };
   };
 
-  const onRows = on.map((r) => calcRow('Onshore', r, db));
-  const offRows = off.map((r) => calcRow('Offshore', r, db));
+  const onRows = on.map((r) => calcRow('Onshore', r, db, undefined, calcOptions));
+  const offRows = off.map((r) => calcRow('Offshore', r, db, undefined, calcOptions));
   const chargeableUnused =
     [...onRows, ...offRows].every((x) => x.unusedCost == null)
       ? null

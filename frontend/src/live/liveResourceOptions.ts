@@ -1,5 +1,7 @@
 /** Live Mode resource estimation dropdown contract (Onshore + Offshore). Preview uses domain/constants.ts. */
 
+import { CATS } from '../domain/constants';
+
 export const LIVE_RESOURCE_CATEGORIES = [
   'Analytics',
   'Data Engineering',
@@ -17,8 +19,26 @@ export const LIVE_RESOURCE_COLUMN_LABELS: Record<string, string> = {
   cat: 'Category',
   role: 'Role',
   exp: 'Experience',
-  covered: 'Unused Capability covered in the project',
+  bill: 'Utilization (%)',
+  hoursUsed: 'Total Hours Used',
+  unused: 'Unused Capacity (%)',
+  unusedHrs: 'Unused Hours',
+  covered: 'Unused Capacity covered in the project',
+  c1: 'Cost ($/hr)',
+  ctc: 'Annual CTC ($)',
+  rph: 'Price ($/hr)',
+  tc: 'Total Cost (USD)',
+  tr: 'Total Revenue (USD)',
+  notes: 'Notes',
 };
+
+/** Preview: roles per category. Live: same three role_ref values for every category. */
+export function liveRolesForCategory(category: string, liveDropdowns: boolean): string[] {
+  if (!liveDropdowns) {
+    return category.trim() ? [...(CATS[category] ?? [])] : [];
+  }
+  return [...LIVE_RESOURCE_ROLES];
+}
 
 export const LIVE_RESOURCE_PLACEHOLDERS = {
   cat: 'Select Category',

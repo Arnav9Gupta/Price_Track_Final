@@ -52,6 +52,8 @@ import {
 import { applyLiveApprovalState, approvalDetailFromVersionDetail, pendingRequestId } from './liveApprovalRoute';
 import { applyApprovedQuotesToCase, type ApprovedQuotesPayload } from './liveApprovedQuote';
 import { benchApiFractionToUiPercent } from './liveBenchAssumptions';
+import { parseCapturedHoursPerMonth } from './liveWorkingHours';
+import { resolveHoursPerMonth } from '../domain/resourceUtilization';
 
 function pickPendingApprovalDetail(
   details: Record<number, VersionApprovalDetail | null>,
@@ -393,6 +395,10 @@ export async function hydratePricingCase(
       scenarios: null,
       renewalReview,
       additionalCostCatalog: costsApi,
+      hoursPerMonth:
+        parseCapturedHoursPerMonth(
+          (draft as { hours_per_month?: string | number | null } | null)?.hours_per_month,
+        ) ?? resolveHoursPerMonth(null),
     },
   };
 }

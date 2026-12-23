@@ -32,6 +32,7 @@ export const defaultUiState = (): UiState => ({
   serverResourceBaselineSig: null,
   liveWorkingStash: null,
   historicalVersionWork: null,
+  historicalVersionHoursPerMonth: null,
   historicalVersionFinancial: null,
   work: null,
   scenarioStagingWork: null,

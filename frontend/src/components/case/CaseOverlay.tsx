@@ -74,6 +74,8 @@ import { FinancialSummary } from './FinancialSummary';
 import { RenewalWorkspace } from './RenewalWorkspace';
 import { valueRoleLabel } from '../../domain/valueApproval';
 import { isPersistedResourceId } from '../../live/liveResourcePayload';
+import { patchResourceRowField } from '../../domain/resourceFieldEdit';
+import { resolveHoursPerMonth } from '../../domain/resourceUtilization';
 import { caseUserLabel } from '../../domain/caseDisplay';
 import { resolveDedicatedOpportunityView } from '../opportunity/resolveRoleOpportunityView';
 import { shouldSuppressStandaloneReviewerComments } from '../../live/roleStandaloneCommentsPolicy';
@@ -242,6 +244,13 @@ export function CaseOverlay() {
       : typeof c.quote === 'number'
         ? c.quote
         : null;
+  const workspaceHoursPerMonth =
+    mode === 'live' ? (liveCaseBundle?.hoursPerMonth ?? resolveHoursPerMonth(null)) : undefined;
+  const resourceTableHoursPerMonth = viewingHistorical
+    ? (ui.historicalVersionHoursPerMonth ?? displayWork.capturedHoursPerMonth ?? null)
+    : workspaceHoursPerMonth;
+  const workspaceCalcOptions =
+    mode === 'live' ? { hoursPerMonth: resourceTableHoursPerMonth ?? resolveHoursPerMonth(null) } : undefined;
   const t = isRenewal(c)
     ? totalsWithRenewalCola(c, v, displayWork, db)
     : totals(
@@ -252,6 +261,7 @@ export function CaseOverlay() {
         displayWork.legacyODC,
         displayWork.legacyAdditionalCost,
         db,
+        workspaceCalcOptions,
       );
   const liveFinancialDisplay = resolveLiveWorkspaceFinancialDisplay({
     mode,
@@ -290,17 +300,12 @@ export function CaseOverlay() {
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
     const work = { ...ui.work!, on: [...ui.work!.on], off: [...ui.work!.off] };
     const arr = side === 'Onshore' ? work.on : work.off;
-    const row = { ...arr[index] };
+    let row = { ...arr[index] };
     if (field.startsWith('demoRate:')) {
       const kind = field.split(':')[1] as 'cost' | 'price';
-      Object.assign(row, applyDemoRateFieldChange(row, kind, value, mode));
+      row = { ...row, ...applyDemoRateFieldChange(row, kind, value, mode) };
     } else {
-      Object.assign(row, { [field]: value });
-      if (field === 'cat') {
-        row.role = '';
-        row.exp = '';
-      }
-      if (field === 'role') row.exp = '';
+      row = patchResourceRowField(row, field, value, workspaceHoursPerMonth ?? resolveHoursPerMonth(null));
     }
     if (mode === 'live') {
       let liveRow = row;
@@ -496,12 +501,14 @@ export function CaseOverlay() {
             additionalDraft: ui.liveWorkingStash.additionalDraft,
             liveWorkingStash: null,
             historicalVersionWork: null,
+            historicalVersionHoursPerMonth: null,
             historicalVersionFinancial: null,
             open: { ...ui.open!, v: workingN },
           });
         } else {
           setUi({
             historicalVersionWork: null,
+            historicalVersionHoursPerMonth: null,
             historicalVersionFinancial: null,
             open: { ...ui.open!, v: workingN },
           });
@@ -511,6 +518,7 @@ export function CaseOverlay() {
       if (nextV !== workingN || v.n !== nextV) {
         setUi({
           historicalVersionWork: null,
+          historicalVersionHoursPerMonth: null,
           historicalVersionFinancial: null,
           open: { ...ui.open!, v: nextV },
         });
@@ -859,6 +867,7 @@ export function CaseOverlay() {
                     markResourceWork(work);
                   }}
                   onDel={(i) => void removeRow('Onshore', i)}
+                  hoursPerMonth={resourceTableHoursPerMonth}
                 />
               </div>
               <div id="tb-Offshore">
@@ -888,6 +897,7 @@ export function CaseOverlay() {
                     markResourceWork(work);
                   }}
                   onDel={(i) => void removeRow('Offshore', i)}
+                  hoursPerMonth={resourceTableHoursPerMonth}
                 />
               </div>
               {user.cls !== 'hr' && (

@@ -240,6 +240,8 @@ export type ScenarioInputs = {
   colaSnapshot?: { pct?: number | null } | null;
   gm: number | null;
   gmSource: string;
+  /** Captured pt.scenario_result.hours_per_month — not the current working draft. */
+  hoursPerMonth?: number | null;
 };
 
 export type ScenarioResult = {
@@ -303,6 +305,8 @@ export type UiState = {
     additionalDraft: OdcRow[] | null;
   } | null;
   historicalVersionWork: WorkCopy | null;
+  /** Captured pricing_version.hours_per_month for historical V{n} resource hour displays. */
+  historicalVersionHoursPerMonth: number | null;
   historicalVersionFinancial: Record<string, unknown> | null;
   work: WorkCopy | null;
   /** Simulator-only edits that do not change Working Draft until Apply (Live Mode). */
@@ -346,4 +350,6 @@ export type WorkCopy = {
   odc: OdcRow[];
   legacyODC: boolean;
   legacyAdditionalCost: number;
+  /** Snapshot-only: authoritative hours_per_month for this work copy (not persisted on save). */
+  capturedHoursPerMonth?: number | null;
 };

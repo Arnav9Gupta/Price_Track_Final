@@ -126,6 +126,7 @@ export function workFromScenarioInputs(inputs: ScenarioInputs): WorkCopy {
     odc: clone(inputs.odc),
     legacyODC: !!inputs.legacyODC,
     legacyAdditionalCost: Number(inputs.legacyAdditionalCost) || 0,
+    capturedHoursPerMonth: inputs.hoursPerMonth ?? null,
   };
 }
 

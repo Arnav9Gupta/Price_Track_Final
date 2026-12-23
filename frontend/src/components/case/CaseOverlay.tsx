@@ -74,7 +74,7 @@ import { RenewalWorkspace } from './RenewalWorkspace';
 import { valueRoleLabel } from '../../domain/valueApproval';
 import { isPersistedResourceId } from '../../live/liveResourcePayload';
 import { caseUserLabel } from '../../domain/caseDisplay';
-import { opportunityViewForUser, usesDedicatedOpportunityPage } from '../../live/roleOpportunityView';
+import { usesDedicatedOpportunitySurface } from '../opportunity/resolveRoleOpportunityView';
 import { RoleOpportunityRouter } from '../opportunity/RoleOpportunityRouter';
 import { canCollapseFinancialSummary } from '../opportunity/roleWorkspaceUi';
 
@@ -94,6 +94,7 @@ export function CaseOverlay() {
     liveCaseBundle,
     liveCaseLoading,
     liveCaseHydrateError,
+    liveSessionUserId,
   } = usePreview();
   const csRef = useRef<HTMLDivElement>(null);
   const [additionalSaving, setAdditionalSaving] = useState(false);
@@ -165,7 +166,11 @@ export function CaseOverlay() {
     }
     return null;
   }
-  if (usesDedicatedOpportunityPage(opportunityViewForUser(user))) {
+  const overlayCase = findCase(db, ui.open.id);
+  if (
+    overlayCase &&
+    usesDedicatedOpportunitySurface(user, mode, overlayCase, liveCaseBundle ?? null, liveSessionUserId ?? null)
+  ) {
     return (
       <div id="ov" className="on" role="dialog" aria-modal="true" aria-label="Opportunity detail">
         <RoleOpportunityRouter />
@@ -1398,7 +1403,7 @@ export function ReviewSection({
             </div>
           </details>
         )}
-        {step && cur && (
+        {step && cur && mode !== 'live' && (
           <div className="note i">
             <b>
               Your {valueRoleLabel(step.role)} decision · V{v.n}
@@ -1732,7 +1737,7 @@ function ActionBar({
       );
     }
   }
-  if (step && cur) {
+  if (step && cur && mode !== 'live') {
     return (
       <>
         <span className="mut">You are the active {valueRoleLabel(step.role)} reviewer. Decide in Review & History below.</span>

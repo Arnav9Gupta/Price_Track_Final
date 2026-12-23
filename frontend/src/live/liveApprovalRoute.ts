@@ -218,6 +218,39 @@ export function pendingRequestId(
   return String(id);
 }
 
+export function pickReviewVersion(
+  pricingCase: PricingCase,
+  detailsByVersion: Record<number, { request?: ApprovalDetail['request'] } | null> | null | undefined,
+): Version {
+  const ordered = [...pricingCase.vs].sort((a, b) => b.n - a.n);
+  for (const ver of ordered) {
+    const d = detailsByVersion?.[ver.n];
+    if (d?.request && ['Pending', 'Approved', 'ChangesRequested'].includes(String(d.request.status ?? ''))) {
+      return ver;
+    }
+    if (ver.state === 'Submitted' || ver.state === 'Approved' || ver.state === 'Returned') return ver;
+  }
+  return pricingCase.vs[pricingCase.vs.length - 1];
+}
+
+export function livePricingApprovalActContext(
+  pricingCase: PricingCase,
+  detailsByVersion: Record<number, unknown> | null | undefined,
+  sessionUserId: string | null | undefined,
+) {
+  const reviewV = pickReviewVersion(
+    pricingCase,
+    detailsByVersion as Record<number, { request?: ApprovalDetail['request'] } | null> | null,
+  );
+  const raw = detailsByVersion?.[reviewV.n] ?? null;
+  const detail = approvalDetailFromVersionDetail(
+    raw as { request?: ApprovalDetail['request']; steps?: unknown; decisions?: unknown } | null,
+  );
+  const step = liveMyApprovalStep(detail, sessionUserId);
+  const requestId = pendingRequestId(detail);
+  return { reviewV, detail, step, requestId, canAct: Boolean(step && requestId) };
+}
+
 export function liveMyApprovalStep(
   detail: ApprovalDetail | null | undefined,
   sessionUserId: string | null | undefined,

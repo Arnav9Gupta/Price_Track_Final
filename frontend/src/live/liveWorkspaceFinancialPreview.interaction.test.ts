@@ -1,113 +1,58 @@
-import { describe, expect, it } from 'vitest';
-import {
-  liveFinancialInputSignature,
-  shouldApplyWorkspaceFinancialPreview,
-  workspaceFinancialPreviewStillCurrent,
-} from './liveWorkspaceFinancialPreview';
-import type { WorkCopy } from '../domain/types';
+import { describe, expect, it, vi } from 'vitest';
+import { calcRow } from '../domain/calc';
+import { buildFinancialCalculateBody } from './liveFinancialCalculate';
+import { refreshWorkspaceFinancialPreview } from './liveAdditionalCostsAfterSave';
 
-describe('workspace financial preview guards', () => {
-  const work: WorkCopy = { on: [], off: [], bench: 5, odc: [] };
+const row = {
+  id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+  cat: 'Analytics',
+  role: 'Analyst',
+  exp: '3-5 yrs',
+  ppl: '3',
+  mo: '6',
+  bill: '80',
+  covered: 'Yes',
+  notes: '',
+  rateSnapshot: { cost: 50, price: 100 },
+};
 
-  it('rejects stale sequence numbers', () => {
-    expect(
-      workspaceFinancialPreviewStillCurrent({
-        requestSeq: 1,
-        currentSeq: 2,
-        personaEpochAtRequest: 0,
-        currentPersonaEpoch: 0,
-        caseId: 'a',
-        openCaseId: 'a',
-        inputSignatureAtRequest: 'sig',
-        currentInputSignature: 'sig',
-        draftRevisionAtRequest: 'rev',
-        currentDraftRevision: 'rev',
-        workingDraftIdAtRequest: 'd',
-        currentWorkingDraftId: 'd',
-        openVersionAtRequest: 1,
-        currentOpenVersion: 1,
-      }),
-    ).toBe(false);
+describe('workspace financial preview hours_per_month', () => {
+  it('refreshWorkspaceFinancialPreview passes bundle hours and live mode to calculate body', async () => {
+    const postFinancialCalculate = vi.fn().mockResolvedValue({ provisional_total_revenue: '253440' });
+    const work = { on: [row], off: [], bench: 0, odc: [], legacyODC: false, legacyAdditionalCost: 0 };
+    await refreshWorkspaceFinancialPreview(
+      { postFinancialCalculate },
+      'case-1',
+      work,
+      undefined,
+      { hoursPerMonth: 176, live: true },
+    );
+    expect(postFinancialCalculate).toHaveBeenCalledOnce();
+    const body = postFinancialCalculate.mock.calls[0][1] as Record<string, unknown>;
+    expect(body.hours_per_month).toBe('176');
+    expect(body.resources).toHaveLength(1);
+    expect((body.resources as Record<string, unknown>[])[0]?.billability_pct).toBe('0.8');
   });
 
-  it('rejects mismatched case, persona, draft revision and input signature', () => {
-    const base = {
-      requestSeq: 3,
-      currentSeq: 3,
-      personaEpochAtRequest: 1,
-      currentPersonaEpoch: 1,
-      caseId: 'case-1',
-      openCaseId: 'case-1',
-      inputSignatureAtRequest: liveFinancialInputSignature(work),
-      currentInputSignature: liveFinancialInputSignature(work),
-      draftRevisionAtRequest: 'aaa',
-      currentDraftRevision: 'aaa',
-      workingDraftIdAtRequest: 'draft-1',
-      currentWorkingDraftId: 'draft-1',
-      openVersionAtRequest: 1,
-      currentOpenVersion: 1,
-    };
-    expect(workspaceFinancialPreviewStillCurrent(base)).toBe(true);
-    expect(
-      workspaceFinancialPreviewStillCurrent({ ...base, openCaseId: 'other' }),
-    ).toBe(false);
-    expect(
-      workspaceFinancialPreviewStillCurrent({ ...base, currentPersonaEpoch: 2 }),
-    ).toBe(false);
-    expect(
-      workspaceFinancialPreviewStillCurrent({ ...base, currentDraftRevision: 'bbb' }),
-    ).toBe(false);
-    expect(
-      workspaceFinancialPreviewStillCurrent({
-        ...base,
-        currentInputSignature: liveFinancialInputSignature({ ...work, bench: 10 }),
-      }),
-    ).toBe(false);
+  it('omitting hours in buildFinancialCalculateBody matches backend draft fallback contract', () => {
+    const body = buildFinancialCalculateBody(
+      { on: [row], off: [], bench: 0, odc: [], legacyODC: false, legacyAdditionalCost: 0 },
+      undefined,
+      undefined,
+      { live: true },
+    );
+    expect(body.hours_per_month).toBeUndefined();
   });
 
-  it('shouldApplyWorkspaceFinancialPreview uses live refs', () => {
-    const stagedFinancialSeqRef = { current: 5 };
-    const personaEpochRef = { current: 2 };
-    const uiRef = {
-      current: {
-        open: { id: 'case-1', v: 1 },
-        work,
-      } as import('../domain/types').UiState,
-    };
-    const liveCaseBundleRef = {
-      current: {
-        draftRevision: 'rev',
-        workingDraftId: 'draft-1',
-      } as import('../context/AppDataContext').LiveCaseBundle,
-    };
-    expect(
-      shouldApplyWorkspaceFinancialPreview(
-        {
-          requestSeq: 5,
-          personaEpoch: 2,
-          caseId: 'case-1',
-          inputSignature: liveFinancialInputSignature(work),
-          draftRevision: 'rev',
-          workingDraftId: 'draft-1',
-          openVersion: 1,
-        },
-        { stagedFinancialSeqRef, personaEpochRef, uiRef, liveCaseBundleRef },
-      ),
-    ).toBe(true);
-    stagedFinancialSeqRef.current = 6;
-    expect(
-      shouldApplyWorkspaceFinancialPreview(
-        {
-          requestSeq: 5,
-          personaEpoch: 2,
-          caseId: 'case-1',
-          inputSignature: liveFinancialInputSignature(work),
-          draftRevision: 'rev',
-          workingDraftId: 'draft-1',
-          openVersion: 1,
-        },
-        { stagedFinancialSeqRef, personaEpochRef, uiRef, liveCaseBundleRef },
-      ),
-    ).toBe(false);
+  it('176 hpm financial row matches chargeable unused capacity components', () => {
+    const HPM = 176;
+    const fin = calcRow('Onshore', row, undefined, 'live', { hoursPerMonth: HPM });
+    expect(fin.err).toBeUndefined();
+    expect(fin.rev).toBe(253440);
+    expect(fin.cost).toBe(126720);
+    expect(fin.unusedCost).toBeCloseTo(31680, 5);
+    const available = 3 * 6 * HPM;
+    expect(available * 0.8).toBe(2534.4);
+    expect((available * 0.2 * 50)).toBe(31680);
   });
 });

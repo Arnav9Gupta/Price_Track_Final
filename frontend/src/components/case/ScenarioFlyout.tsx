@@ -57,6 +57,8 @@ import { ResourceTable } from './ResourceTable';
 import { AdditionalCosts } from './AdditionalCosts';
 import { clone, newRowId } from '../../domain/format';
 import { addResourceRow } from '../../preview/previewActions';
+import { patchResourceRowField } from '../../domain/resourceFieldEdit';
+import { resolveHoursPerMonth } from '../../domain/resourceUtilization';
 import { resourceWorkSig } from '../../live/liveResourceBaseline';
 import { caseUserLabel } from '../../domain/caseDisplay';
 import {
@@ -334,6 +336,9 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       ),
     );
 
+  const scenarioHoursPerMonth =
+    mode === 'live' ? liveCaseBundle?.hoursPerMonth : undefined;
+
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
     if (mode === 'live' && !editingCurrentDraft) return;
     const base: WorkCopy =
@@ -345,12 +350,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       const kind = field.split(':')[1] as 'cost' | 'price';
       row = { ...row, ...applyDemoRateFieldChange(row, kind, value, mode) };
     } else {
-      Object.assign(row, { [field]: value });
-      if (field === 'cat') {
-        row.role = '';
-        row.exp = '';
-      }
-      if (field === 'role') row.exp = '';
+      row = patchResourceRowField(row, field, value, scenarioHoursPerMonth ?? 160);
     }
     if (mode === 'live' && liveStagingCostCtx && (field === 'cat' || field === 'role' || field === 'exp')) {
       let liveRow = afterLiveResourceFieldEdit(liveStagingCostCtx, side, index, field, row);
@@ -761,6 +761,8 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWorkResolved)) : workReady;
                       touchStagingResources({ ...base, on: base.on.filter((_, j) => j !== i) });
                     }}
+                    mode={mode}
+                    hoursPerMonth={scenarioHoursPerMonth}
                   />
                 </div>
                 <div className="scenario-live-table">
@@ -797,6 +799,8 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                       const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWorkResolved)) : workReady;
                       touchStagingResources({ ...base, off: base.off.filter((_, j) => j !== i) });
                     }}
+                    mode={mode}
+                    hoursPerMonth={scenarioHoursPerMonth}
                   />
                 </div>
                 <div className="scenario-live-table">
@@ -896,6 +900,7 @@ function ScenarioReadonlyDetail({
   mode?: import('../../context/AppDataContext').AppDataMode;
 }) {
   const snapshot = workFromScenarioInputs(entry.inputs);
+  const capturedHours = entry.inputs.hoursPerMonth ?? snapshot.capturedHoursPerMonth ?? null;
   const noop = () => {};
   const metrics = entry.result;
   return (
@@ -949,6 +954,8 @@ function ScenarioReadonlyDetail({
             onAdd={noop}
             onDup={noop}
             onDel={noop}
+            mode={mode}
+            hoursPerMonth={capturedHours}
           />
         </div>
         <div className="scenario-live-table">
@@ -965,6 +972,8 @@ function ScenarioReadonlyDetail({
             onAdd={noop}
             onDup={noop}
             onDel={noop}
+            mode={mode}
+            hoursPerMonth={capturedHours}
           />
         </div>
         <div className="scenario-live-table scenario-odc">

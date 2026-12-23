@@ -46,6 +46,8 @@ export type LiveCaseBundle = {
   additionalCostCatalog?: import('../live/apiTypes').ApiAdditionalCost[] | null;
   /** Active working draft id (GET draft/revision). Used to scope scenario catalog rows. */
   workingDraftId?: string | null;
+  /** Working draft hours_per_month (GET draft/revision); drives utilization hour columns. */
+  hoursPerMonth?: number | null;
 };
 
 export type LiveCaseWorkspaceSaveOpts = {

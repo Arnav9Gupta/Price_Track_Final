@@ -23,7 +23,8 @@ class VersionSnapshotReadService:
                 text(
                     '''
                     SELECT version_id, version_number, version_status, approved_at, captured_at,
-                           captured_draft_revision
+                           captured_draft_revision, hours_per_month, bench_loading_pct,
+                           currency_code, discount_pct
                     FROM pt.pricing_version
                     WHERE case_id=:case_id AND version_number=:n
                     '''
@@ -89,6 +90,12 @@ class VersionSnapshotReadService:
                 ),
                 {'v': version_id},
             ).mappings().first()
+            assumptions = {
+                'hours_per_month': header.get('hours_per_month'),
+                'bench_loading_pct': header.get('bench_loading_pct'),
+                'currency_code': header.get('currency_code'),
+                'discount_pct': header.get('discount_pct'),
+            }
             return {
                 'version_id': version_id,
                 'version_number': int(header['version_number']),
@@ -96,6 +103,7 @@ class VersionSnapshotReadService:
                 'approved_at': header.get('approved_at'),
                 'captured_at': header.get('captured_at'),
                 'captured_draft_revision': header.get('captured_draft_revision'),
+                'assumptions': assumptions,
                 'resources': resources,
                 'additional_costs': costs,
                 'provisional_result': dict(preview_row) if preview_row else None,

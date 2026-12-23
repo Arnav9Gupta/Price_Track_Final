@@ -580,3 +580,12 @@ font-size:14px;
 .fin-details-span .fin-metric-cell:last-child{border-bottom:0}
 }
 
+.pt-searchable-select{position:relative;display:flex;align-items:stretch;width:100%;min-width:0}
+.pt-searchable-select>input.ed{flex:1;min-width:0;padding-right:26px}
+.pt-searchable-select-caret{position:absolute;right:2px;top:2px;bottom:2px;width:24px;border:0;background:transparent;color:var(--mu);cursor:pointer;font-size:11px}
+.pt-searchable-select-caret:disabled{cursor:not-allowed;opacity:.5}
+.pt-searchable-select-menu{margin:0;padding:4px 0;list-style:none;max-height:220px;overflow:auto;background:#fff;border:1px solid var(--bd);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.pt-searchable-select-menu li{padding:6px 10px;font-size:13px;cursor:pointer}
+.pt-searchable-select-menu li.on,.pt-searchable-select-menu li:hover{background:var(--pt-selected,#f3ecff)}
+.pt-searchable-select-empty{padding:8px 10px;font-size:12px;color:var(--mu)}
+

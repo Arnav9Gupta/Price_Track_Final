@@ -5,13 +5,21 @@ import {
   LIVE_RESOURCE_COLUMN_LABELS,
   LIVE_RESOURCE_EXPERIENCE,
   LIVE_RESOURCE_PLACEHOLDERS,
-  LIVE_RESOURCE_ROLES,
   isLiveCategory,
   isLiveExperience,
   isLiveRole,
+  liveRolesForCategory,
   normalizeLiveExperience,
 } from '../../live/liveResourceOptions';
-import { calcRow, totals } from '../../domain/calc';
+import { calcRow, totals, type CalcOptions } from '../../domain/calc';
+import {
+  deriveUtilizationMetrics,
+  formatUtilizationHours,
+  formatUtilizationPercentDisplay,
+  resolveHoursPerMonth,
+} from '../../domain/resourceUtilization';
+import { parseCapturedHoursPerMonth } from '../../live/liveWorkingHours';
+import { SearchableSelect } from '../common/SearchableSelect';
 import { esc } from '../../domain/format';
 import { displayMoney, displayRate, displayCount } from '../../live/liveDisplay';
 import { livePctDisplay } from '../../live/liveFormatNumbers';
@@ -42,15 +50,24 @@ function financialCell(
   user: DemoUser,
   db: AppDatabase,
   mode: AppDataMode,
+  calcOptions: CalcOptions,
 ) {
   const col = COLS[side].find((x) => x[0] === key);
-  const x = calcRow(side, r, db, mode);
+  const x = calcRow(side, r, db, mode, calcOptions);
   if (col && col[2] && !costOk(user, db, mode)) return <span className="rs">Restricted</span>;
 
-  if (key === 'unused') {
-    const bill = Number(r.bill);
-    if (!Number.isFinite(bill)) return '—';
-    const unused = 100 - bill;
+  if (key === 'unused' || key === 'hoursUsed' || key === 'unusedHrs') {
+    const metrics = deriveUtilizationMetrics(r, resolveHoursPerMonth(calcOptions.hoursPerMonth));
+    if (key === 'hoursUsed') {
+      const v = metrics.hoursUsed;
+      return v == null ? '—' : formatUtilizationHours(v, mode, false);
+    }
+    if (key === 'unusedHrs') {
+      const v = metrics.unusedHours;
+      return v == null ? '—' : formatUtilizationHours(v, mode, false);
+    }
+    const unused = metrics.unusedPct;
+    if (unused == null) return '—';
     return mode === 'live' ? livePctDisplay(unused) : unused.toLocaleString('en-US', { maximumFractionDigits: 2 }) + '%';
   }
 
@@ -145,6 +162,7 @@ export function ResourceTable({
   resourceLoadError,
   onRetryLoad,
   mode = 'preview',
+  hoursPerMonth,
 }: {
   side: Side;
   rows: ResourceRow[];
@@ -162,16 +180,30 @@ export function ResourceTable({
   liveEstimationDropdowns?: boolean;
   resourceLoadError?: string | null;
   onRetryLoad?: () => void;
+  hoursPerMonth?: number | string | null;
 }) {
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const inputKey = (rowIndex: number, colKey: string) => `${side}|${rowIndex}|${colKey}`;
-  const t = totals(work.on, work.off, work.bench, work.odc, work.legacyODC, work.legacyAdditionalCost, db)[
+  const resolvedHpm: number | null =
+    hoursPerMonth === undefined ? resolveHoursPerMonth(undefined) : parseCapturedHoursPerMonth(hoursPerMonth);
+  const calcOptions: CalcOptions = { hoursPerMonth: resolvedHpm };
+  const t = totals(
+    work.on,
+    work.off,
+    work.bench,
+    work.odc,
+    work.legacyODC,
+    work.legacyAdditionalCost,
+    db,
+    calcOptions,
+  )[
     side === 'Onshore' ? 'on' : 'off'
   ];
   const cols = COLS[side];
   const cats = liveEstimationDropdowns ? [...LIVE_RESOURCE_CATEGORIES] : Object.keys(CATS);
   const exps = liveEstimationDropdowns ? [...LIVE_RESOURCE_EXPERIENCE] : [...EXPS];
-  const rolesForRow = (row: ResourceRow) => (liveEstimationDropdowns ? [...LIVE_RESOURCE_ROLES] : CATS[row.cat] || []);
+  const rolesForRow = (row: ResourceRow) =>
+    liveRolesForCategory(row.cat, !!liveEstimationDropdowns);
   const liveCatSelectValue = (row: ResourceRow) => {
     const v = row.cat.trim();
     return liveEstimationDropdowns && v && isLiveCategory(v) ? v : liveEstimationDropdowns ? '' : row.cat;
@@ -189,21 +221,34 @@ export function ResourceTable({
 
   const renderCol = (r: ResourceRow, i: number, colKey: string, label: string) => {
     const financial = ['c1', 'ctc', 'rph', 'tc', 'tr'].includes(colKey);
-    const className = financial ? 'r ro' : colKey === 'ppl' || colKey === 'mo' || colKey === 'bill' ? 'r' : '';
+    const utilNumeric = ['ppl', 'mo', 'bill', 'hoursUsed', 'unused', 'unusedHrs'].includes(colKey);
+    const className = financial ? 'r ro' : utilNumeric ? 'r' : '';
+    const metrics = deriveUtilizationMetrics(r, resolvedHpm);
 
     switch (colKey) {
       case 'cat':
         return (
           <td className="f3">
             {editable ? (
-              <select className="ed" value={liveCatSelectValue(r)} onChange={(e) => onChange(side, i, 'cat', e.target.value)}>
-                <option value="">{liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.cat : 'Select category'}</option>
-                {cats.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              liveEstimationDropdowns ? (
+                <SearchableSelect
+                  className="ed"
+                  value={liveCatSelectValue(r)}
+                  options={cats}
+                  placeholder={LIVE_RESOURCE_PLACEHOLDERS.cat}
+                  ariaLabel={colLabel('cat', label)}
+                  onCommit={(v) => onChange(side, i, 'cat', v)}
+                />
+              ) : (
+                <select className="ed" value={liveCatSelectValue(r)} onChange={(e) => onChange(side, i, 'cat', e.target.value)}>
+                  <option value="">Select category</option>
+                  {cats.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )
             ) : (
               esc(r.cat || '—')
             )}
@@ -222,9 +267,18 @@ export function ResourceTable({
                   onChange={(e) => onChange(side, i, 'role', e.target.value)}
                   placeholder="Role reference"
                 />
+              ) : liveEstimationDropdowns ? (
+                <SearchableSelect
+                  className="ed"
+                  value={liveRoleSelectValue(r)}
+                  options={rolesForRow(r)}
+                  placeholder={LIVE_RESOURCE_PLACEHOLDERS.role}
+                  ariaLabel={colLabel('role', label)}
+                  onCommit={(v) => onChange(side, i, 'role', v)}
+                />
               ) : (
                 <select className="ed" value={liveRoleSelectValue(r)} onChange={(e) => onChange(side, i, 'role', e.target.value)}>
-                  <option value="">{liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.role : 'Select role'}</option>
+                  <option value="">Select role</option>
                   {rolesForRow(r).map((role) => (
                     <option key={role} value={role}>
                       {role}
@@ -241,14 +295,25 @@ export function ResourceTable({
         return (
           <td>
             {editable ? (
-              <select className="ed" value={liveExpSelectValue(r)} onChange={(e) => onChange(side, i, 'exp', e.target.value)}>
-                <option value="">{liveEstimationDropdowns ? LIVE_RESOURCE_PLACEHOLDERS.exp : 'Select experience'}</option>
-                {exps.map((e) => (
-                  <option key={e} value={e}>
-                    {e}
-                  </option>
-                ))}
-              </select>
+              liveEstimationDropdowns ? (
+                <SearchableSelect
+                  className="ed"
+                  value={liveExpSelectValue(r)}
+                  options={exps}
+                  placeholder={LIVE_RESOURCE_PLACEHOLDERS.exp}
+                  ariaLabel={colLabel('exp', label)}
+                  onCommit={(v) => onChange(side, i, 'exp', v)}
+                />
+              ) : (
+                <select className="ed" value={liveExpSelectValue(r)} onChange={(e) => onChange(side, i, 'exp', e.target.value)}>
+                  <option value="">Select experience</option>
+                  {exps.map((e) => (
+                    <option key={e} value={e}>
+                      {e}
+                    </option>
+                  ))}
+                </select>
+              )
             ) : (
               esc(r.exp || '—')
             )}
@@ -301,14 +366,47 @@ export function ResourceTable({
                 type="number"
                 min={0}
                 max={100}
-                step={1}
-                value={liveInputNum(mode, r.bill, focusedField === inputKey(i, 'bill'))}
+                step="any"
+                value={formatUtilizationPercentDisplay(
+                  metrics.utilizationPct,
+                  mode,
+                  focusedField === inputKey(i, 'bill'),
+                  String(r.bill ?? ''),
+                )}
                 onFocus={() => setFocusedField(inputKey(i, 'bill'))}
                 onBlur={() => setFocusedField((cur) => (cur === inputKey(i, 'bill') ? null : cur))}
                 onChange={(e) => onChange(side, i, 'bill', e.target.value)}
               />
+            ) : metrics.utilizationPct == null ? (
+              '—'
+            ) : mode === 'live' ? (
+              livePctDisplay(metrics.utilizationPct)
             ) : (
-              mode === 'live' ? livePctDisplay(Number(r.bill)) : esc(r.bill)
+              esc(r.bill)
+            )}
+          </td>
+        );
+      case 'hoursUsed':
+        return (
+          <td className={className}>
+            {editable ? (
+              <input
+                className="ed n"
+                type="number"
+                min={0}
+                step="any"
+                value={formatUtilizationHours(
+                  metrics.hoursUsed,
+                  mode,
+                  focusedField === inputKey(i, 'hoursUsed'),
+                  focusedField === inputKey(i, 'hoursUsed') ? String(metrics.hoursUsed ?? '') : undefined,
+                )}
+                onFocus={() => setFocusedField(inputKey(i, 'hoursUsed'))}
+                onBlur={() => setFocusedField((cur) => (cur === inputKey(i, 'hoursUsed') ? null : cur))}
+                onChange={(e) => onChange(side, i, 'hoursUsed', e.target.value)}
+              />
+            ) : (
+              financialCell(side, r, 'hoursUsed', user, db, mode, calcOptions)
             )}
           </td>
         );
@@ -336,7 +434,54 @@ export function ResourceTable({
           </td>
         );
       case 'unused':
-        return <td className="r ro">{financialCell(side, r, 'unused', user, db, mode)}</td>;
+        return (
+          <td className={className}>
+            {editable ? (
+              <input
+                className="ed n"
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                value={formatUtilizationPercentDisplay(
+                  metrics.unusedPct,
+                  mode,
+                  focusedField === inputKey(i, 'unused'),
+                  focusedField === inputKey(i, 'unused') ? String(metrics.unusedPct ?? '') : undefined,
+                )}
+                onFocus={() => setFocusedField(inputKey(i, 'unused'))}
+                onBlur={() => setFocusedField((cur) => (cur === inputKey(i, 'unused') ? null : cur))}
+                onChange={(e) => onChange(side, i, 'unused', e.target.value)}
+              />
+            ) : (
+              financialCell(side, r, 'unused', user, db, mode, calcOptions)
+            )}
+          </td>
+        );
+      case 'unusedHrs':
+        return (
+          <td className={className}>
+            {editable ? (
+              <input
+                className="ed n"
+                type="number"
+                min={0}
+                step="any"
+                value={formatUtilizationHours(
+                  metrics.unusedHours,
+                  mode,
+                  focusedField === inputKey(i, 'unusedHrs'),
+                  undefined,
+                )}
+                onFocus={() => setFocusedField(inputKey(i, 'unusedHrs'))}
+                onBlur={() => setFocusedField((cur) => (cur === inputKey(i, 'unusedHrs') ? null : cur))}
+                onChange={(e) => onChange(side, i, 'unusedHrs', e.target.value)}
+              />
+            ) : (
+              financialCell(side, r, 'unusedHrs', user, db, mode, calcOptions)
+            )}
+          </td>
+        );
       case 'notes':
         return (
           <td>
@@ -355,7 +500,7 @@ export function ResourceTable({
               const costLocked = kind === 'cost' && (mode === 'live' || db.costMasterConfigured);
               const priceEditable = demoRateEd && isRateInputColumn(side, colKey) && kind === 'price';
               if (costLocked || !priceEditable) {
-                return financialCell(side, r, colKey, user, db, mode);
+                return financialCell(side, r, colKey, user, db, mode, calcOptions);
               }
               return (
               <input

@@ -650,6 +650,7 @@ export function LiveProvider({
           serverResourceBaselineSig: baseline,
           liveWorkingStash: null,
           historicalVersionWork: null,
+          historicalVersionHoursPerMonth: null,
           historicalVersionFinancial: null,
           menu: null,
           additionalDraft: null,
@@ -700,6 +701,7 @@ export function LiveProvider({
           id,
           work,
           dbForCola,
+          { hoursPerMonth: bundle.hoursPerMonth, live: true },
         ).then((fin) => {
           if (!shouldApplyWorkspaceFinancialPreview(previewCtx, previewRefs)) return;
           setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
@@ -1152,6 +1154,7 @@ export function LiveProvider({
               ...prev,
               liveWorkingStash: stash,
               historicalVersionWork: work,
+              historicalVersionHoursPerMonth: work.capturedHoursPerMonth ?? null,
               historicalVersionFinancial: fin,
               open: prev.open ? { ...prev.open, v: versionNumber } : prev.open,
             };
@@ -1432,6 +1435,10 @@ export function LiveProvider({
                 caseId,
                 workAfterOdc,
                 dbRef.current,
+                {
+                  hoursPerMonth: liveCaseBundleRef.current?.hoursPerMonth,
+                  live: true,
+                },
               );
               if (shouldApplyWorkspaceFinancialPreview(previewCtx, previewRefs)) {
                 setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
@@ -1526,6 +1533,10 @@ export function LiveProvider({
               caseId,
               workAfterOdc,
               dbRef.current,
+              {
+                hoursPerMonth: liveCaseBundleRef.current?.hoursPerMonth,
+                live: true,
+              },
             );
             if (shouldApplyWorkspaceFinancialPreview(previewCtx, previewRefs)) {
               setLiveCaseBundle((b) => (b ? { ...b, financial: fin } : b));
@@ -1806,7 +1817,9 @@ export function LiveProvider({
         if (additionalSaveInFlight.current) return;
         const caseId = ui.open?.id;
         if (!caseId) return;
-        const body = buildFinancialCalculateBody(work, dbRef.current, undefined, { live: true });
+        const body = buildFinancialCalculateBody(work, dbRef.current, liveCaseBundleRef.current?.hoursPerMonth ?? undefined, {
+          live: true,
+        });
         const previewCtx = {
           requestSeq: ++stagedFinancialSeqRef.current,
           personaEpoch: personaEpochRef.current,

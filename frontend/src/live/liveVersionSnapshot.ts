@@ -2,6 +2,7 @@ import type { WorkCopy } from '../domain/types';
 import { mapAdditionalCosts, mapResourceRow } from './liveMappers';
 import type { ApiAdditionalCost } from './apiTypes';
 import { benchApiFractionToUiPercent } from './liveBenchAssumptions';
+import { extractVersionSnapshotHours } from './liveWorkingHours';
 
 export type ApiVersionSnapshot = {
   version_number: number;
@@ -11,7 +12,12 @@ export type ApiVersionSnapshot = {
   additional_costs?: unknown[];
   provisional_result?: { preview_json?: string | Record<string, unknown> | null } | null;
   financial_result?: Record<string, unknown> | null;
-  assumptions?: { bench_loading_pct?: unknown } | null;
+  assumptions?: {
+    bench_loading_pct?: unknown;
+    hours_per_month?: unknown;
+    currency_code?: unknown;
+    discount_pct?: unknown;
+  } | null;
 };
 
 function versionResourceToApiRow(row: Record<string, unknown>) {
@@ -70,6 +76,7 @@ export function mapVersionSnapshotToWork(snapshot: ApiVersionSnapshot): WorkCopy
     odc,
     legacyODC: false,
     legacyAdditionalCost: 0,
+    capturedHoursPerMonth: extractVersionSnapshotHours(snapshot),
   };
 }
 

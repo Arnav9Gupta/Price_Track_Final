@@ -45,10 +45,10 @@ export function validateResourceRow(row: ResourceRow, side: 'Onshore' | 'Offshor
   if (!Number.isFinite(people) || people <= 0) return 'People must be greater than zero';
   if (!Number.isFinite(months) || months <= 0) return 'Months must be greater than zero';
   const bill = billabilityFraction(row);
-  if (bill == null || bill < 0 || bill > 1) return 'Billability must be between 0 and 100%';
+  if (bill == null || bill < 0 || bill > 1) return 'Utilization must be between 0 and 100%';
   if (bill < 1) {
     const covered = row.covered || '';
-    if (!covered) return `${LIVE_RESOURCE_PLACEHOLDERS.covered} is required when billability is below 100%`;
+    if (!covered) return `${LIVE_RESOURCE_PLACEHOLDERS.covered} is required when utilization is below 100%`;
     if (!isLiveUnusedCovered(covered)) return 'Unused capability coverage must be Yes or No';
   }
   if (side !== 'Onshore' && side !== 'Offshore') return 'Invalid delivery side';

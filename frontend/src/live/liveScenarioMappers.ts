@@ -1,4 +1,5 @@
 import { odcDefaults } from '../domain/odc';
+import { extractScenarioStoredHours } from './liveWorkingHours';
 import { parseScenarioDisplayNumber } from './liveScenarioNaming';
 import { userFacingScenarioBlockers } from './liveScenarioUserMessages';
 import { mapAdditionalCosts } from './liveMappers';
@@ -145,7 +146,16 @@ export function workFromScenarioView(view: ApiScenarioView): WorkCopy {
   const odc = view.additional_costs?.length
     ? scenarioCostsToOdc(view.additional_costs)
     : odcDefaults();
-  return { on, off, bench: 5, odc, legacyODC: false, legacyAdditionalCost: 0 };
+  const capturedHoursPerMonth = extractScenarioStoredHours(view.stored_result);
+  return {
+    on,
+    off,
+    bench: 5,
+    odc,
+    legacyODC: false,
+    legacyAdditionalCost: 0,
+    capturedHoursPerMonth,
+  };
 }
 
 export function scenarioViewToEntry(
@@ -172,6 +182,7 @@ export function scenarioViewToEntry(
       colaSnapshot: null,
       gm: null,
       gmSource: '',
+      hoursPerMonth: extractScenarioStoredHours(view.stored_result),
     },
     result: resolveScenarioResult(view),
   };

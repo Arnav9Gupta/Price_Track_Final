@@ -36,7 +36,7 @@ import { mergeLiveSubmitBlockers, versionPendingApproval } from '../../live/live
 import { needsExplicitReworkRevision } from '../../live/liveReworkDraft';
 import { buildCaseCsv } from '../../domain/caseExport';
 import { isRenewal, compareResourceVersions } from '../../domain/deckHelpers';
-import { applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
+import { applyLivePriceMasterOnEdit, applyMasterDefaultsOnEdit } from '../../live/liveMasterDefaults';
 import { applyDemoRateFieldChange } from '../../live/liveRateInput';
 import { liveWorkspaceSaveBlockedReason } from '../../live/liveWorkspaceSave';
 import { liveBenchAssumptionDirty, liveResourcesDirty } from '../../live/liveWorkspaceDomains';
@@ -138,6 +138,36 @@ export function CaseOverlay() {
     return () => window.clearTimeout(timer);
   }, [mode, ui.open?.id, ui.open?.v, stagedFinancialSig, liveActions, ui.work, additionalSaving, db]);
 
+  const applyLiveCostRow = useCallback(
+    (side: 'Onshore' | 'Offshore', rowId: string, update: (row: ResourceRow) => ResourceRow) => {
+      setUi((prev) => {
+        if (!prev.work || !prev.open) return prev;
+        const work = { ...prev.work, on: [...prev.work.on], off: [...prev.work.off] };
+        const arr = side === 'Onshore' ? work.on : work.off;
+        const index = arr.findIndex((r) => r.id === rowId);
+        if (index < 0) return prev;
+        arr[index] = update({ ...arr[index] });
+        const dirty =
+          mode === 'live'
+            ? liveResourcesDirty(work, prev.persistedResourceSig) ||
+              liveBenchAssumptionDirty(work, prev.persistedBenchSig)
+            : prev.dirty;
+        return { ...prev, work, dirty };
+      });
+    },
+    [mode, setUi],
+  );
+
+  const liveCostEditCtx = useMemo((): LiveResourceCostEditContext | null => {
+    if (mode !== 'live' || !ui.open?.id) return null;
+    return {
+      mode,
+      caseId: ui.open.id,
+      personaEpoch: livePersonaEpoch ?? 0,
+      applyRow: applyLiveCostRow,
+    };
+  }, [mode, ui.open?.id, livePersonaEpoch, applyLiveCostRow]);
+
   if (!ui.open || !open) return null;
 
   const dedicatedView =
@@ -145,7 +175,7 @@ export function CaseOverlay() {
       ? resolveDedicatedOpportunityView(user, mode, open.case, liveCaseBundle ?? null, liveSessionUserId ?? null)
       : null;
 
-  if (dedicatedView === 'employee_cost_request') {
+  if (dedicatedView === 'employee_cost_request' || dedicatedView === 'pricing_approval_review') {
     return (
       <div id="ov" className="on" role="dialog" aria-modal="true" aria-label="Opportunity detail">
         <RoleOpportunityRouter />
@@ -187,14 +217,6 @@ export function CaseOverlay() {
       );
     }
     return null;
-  }
-
-  if (dedicatedView === 'pricing_approval_review') {
-    return (
-      <div id="ov" className="on" role="dialog" aria-modal="true" aria-label="Opportunity detail">
-        <RoleOpportunityRouter />
-      </div>
-    );
   }
 
   const { case: c, version: v } = open;
@@ -265,35 +287,6 @@ export function CaseOverlay() {
     setUi({ work, dirty: workSig(work) !== versionSig({ ...saved, odc: work.odc }) });
   };
 
-  const applyLiveCostRow = useCallback(
-    (side: 'Onshore' | 'Offshore', index: number, update: (row: ResourceRow) => ResourceRow) => {
-      setUi((prev) => {
-        if (!prev.work || !prev.open || prev.open.id !== ui.open?.id) return prev;
-        const work = { ...prev.work, on: [...prev.work.on], off: [...prev.work.off] };
-        const arr = side === 'Onshore' ? work.on : work.off;
-        if (index < 0 || index >= arr.length) return prev;
-        arr[index] = update({ ...arr[index] });
-        const dirty =
-          mode === 'live'
-            ? liveResourcesDirty(work, prev.persistedResourceSig) ||
-              liveBenchAssumptionDirty(work, prev.persistedBenchSig)
-            : prev.dirty;
-        return { ...prev, work, dirty };
-      });
-    },
-    [mode, setUi, ui.open?.id],
-  );
-
-  const liveCostEditCtx = useMemo((): LiveResourceCostEditContext | null => {
-    if (mode !== 'live' || !ui.open?.id) return null;
-    return {
-      mode,
-      caseId: ui.open.id,
-      personaEpoch: livePersonaEpoch ?? 0,
-      applyRow: applyLiveCostRow,
-    };
-  }, [mode, ui.open?.id, livePersonaEpoch, applyLiveCostRow]);
-
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
     const work = { ...ui.work!, on: [...ui.work!.on], off: [...ui.work!.off] };
     const arr = side === 'Onshore' ? work.on : work.off;
@@ -310,10 +303,12 @@ export function CaseOverlay() {
       if (field === 'role') row.exp = '';
     }
     if (mode === 'live') {
-      arr[index] =
-        liveCostEditCtx && (field === 'cat' || field === 'role' || field === 'exp')
-          ? afterLiveResourceFieldEdit(liveCostEditCtx, side, index, field, row)
-          : row;
+      let liveRow = row;
+      if (liveCostEditCtx && (field === 'cat' || field === 'role' || field === 'exp')) {
+        liveRow = afterLiveResourceFieldEdit(liveCostEditCtx, side, index, field, row);
+        liveRow = applyLivePriceMasterOnEdit(side, liveRow, field, db);
+      }
+      arr[index] = liveRow;
     } else {
       arr[index] = applyMasterDefaultsOnEdit(side, row, field, db);
     }

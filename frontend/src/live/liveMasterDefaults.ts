@@ -47,3 +47,33 @@ export function applyMasterDefaultsOnEdit(
     source: db.costMasterConfigured ? 'Pricing Master' : next.source,
   };
 }
+
+/** Live Mode: hydrate Price ($/hr) from Pricing Master map; cost is resolved separately via API. */
+export function applyLivePriceMasterOnEdit(
+  side: 'Onshore' | 'Offshore',
+  row: ResourceRow,
+  field: string,
+  db: AppDatabase,
+): ResourceRow {
+  if (!CLASS_FIELDS.has(field)) return row;
+  const role = (row.role || row.roleLabel || '').trim();
+  const exp = String(row.exp || '').trim();
+  if (!row.cat.trim() || !role || !exp) return row;
+  if (
+    row.demoRateOverride &&
+    row.demoRateInputs?.price != null &&
+    Number.isFinite(Number(row.demoRateInputs.price))
+  ) {
+    return row;
+  }
+  const refPrice = resolveReferencePrice(side, row.cat, role, exp, db);
+  if (refPrice == null) return row;
+  const snap = { ...(row.rateSnapshot ?? {}) };
+  snap.price = refPrice;
+  return {
+    ...row,
+    rateSnapshot: snap,
+    rateCurrency: row.rateCurrency ?? 'USD',
+    source: row.source ?? (db.costMasterConfigured ? 'Pricing Master' : undefined),
+  };
+}

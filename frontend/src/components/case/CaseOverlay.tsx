@@ -979,6 +979,7 @@ export function CaseOverlay() {
                       editable={editable}
                       onBench={(bench) => markResourceWork({ ...ui.work!, bench: Number(bench) })}
                       approvedQuote={approvedQuoteDisplay}
+                      viewingHistorical={viewingHistorical}
                     />
                   )}
                 </div>

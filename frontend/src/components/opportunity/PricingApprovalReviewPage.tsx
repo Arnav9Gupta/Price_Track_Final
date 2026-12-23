@@ -10,6 +10,7 @@ import { routeForVersionDetail } from '../../live/liveApprovalByVersion';
 import { liveMyApprovalStep, pendingRequestId, pickReviewVersion } from '../../live/liveApprovalRoute';
 import { caseUserLabel } from '../../domain/caseDisplay';
 import { FinancialSummary } from '../case/FinancialSummary';
+import { resolveApprovedQuoteForView, type ApprovedQuotesPayload } from '../../live/liveApprovedQuote';
 import { RenewalWorkspace } from '../case/RenewalWorkspace';
 import { CollapsibleSection } from './CollapsibleSection';
 import { OpportunityDetailShell, RoleKpiMetric } from './OpportunityDetailShell';
@@ -96,6 +97,12 @@ export function PricingApprovalReviewPage({
 
   const versionFin = detail?.version_financial ?? null;
   const fin = (versionFin ?? liveCaseBundle?.financial ?? null) as Record<string, unknown> | null;
+  const approvedQuoteForReview = resolveApprovedQuoteForView(
+    c,
+    reviewV.n,
+    versionFin as Record<string, unknown> | null,
+    (liveCaseBundle?.approvedQuotes ?? null) as ApprovedQuotesPayload | null,
+  );
   const revenue =
     fin?.total_revenue != null
       ? Number(fin.total_revenue)
@@ -285,7 +292,8 @@ export function PricingApprovalReviewPage({
           draftSavedAt={liveCaseBundle?.draftSavedAt ?? null}
           editable={false}
           onBench={() => undefined}
-          approvedQuote={undefined}
+          approvedQuote={approvedQuoteForReview}
+          viewingHistorical
         />
       </CollapsibleSection>
 

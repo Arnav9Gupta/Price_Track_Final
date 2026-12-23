@@ -16,6 +16,8 @@ import {
   resolveLiveOverallCmForWarning,
 } from '../../live/liveLowContributionMargin';
 import { resolveLiveWorkspaceFinancialDisplay } from '../../live/liveWorkspaceFinancialDisplay';
+import { resolveFinancialQuoteComparison } from '../../live/liveFinancialQuoteComparison';
+import { FinancialSummaryQuoteRow } from './FinancialSummaryQuoteRow';
 import type { AppDatabase, DemoUser, PricingCase, Version, WorkCopy } from '../../domain/types';
 
 const CM_WARN_ICON = (
@@ -55,6 +57,7 @@ export function FinancialSummary({
   draftSavedAt,
   onBench,
   approvedQuote,
+  viewingHistorical = false,
 }: {
   c: PricingCase;
   v: Version;
@@ -69,6 +72,7 @@ export function FinancialSummary({
   onBench: (v: string) => void;
   /** Captured approved version total_revenue (not working-draft preview). */
   approvedQuote?: number | null;
+  viewingHistorical?: boolean;
 }) {
   const liveFin = mode === 'live' ? parseLiveFinancial(apiFinancial ?? null) : null;
   const liveDisplay = resolveLiveWorkspaceFinancialDisplay({
@@ -135,6 +139,18 @@ export function FinancialSummary({
     : liveDisplay
       ? liveDisplay.cmLabel
       : pc(t.cm);
+  const quoteComparison = resolveFinancialQuoteComparison({
+    mode,
+    editable,
+    viewingHistorical,
+    revenueVisible,
+    c,
+    approvedQuote,
+    liveDisplay,
+    previewCalculatedRevenue: t.rev,
+    apiFinancial: apiFinancial ?? null,
+  });
+
   const heroCmNode = lowCmWarning ? (
     <span className="low-cm-warn" style={{ color: '#9b2323', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
       {CM_WARN_ICON}
@@ -366,21 +382,7 @@ export function FinancialSummary({
         />
         <FinMetricCell label="Cost treatment" value="Additional Costs exclude bench loading" />
       </div>
-      <div className="fin-details-span">
-        <FinMetricCell
-          label="Approved quote"
-          value={
-            approvedQuote != null && Number.isFinite(approvedQuote) ? (
-              money(approvedQuote)
-            ) : typeof c.quote === 'number' ? (
-              money(c.quote)
-            ) : (
-              <span className="mut">Not set — recorded at approval from captured version financials</span>
-            )
-          }
-        />
-        <FinMetricCell label="Opportunity amount" value={revOk(user, db, mode) ? money(c.src) : 'Restricted'} />
-      </div>
+      <FinancialSummaryQuoteRow comparison={quoteComparison} mode={mode} />
       <div className="fin-details-full saved-compact">
         <span className="fin-metric-label">Saved Calculation</span>
         <span className="saved-value">{savedText}</span>

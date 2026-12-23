@@ -426,25 +426,25 @@ export function CaseOverlay() {
       on: side === 'Onshore' ? ui.work!.on.filter((_, j) => j !== index) : [...ui.work!.on],
       off: side === 'Offshore' ? ui.work!.off.filter((_, j) => j !== index) : [...ui.work!.off],
     };
-    const undoPayload = { side, index, row };
     markResourceWork(work);
-    setUi((prev) => ({ ...prev, undoRow: undoPayload }));
-    toast(mode === 'live' ? 'Unsaved row removed' : 'Row removed', {
-      label: 'Undo',
-      onClick: () => {
-        setUi((prev) => {
-          const base = prev.work;
-          if (!base) return {};
-          const restore = { ...base, on: [...base.on], off: [...base.off] };
-          const list = undoPayload.side === 'Onshore' ? restore.on : restore.off;
-          list.splice(undoPayload.index, 0, undoPayload.row);
-          const dirty =
-            mode === 'live' ? liveResourcesDirty(restore, prev.persistedResourceSig) : true;
-          return { work: restore, undoRow: null, dirty };
-        });
-        toast(mode === 'live' ? 'Row restored' : 'Row restored (Preview Only)');
-      },
-    });
+    if (mode !== 'live') {
+      const undoPayload = { side, index, row };
+      setUi((prev) => ({ ...prev, undoRow: undoPayload }));
+      toast('Row removed', {
+        label: 'Undo',
+        onClick: () => {
+          setUi((prev) => {
+            const base = prev.work;
+            if (!base) return {};
+            const restore = { ...base, on: [...base.on], off: [...base.off] };
+            const list = undoPayload.side === 'Onshore' ? restore.on : restore.off;
+            list.splice(undoPayload.index, 0, undoPayload.row);
+            return { work: restore, undoRow: null, dirty: true };
+          });
+          toast('Row restored (Preview Only)');
+        },
+      });
+    }
   };
 
   const openSimulation = () => {

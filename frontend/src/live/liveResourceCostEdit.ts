@@ -17,7 +17,7 @@ export type LiveResourceCostEditContext = {
   personaEpoch: number;
   applyRow: (
     side: 'Onshore' | 'Offshore',
-    index: number,
+    rowId: string,
     update: (row: ResourceRow) => ResourceRow,
   ) => void;
 };
@@ -39,7 +39,7 @@ function queueLiveMasterCostLookup(
     personaEpoch: ctx.personaEpoch,
   };
   void fetchAuthoritativeMasterCost(ctx.caseId, side, prepared).then((result) => {
-    ctx.applyRow(side, index, (current) => {
+    ctx.applyRow(side, prepared.id, (current) => {
       const applied = applyLiveMasterCostLookupResult(current, target, {
         caseId: ctx.caseId,
         personaEpoch: ctx.personaEpoch,

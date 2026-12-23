@@ -9,6 +9,7 @@ export function applyDemoRateFieldChange(
   value: string,
   mode: AppDataMode,
 ): ResourceRow {
+  if (kind === 'cost' && mode === 'live') return row;
   const next: ResourceRow = {
     ...row,
     demoRateOverride: true,

@@ -81,6 +81,10 @@ export function mapResourceRow(row: ApiResource): ResourceRow {
       row.effective_price_rate != null &&
       Number.isFinite(Number(row.effective_cost_rate)) &&
       Number.isFinite(Number(row.effective_price_rate)),
+    masterCostLookupState:
+      row.effective_cost_rate != null && Number.isFinite(Number(row.effective_cost_rate))
+        ? 'resolved'
+        : 'idle',
   };
 }
 

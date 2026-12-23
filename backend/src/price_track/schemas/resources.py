@@ -98,6 +98,17 @@ class ResourcePatch(BaseModel):
         return self
 
 
+class MasterCostRateLookupResponse(BaseModel):
+    delivery_side: Literal['Onshore', 'Offshore']
+    category_snapshot: str
+    role_ref: str
+    experience_snapshot: str
+    cost_per_hour: Rate
+    price_per_hour: Rate | None = None
+    rate_source_ref: str = 'Pricing Master'
+    master_match_count: int = Field(ge=1, le=1)
+
+
 class ResourceResponse(_ResourceRecord):
     """GET responses must not reject legacy SQL values (validation applies on create/patch only)."""
 

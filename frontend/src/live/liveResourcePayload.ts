@@ -59,7 +59,9 @@ export function rowToCreatePayload(
   row: ResourceRow,
   side: 'Onshore' | 'Offshore',
   db?: AppDatabase,
+  opts?: { live?: boolean },
 ) {
+  const liveAuthoritative = opts?.live === true;
   const bill = billabilityFraction(row);
   const err = validateResourceRow(row, side);
   if (err) throw new Error(err);
@@ -75,16 +77,17 @@ export function rowToCreatePayload(
     unused_capacity_covered: row.covered === 'Yes' || bill === 1,
     notes: row.notes?.trim() || null,
   };
-  let cost = row.rateSnapshot?.cost ?? row.demoRateInputs?.cost;
   let price = row.rateSnapshot?.price ?? row.demoRateInputs?.price;
   let fromMaster = false;
-  if (db && (cost == null || price == null || !Number.isFinite(Number(cost)) || !Number.isFinite(Number(price)))) {
+  if (db && (price == null || !Number.isFinite(Number(price)))) {
     const resolved = resolvePersistableRates(row, side, db);
-    if (cost == null || !Number.isFinite(Number(cost))) cost = resolved.cost;
     if (price == null || !Number.isFinite(Number(price))) price = resolved.price;
     fromMaster = resolved.fromMaster;
   }
-  if (cost != null && Number.isFinite(Number(cost))) payload.effective_cost_rate = String(cost);
+  if (!liveAuthoritative && !db?.costMasterConfigured) {
+    const cost = row.rateSnapshot?.cost ?? row.demoRateInputs?.cost;
+    if (cost != null && Number.isFinite(Number(cost))) payload.effective_cost_rate = String(cost);
+  }
   if (price != null && Number.isFinite(Number(price))) payload.effective_price_rate = String(price);
   const hasRate =
     payload.effective_cost_rate !== undefined && payload.effective_price_rate !== undefined;
@@ -100,8 +103,13 @@ export function rowToCreatePayload(
   return payload;
 }
 
-export function rowToPatchPayload(row: ResourceRow, side: 'Onshore' | 'Offshore', db?: AppDatabase) {
-  return rowToCreatePayload(row, side, db);
+export function rowToPatchPayload(
+  row: ResourceRow,
+  side: 'Onshore' | 'Offshore',
+  db?: AppDatabase,
+  opts?: { live?: boolean },
+) {
+  return rowToCreatePayload(row, side, db, opts);
 }
 
 /** Minimal PATCH for rate persistence — does not send structural resource fields. */
@@ -109,17 +117,21 @@ export function rowToRateOnlyPatchPayload(
   row: ResourceRow,
   side: 'Onshore' | 'Offshore',
   db?: AppDatabase,
+  opts?: { live?: boolean },
 ) {
+  const liveAuthoritative = opts?.live === true;
   const err = validateResourceRow(row, side);
   if (err) throw new Error(err);
   const { cost, price } = resolvePersistableRates(row, side, db!);
-  if (cost == null || price == null) {
-    throw new Error('Resolved effective rates are required for rate-only persistence');
+  if (price == null) {
+    throw new Error('Resolved effective price rate is required for rate-only persistence');
   }
   const payload: Record<string, unknown> = {
-    effective_cost_rate: String(cost),
     effective_price_rate: String(price),
   };
+  if (!liveAuthoritative && !db!.costMasterConfigured && cost != null) {
+    payload.effective_cost_rate = String(cost);
+  }
   const storedCurrency = row.rateCurrency?.trim().toUpperCase();
   if (storedCurrency && storedCurrency.length === 3) {
     payload.rate_currency = storedCurrency;

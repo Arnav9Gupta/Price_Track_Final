@@ -37,7 +37,7 @@ describe('Save Draft rate persistence contract', () => {
 
   it('builds rate-only patch payload without structural resource fields', () => {
     const body = rowToRateOnlyPatchPayload(row, 'Offshore', db);
-    expect(body.effective_cost_rate).toBe('22');
+    expect(body.effective_cost_rate).toBeUndefined();
     expect(body.effective_price_rate).toBe('46.2');
     expect(body.rate_currency).toBe('USD');
     expect(body).not.toHaveProperty('unused_capacity_covered');
@@ -54,7 +54,7 @@ describe('Save Draft rate persistence contract', () => {
       string,
       unknown
     >;
-    expect(body.effective_cost_rate).toBe('22');
+    expect(body.effective_cost_rate).toBeUndefined();
     expect(body.effective_price_rate).toBe('46.2');
   });
 });

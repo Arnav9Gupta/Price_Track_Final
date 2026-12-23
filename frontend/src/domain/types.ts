@@ -36,6 +36,10 @@ export type ResourceRow = {
   demoRateInputs?: { cost?: number | null; price?: number | null };
   /** Live controlled hourly-rate text while editing (preserves empty/partial input). */
   demoRateInputText?: { cost?: string; price?: string };
+  /** Live Pricing Master async lookup (authoritative API). */
+  masterCostLookupSeq?: number;
+  masterCostLookupState?: 'idle' | 'loading' | 'resolved' | 'missing' | 'error';
+  masterCostLookupError?: string;
 };
 
 export type OdcRow = {

@@ -26,9 +26,11 @@ describe('buildFinancialCalculateBody', () => {
     const withoutDb = buildFinancialCalculateBody({ on: [], off: [row], bench: 0, odc: [] });
     expect(withoutDb.resources[0]?.effective_cost_rate).toBeUndefined();
     expect(withoutDb.bench_loading_pct).toBe('0');
-    const withDb = buildFinancialCalculateBody({ on: [], off: [row], bench: 5, odc: [] }, db);
+    const withDb = buildFinancialCalculateBody({ on: [], off: [row], bench: 5, odc: [] }, db, undefined, {
+      live: true,
+    });
     expect(withDb.bench_loading_pct).toBe('0.05');
-    expect(withDb.resources[0]?.effective_cost_rate).toBe('22');
+    expect(withDb.resources[0]?.effective_cost_rate).toBeUndefined();
     expect(withDb.resources[0]?.effective_price_rate).toBe('46');
   });
 });

@@ -1,5 +1,6 @@
 """Resource persistence logs SQL failures without exposing details to clients."""
 import logging
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,7 +17,18 @@ class _Session:
         self._in_txn = False
 
     def scalar(self, sql, params=None):
-        return 'PriceTrack_Dev' if 'DB_NAME' in str(sql) else None
+        text = str(sql)
+        if 'DB_NAME' in text:
+            return 'PriceTrack_Dev'
+        if 'OBJECT_ID' in text or 'COL_LENGTH' in text:
+            return 1
+        if 'COUNT(*)' in text:
+            return 1
+        if 'cost_per_hour' in text:
+            return Decimal('52')
+        if 'price_per_hour' in text:
+            return Decimal('98')
+        return None
 
     def in_transaction(self):
         return self._in_txn

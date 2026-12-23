@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { VALUE_POLICY } from '../../domain/constants';
 import { esc, fT, money, pc } from '../../domain/format';
 import { displayMoney, displayPcFraction } from '../../live/liveDisplay';
@@ -39,7 +39,12 @@ import {
   openCaseWork,
   saveScenario,
 } from '../../preview/previewActions';
-import type { AppDatabase, DemoUser, ScenarioEntry } from '../../domain/types';
+import type { AppDatabase, DemoUser, ResourceRow, ScenarioEntry } from '../../domain/types';
+import {
+  afterLiveResourceFieldEdit,
+  liveResourceRowAfterInsert,
+  type LiveResourceCostEditContext,
+} from '../../live/liveResourceCostEdit';
 import { scenarioComparisonRows } from './scenarioUi';
 import { liveScenarioComparisonRows } from './scenarioUi.live';
 import { describeSnapshotFinancialUnavailable } from '../../live/liveScenarioFinancial';
@@ -77,6 +82,7 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
     liveActions,
     liveCaseBundle,
     liveScenarioCatalog,
+    livePersonaEpoch,
   } = usePreview();
   const scenarioBusy = useRef(false);
   const open = useOpenCase();
@@ -266,6 +272,30 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       ),
     );
 
+  const applyStagingCostRow = useCallback(
+    (side: 'Onshore' | 'Offshore', index: number, update: (row: ResourceRow) => ResourceRow) => {
+      setUi((prev) => {
+        const base = prev.scenarioStagingWork ?? clone(committedWork);
+        const next = { ...base, on: [...base.on], off: [...base.off] };
+        const arr = side === 'Onshore' ? next.on : next.off;
+        if (index < 0 || index >= arr.length) return prev;
+        arr[index] = update({ ...arr[index] });
+        return { ...prev, scenarioStagingWork: next };
+      });
+    },
+    [committedWork, setUi],
+  );
+
+  const liveStagingCostCtx = useMemo((): LiveResourceCostEditContext | null => {
+    if (mode !== 'live' || !ui.open?.id || !editingCurrentDraft) return null;
+    return {
+      mode,
+      caseId: ui.open.id,
+      personaEpoch: livePersonaEpoch ?? 0,
+      applyRow: applyStagingCostRow,
+    };
+  }, [mode, ui.open?.id, livePersonaEpoch, editingCurrentDraft, applyStagingCostRow]);
+
   const editRow = (side: 'Onshore' | 'Offshore', index: number, field: string, value: string) => {
     if (mode === 'live' && !editingCurrentDraft) return;
     const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWork)) : work;
@@ -283,7 +313,13 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
       }
       if (field === 'role') row.exp = '';
     }
-    arr[index] = mode === 'live' ? applyMasterDefaultsOnEdit(side, row, field, db) : row;
+    if (mode === 'live' && liveStagingCostCtx && (field === 'cat' || field === 'role' || field === 'exp')) {
+      arr[index] = afterLiveResourceFieldEdit(liveStagingCostCtx, side, index, field, row);
+    } else if (mode !== 'live') {
+      arr[index] = applyMasterDefaultsOnEdit(side, row, field, db);
+    } else {
+      arr[index] = row;
+    }
     if (mode === 'live') setUi({ scenarioStagingWork: next });
     else setUi({ work: next, dirty: true });
   };
@@ -669,7 +705,15 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     onDup={(i) => {
                       const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWork)) : work;
                       const next = { ...base, on: [...base.on] };
-                      next.on.splice(i + 1, 0, { ...clone(base.on[i]), id: newRowId() });
+                      const ins = i + 1;
+                      const dupRow =
+                        mode === 'live'
+                          ? liveResourceRowAfterInsert(liveStagingCostCtx, 'Onshore', ins, {
+                              ...clone(base.on[i]),
+                              id: newRowId(),
+                            })
+                          : { ...clone(base.on[i]), id: newRowId() };
+                      next.on.splice(ins, 0, dupRow);
                       touchStagingResources(next);
                     }}
                     onDel={(i) => {
@@ -697,7 +741,15 @@ export function ScenarioFlyout({ onBack }: { onBack: () => void }) {
                     onDup={(i) => {
                       const base = mode === 'live' ? (ui.scenarioStagingWork ?? clone(committedWork)) : work;
                       const next = { ...base, off: [...base.off] };
-                      next.off.splice(i + 1, 0, { ...clone(base.off[i]), id: newRowId() });
+                      const ins = i + 1;
+                      const dupRow =
+                        mode === 'live'
+                          ? liveResourceRowAfterInsert(liveStagingCostCtx, 'Offshore', ins, {
+                              ...clone(base.off[i]),
+                              id: newRowId(),
+                            })
+                          : { ...clone(base.off[i]), id: newRowId() };
+                      next.off.splice(ins, 0, dupRow);
                       touchStagingResources(next);
                     }}
                     onDel={(i) => {

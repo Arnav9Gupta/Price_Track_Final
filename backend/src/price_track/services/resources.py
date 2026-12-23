@@ -10,6 +10,7 @@ from price_track.diagnostics.approval_sql import (
     log_resource_persistence_failure,
     resource_sql_phase_marker,
 )
+from price_track.policies.resource_master_cost import enforce_database_controlled_cost
 from price_track.policies.resource_rate_currency import backfill_usd_rate_currency_for_working_draft
 from price_track.repositories.resources import ResourceRepository, COLUMNS
 from price_track.services.case_access import CaseAccessContext, CaseAccessService
@@ -58,67 +59,21 @@ def _patch_field_equal(key: str, stored, incoming) -> bool:
 
 
 def _merge_master_rate_provenance(session, stored: dict, changes: dict) -> dict:
-    """Resolve rate_source_ref from authorized Pricing Master lookup; never trust the client."""
-    from price_track.calculations.master_cost_lookup import master_cost_per_hour, master_price_per_hour
-
-    merged = dict(changes)
-    merged.pop('rate_source_ref', None)
-
-    rates_touched = bool(set(changes) & _RATE_PATCH_KEYS)
-    class_touched = bool(set(changes) & _CLASSIFICATION_PATCH_KEYS)
-    if not rates_touched and not class_touched:
-        return merged
-
-    side = merged.get('delivery_side', stored.get('delivery_side'))
-    cat = merged.get('category_snapshot', stored.get('category_snapshot'))
-    role = merged.get('role_ref', stored.get('role_ref'))
-    exp = merged.get('experience_snapshot', stored.get('experience_snapshot'))
-    cost_in = merged.get('effective_cost_rate', stored.get('effective_cost_rate'))
-    price_in = merged.get('effective_price_rate', stored.get('effective_price_rate'))
-
-    def _manual_or_unmatched_provenance() -> dict:
-        merged['rate_source_ref'] = None
-        return merged
-
-    if cost_in is None or price_in is None:
-        return _manual_or_unmatched_provenance()
-
+    """Enforce database-controlled cost and resolve Pricing Master provenance for price."""
     if session is None or not hasattr(session, 'scalar'):
-        return _manual_or_unmatched_provenance()
-
+        return dict(changes)
     with resource_sql_phase_marker('resource_pricing_master_lookup'):
-        master_cost = master_cost_per_hour(
-            session,
-            delivery_side=side,
-            category_snapshot=cat,
-            role_ref=role,
-            experience_snapshot=exp,
-        )
-        master_price = master_price_per_hour(
-            session,
-            delivery_side=side,
-            category_snapshot=cat,
-            role_ref=role,
-            experience_snapshot=exp,
-        )
-    if master_cost is None or master_price is None:
-        return _manual_or_unmatched_provenance()
-
-    rates_match_master = _decimal_equal(cost_in, master_cost) and _decimal_equal(price_in, master_price)
-    if rates_match_master:
-        merged['rate_source_ref'] = _PRICING_MASTER_REF
-        if rates_touched and not (merged.get('location_type') or stored.get('location_type')):
-            merged['location_type'] = (str(side or '').strip() or None) or stored.get('location_type')
-        return merged
-
-    return _manual_or_unmatched_provenance()
+        return enforce_database_controlled_cost(session, stored, changes)
 
 
 def _effective_rate_only_patch(stored: dict, changes: dict) -> bool:
-    """True when PATCH only changes effective hourly rates (structural fields unchanged vs stored row)."""
+    """True when PATCH only changes effective price $/hr (cost is always database-controlled)."""
     if not changes:
         return False
-    if not (set(changes) & _RATE_PATCH_KEYS):
+    if 'effective_cost_rate' in changes:
+        if not _patch_field_equal(stored.get('effective_cost_rate'), changes.get('effective_cost_rate')):
+            return False
+    if 'effective_price_rate' not in changes:
         return False
     for key in _STRUCTURAL_PATCH_KEYS:
         if key not in changes:
@@ -233,13 +188,16 @@ class ResourceService:
                     )
                     client_rate_ref = row.get('rate_source_ref')
                     row['rate_source_ref'] = None
-                    rate_changes = {
-                        k: row.get(k) for k in _RATE_PATCH_KEYS if row.get(k) is not None
+                    empty_stored = {c: None for c in COLUMNS}
+                    enforce_changes = {
+                        k: row.get(k)
+                        for k in _CLASSIFICATION_PATCH_KEYS | _RATE_PATCH_KEYS
+                        if row.get(k) is not None
                     }
                     if client_rate_ref is not None:
-                        rate_changes['rate_source_ref'] = client_rate_ref
+                        enforce_changes['rate_source_ref'] = client_rate_ref
                     persistence_phase = 'resource_master_rate_provenance'
-                    row.update(_merge_master_rate_provenance(self.session, row, rate_changes))
+                    row.update(_merge_master_rate_provenance(self.session, empty_stored, enforce_changes))
                     if 'rate_source_ref' not in row:
                         row['rate_source_ref'] = None
                     persistence_phase = 'resource_insert'

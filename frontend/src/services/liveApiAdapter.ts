@@ -245,6 +245,24 @@ export async function fetchResources(caseId: string, deliverySide: 'Onshore' | '
   return api(`/pricing-cases/${caseId}/draft/resources${q}`);
 }
 
+export async function fetchMasterCostRate(
+  caseId: string,
+  params: {
+    delivery_side: 'Onshore' | 'Offshore';
+    category_snapshot: string;
+    role_ref: string;
+    experience_snapshot: string;
+  },
+) {
+  const q = new URLSearchParams({
+    delivery_side: params.delivery_side,
+    category_snapshot: params.category_snapshot,
+    role_ref: params.role_ref,
+    experience_snapshot: params.experience_snapshot,
+  });
+  return api(`/pricing-cases/${caseId}/draft/resources/master-cost-rate?${q}`);
+}
+
 export function liveApiErrorMessage(error: unknown): string {
   if (error instanceof LiveApiError) {
     if (error.status === 401) return 'Session expired — sign in again';

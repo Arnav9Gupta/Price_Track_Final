@@ -8,6 +8,7 @@ import {
   validateResourceRow,
 } from './liveResourcePayload';
 import { resolvePersistableRates } from './liveResourceRates';
+import { validateLiveWorkMasterCosts } from './liveResourceCostEdit';
 
 /** True when the latest API hydration confirmed both effective rates in SQL. */
 export function ratesMarkedPersistedOnServer(row: ResourceRow): boolean {
@@ -26,6 +27,8 @@ function rowNeedsPersistedRates(row: ResourceRow, side: 'Onshore' | 'Offshore', 
 }
 
 export async function syncResourceWork(caseId: string, work: WorkCopy, db?: AppDatabase) {
+  const masterBlock = validateLiveWorkMasterCosts(work);
+  if (masterBlock) throw new Error(masterBlock);
   const errors: string[] = [];
 
   for (const side of ['Onshore', 'Offshore'] as const) {
@@ -37,7 +40,7 @@ export async function syncResourceWork(caseId: string, work: WorkCopy, db?: AppD
         continue;
       }
       if (!isPersistedResourceId(row.id)) {
-        const created = (await createResource(caseId, rowToCreatePayload(row, side, db))) as {
+        const created = (await createResource(caseId, rowToCreatePayload(row, side, db, { live: true }))) as {
           draft_resource_id?: string;
         };
         const createdId = created?.draft_resource_id;
@@ -45,7 +48,7 @@ export async function syncResourceWork(caseId: string, work: WorkCopy, db?: AppD
           row.id = createdId;
         }
       } else {
-        await patchResource(caseId, row.id, rowToPatchPayload(row, side, db));
+        await patchResource(caseId, row.id, rowToPatchPayload(row, side, db, { live: true }));
       }
     }
   }
@@ -63,7 +66,7 @@ export async function persistResolvableResourceRates(caseId: string, work: WorkC
       if (!rowNeedsPersistedRates(row, side, db)) continue;
       const rowError = validateResourceRow(row, side);
       if (rowError) continue;
-      await patchResource(caseId, row.id, rowToRateOnlyPatchPayload(row, side, db));
+      await patchResource(caseId, row.id, rowToRateOnlyPatchPayload(row, side, db, { live: true }));
     }
   }
 }

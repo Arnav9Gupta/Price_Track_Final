@@ -141,6 +141,22 @@ class Session:
     def __init__(self, repo):
         self.repo = repo
 
+    def scalar(self, sql, params=None):
+        text = str(sql)
+        if 'pt.case_event' in text:
+            return None
+        if "OBJECT_ID(N'pt.master_cost_rate'" in text:
+            return 1
+        if 'COL_LENGTH' in text and 'master_cost_rate' in text:
+            return 1
+        if 'COUNT(*)' in text and 'master_cost_rate' in text:
+            return 1
+        if 'cost_per_hour' in text and 'master_cost_rate' in text:
+            return Decimal(50)
+        if 'price_per_hour' in text and 'master_cost_rate' in text:
+            return Decimal(100)
+        return None
+
     @contextmanager
     def begin(self):
         before = deepcopy((self.repo.state, self.repo.headers))

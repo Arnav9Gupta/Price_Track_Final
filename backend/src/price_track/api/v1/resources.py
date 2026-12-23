@@ -1,9 +1,15 @@
 from typing import Literal
 from uuid import UUID
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from price_track.db.dependencies import price_session
 from price_track.security.dependencies import authenticated_principal
-from price_track.schemas.resources import ResourceCreate, ResourcePatch, ResourceResponse
+from price_track.schemas.resources import (
+    MasterCostRateLookupResponse,
+    ResourceCreate,
+    ResourcePatch,
+    ResourceResponse,
+)
+from price_track.policies.resource_master_cost import lookup_master_cost_status
 from price_track.services.resources import ResourceService
 
 router = APIRouter(prefix='/pricing-cases/{case_id}/draft/resources', tags=['resources'])
@@ -18,6 +24,46 @@ def _request_id(request: Request | None) -> str | None:
         return None
     value = getattr(request.state, 'request_id', None)
     return str(value) if value is not None else None
+
+
+@router.get('/master-cost-rate', response_model=MasterCostRateLookupResponse)
+def lookup_master_cost_rate(
+    case_id: UUID,
+    delivery_side: Literal['Onshore', 'Offshore'],
+    category_snapshot: str,
+    role_ref: str,
+    experience_snapshot: str,
+    svc=Depends(service),
+):
+    svc.scope(case_id)
+    status = lookup_master_cost_status(
+        svc.session,
+        delivery_side=delivery_side,
+        category_snapshot=category_snapshot,
+        role_ref=role_ref,
+        experience_snapshot=experience_snapshot,
+    )
+    if not status.table_exists:
+        raise HTTPException(503, 'Pricing Master cost table is not available')
+    if status.match_count > 1:
+        raise HTTPException(
+            422,
+            'Multiple Pricing Master cost rates match this category · role · experience combination',
+        )
+    if status.match_count == 0 or status.cost_per_hour is None:
+        raise HTTPException(
+            422,
+            'No Pricing Master cost rate for this category · role · experience combination',
+        )
+    return MasterCostRateLookupResponse(
+        delivery_side=delivery_side,
+        category_snapshot=category_snapshot.strip(),
+        role_ref=role_ref.strip(),
+        experience_snapshot=experience_snapshot.strip(),
+        cost_per_hour=status.cost_per_hour,
+        price_per_hour=status.price_per_hour,
+        master_match_count=1,
+    )
 
 
 @router.get('', response_model=list[ResourceResponse])

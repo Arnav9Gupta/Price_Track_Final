@@ -61,6 +61,7 @@ import {
   liveResourcesDirty,
   liveBenchAssumptionDirty,
 } from './liveWorkspaceDomains';
+import { draftCostMasterReconciliationNotice } from './liveDraftCostReconciliation';
 import { mergeUnsavedBenchAfterHydrate } from './liveHydrationWork';
 import { benchUiPercentToApiFraction } from './liveBenchAssumptions';
 import {
@@ -657,6 +658,14 @@ export function LiveProvider({
           scenarioOpen: null,
           overlayExpanded: false,
         }));
+        if (
+          bundle.draftStatus === 'Editable' &&
+          !priorDirty &&
+          !hydrateOpts?.preserveWorkingVersion
+        ) {
+          const reconcileNotice = draftCostMasterReconciliationNotice(hydratedWork);
+          if (reconcileNotice) toast(reconcileNotice);
+        }
         logWorkingDraftDiag('hydrate_complete', {
           caseId: id,
           pricingCase,
@@ -1797,7 +1806,7 @@ export function LiveProvider({
         if (additionalSaveInFlight.current) return;
         const caseId = ui.open?.id;
         if (!caseId) return;
-        const body = buildFinancialCalculateBody(work, dbRef.current);
+        const body = buildFinancialCalculateBody(work, dbRef.current, undefined, { live: true });
         const previewCtx = {
           requestSeq: ++stagedFinancialSeqRef.current,
           personaEpoch: personaEpochRef.current,

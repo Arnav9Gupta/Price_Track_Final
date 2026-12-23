@@ -45,6 +45,10 @@ class CaptureSession:
             return 'PriceTrack_Dev'
         if 'OBJECT_ID' in text or 'COL_LENGTH' in text:
             return 1
+        if 'COUNT(*)' in text:
+            if self.master_cost is None:
+                return 0
+            return 1
         if 'cost_per_hour' in text:
             return self.master_cost
         if 'price_per_hour' in text:
@@ -114,19 +118,13 @@ def _service(session):
 @patch('price_track.security.financial_guard.FinancialGuard.can_view_costs', return_value=True)
 def test_create_manual_rates_binds_null_rate_source_ref(_costs):
     session = CaptureSession()
-    _service(session).mutate(
-        uuid4(),
-        'create',
-        payload=_create(effective_cost_rate='20', effective_price_rate='35'),
-    )
-    params = session.insert_params
-    assert params is not None
-    assert set(params) == set(COLUMNS)
-    assert params['rate_source_ref'] is None
-    assert params['effective_cost_rate'] == Decimal('20')
-    assert params['effective_price_rate'] == Decimal('35')
-    assert params['rate_currency'] == 'USD'
-    assert params['unused_capacity_covered'] is False
+    with pytest.raises(HTTPException) as exc:
+        _service(session).mutate(
+            uuid4(),
+            'create',
+            payload=_create(effective_cost_rate='20', effective_price_rate='35'),
+        )
+    assert exc.value.status_code == 422
 
 
 @patch('price_track.security.financial_guard.FinancialGuard.apply_resource_rows', lambda self, rows: rows)
@@ -146,41 +144,41 @@ def test_create_matching_master_rates_sets_pricing_master(_costs):
 @patch('price_track.security.financial_guard.FinancialGuard.apply_resource_rows', lambda self, rows: rows)
 @patch('price_track.security.financial_guard.FinancialGuard.can_view_costs', return_value=True)
 def test_create_without_client_rate_source_ref_still_binds_key(_costs):
-    session = CaptureSession()
-    payload = _create(effective_cost_rate='20', effective_price_rate='35')
-    assert 'rate_source_ref' not in payload.model_fields_set or payload.rate_source_ref is None
+    session = CaptureSession(master_cost=Decimal('52'), master_price=Decimal('98'))
+    payload = _create(effective_cost_rate='52', effective_price_rate='98')
     _service(session).mutate(uuid4(), 'create', payload=payload)
     assert 'rate_source_ref' in session.insert_params
-    assert session.insert_params['rate_source_ref'] is None
+    assert session.insert_params['rate_source_ref'] == 'Pricing Master'
 
 
 @patch('price_track.security.financial_guard.FinancialGuard.apply_resource_rows', lambda self, rows: rows)
 @patch('price_track.security.financial_guard.FinancialGuard.can_view_costs', return_value=True)
 def test_create_false_client_pricing_master_is_not_persisted(_costs):
     session = CaptureSession(master_cost=Decimal('52'), master_price=Decimal('98'))
-    _service(session).mutate(
-        uuid4(),
-        'create',
-        payload=_create(
-            effective_cost_rate='20',
-            effective_price_rate='35',
-            rate_source_ref='Pricing Master',
-        ),
-    )
-    assert session.insert_params['rate_source_ref'] is None
+    with pytest.raises(HTTPException) as exc:
+        _service(session).mutate(
+            uuid4(),
+            'create',
+            payload=_create(
+                effective_cost_rate='20',
+                effective_price_rate='35',
+                rate_source_ref='Pricing Master',
+            ),
+        )
+    assert exc.value.status_code == 422
 
 
 @patch('price_track.security.financial_guard.FinancialGuard.apply_resource_rows', lambda self, rows: rows)
 @patch('price_track.security.financial_guard.FinancialGuard.can_view_costs', return_value=True)
 def test_create_no_matching_master_does_not_fabricate_provenance(_costs):
     session = CaptureSession(master_cost=None, master_price=None)
-    _service(session).mutate(
-        uuid4(),
-        'create',
-        payload=_create(effective_cost_rate='52', effective_price_rate='98'),
-    )
-    assert session.insert_params['rate_source_ref'] is None
-    assert session.insert_params['effective_cost_rate'] == Decimal('52')
+    with pytest.raises(HTTPException) as exc:
+        _service(session).mutate(
+            uuid4(),
+            'create',
+            payload=_create(effective_cost_rate='52', effective_price_rate='98'),
+        )
+    assert exc.value.status_code == 422
 
 
 def test_bind_params_for_insert_rejects_missing_rate_source_ref_key():
